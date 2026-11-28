@@ -1,6 +1,6 @@
 ---
 name: mutation-self-check
-description: Run a mutation check of your own changed code, in this session, before `pr-queue.sh add`. Use it every time you are about to queue a branch.
+description: Use when you are about to run `pr-queue.sh add` to queue a branch.
 ---
 
 Check that the tests of your change catch real bugs, before the queue's test review does. Do it yourself, in

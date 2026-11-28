@@ -897,6 +897,10 @@ assert "A12: the brief has the section" grep -q '^## Later parts$' "$lfile"
 assert_contains "A12: no flag, a new file in a later part included" "$(cat "${lfile%.md}-sniff.md")" "Flags: 0 hard, 0 soft"
 assert "A12: one claude call" test "$(cat "$STUB/calls/n")" = 1
 assert_contains "fix 1: plan.md asks for add/new on a function or flag a later part adds" "$args" 'A file, function or flag a later part will add is named on a line with "add" or "new"'
+assert_contains "plan.md: the planner also reads the request files the request names" "$args" 'If the request names other
+   request files (e.g. one it says is out of scope or that it follows), read them too: they sit next to it, in
+   the same folder outside the repo, so read them with `cat`, like the request.'
+assert_contains "the rule: batch planning runs review.sh --plan one after another" "$(grep -n "plan several requests" "$ROOT/claude/rules/pr-queue.md" -A1)" 'for r in <request file>...; do ~/code/clauderaptor/scripts/queue/review.sh --plan <checkout> "$r"; done'
 LP2=$'## Later parts\nThese parts are not part of this change.\n- Part 2: the page, about 200 changed lines. It adds `scripts/queue/x.sh`.\n  Uses: `tests/test_notes.sh`\n  Leaves: new `render_page()` and the new flag `--page`\n'
 brief_text ready | LP="$LP2" awk '/^## Risk/{print ENVIRON["LP"]} {print}' > "$STUB/result"; out="$(rv --plan "$M" "$TMP/request.md")"; lfile="$(saved_of "$out")"
 assert_contains "fix 1: a later part's Leaves: with a new function and flag: exit 0" "$out" "exit=0"

@@ -150,7 +150,7 @@ no_network "$QS" fx.html
 
 echo "-- the Refresh button, as a file"
 for f in "$OUT" "$QS"; do
-  assert_contains "A4: Refresh is a hidden outline button with an icon ($(basename "$f"))" "$(cat "$f")" '<button class="btn" id="refresh" type="button" hidden><svg '
+  assert_contains "A4: Refresh is a hidden outline button with an icon ($(basename "$f"))" "$(cat "$f")" '<button id="refresh" type="button" hidden><svg '
   assert_contains "A4: its text follows the note and the theme picker ($(basename "$f"))" "$(text "$f")" "Opened as a file: run raptor-stats to refresh. Theme Default Iris Refresh"
   assert_contains "A4: and Last ingested comes before them ($(basename "$f"))" "$(text "$f")" "Last ingested: "
   assert_contains "the note ($(basename "$f"))" "$(text "$f")" "Opened as a file: run raptor-stats to refresh."
@@ -935,12 +935,12 @@ for f in "$OUT" "$QS"; do
 print(html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", sys.argv[1]))).strip())' "$HD")"
   case "$b" in fx.html) crumb="PR queue Queue now" ;; *) crumb="PR queue Queue stats" ;; esac
   assert "A4: the top bar's text, in the order of the markup ($b)" grep -qE "^$crumb Last ingested: [^ ]+ [^ ]+\. Opened as a file: run raptor-stats to refresh\. Theme Default Iris Refresh$" <<<"$HT"
-  assert_contains "A4: the hidden Refresh button, with its icon ($b)" "$HD" '<button class="btn" id="refresh" type="button" hidden><svg '
+  assert_contains "A4: the hidden Refresh button, with its icon ($b)" "$HD" '<button id="refresh" type="button" hidden><svg '
   assert_contains "A4: the file note ($b)" "$HD" '<span class="sub" id="refresh-note">Opened as a file: run raptor-stats to refresh.</span>'
   assert_contains "A4: Last ingested ($b)" "$HD" '<span class="sub">Last ingested: '
   assert_contains "A4: the hidden theme picker ($b)" "$HD" '<label class="palette" id="palette-picker" hidden>Theme <span class="select"><select id="palette">'
   assert_contains "A4: with its two options ($b)" "$HD" '<option value="">Default</option><option value="iris">Iris</option></select><svg '
-  assert_contains "A4: the picker and then Refresh are last in the bar ($b)" "$HD" '</svg></span></label><button class="btn" id="refresh"'
+  assert_contains "A4: the picker and then Refresh are last in the bar ($b)" "$HD" '</svg></span></label><button id="refresh"'
   assert_not_contains "A4: the header has no logo ($b)" "$HD" "<img"
   assert_contains "A4: the breadcrumb: the category, an icon slash, the title ($b)" "$HD" "<header><div class=\"crumb\"><span>PR queue</span><svg "
   assert "A4: the header comes first in the content column, before main ($b)" grep -q '</nav><div class="col"><header>.*</header><main>' "$f"
@@ -1246,17 +1246,21 @@ page = re.sub(r"<style>.*?</style>", "", page, flags=re.S)
 tags = re.findall(r"<[a-z]+ [^>]*? hidden>", page)
 print("%d hidden elements" % len(tags))
 for t in tags:
-    cls = re.search(r"class=\"([^\"]*)\"", t)
-    if not cls:
-        print("no class: " + t[:40]); continue
-    c = cls.group(1).split()[0]
-    own = [i for i, (s, b) in enumerate(rules) if s == "." + c and "display:" in b]
-    hide = [i for i, (s, b) in enumerate(rules) if s in (".%s[hidden]" % c, "[hidden]") and re.search(r"display:none", b)]
+    cls, eid = re.search(r"class=\"([^\"]*)\"", t), re.search(r"id=\"([^\"]*)\"", t)
+    tag = re.match(r"<([a-z]+)", t).group(1)
+    key = "." + cls.group(1).split()[0] if cls else "#" + eid.group(1) if eid else tag
+    # what sets its own display: its class, its id or, for a button without either, the .tools button rule
+    own = [i for i, (s, b) in enumerate(rules) if "display:" in b and (s == key or s.endswith(" " + tag) and not cls)]
+    hide = [i for i, (s, b) in enumerate(rules) if s in (key + "[hidden]", "[hidden]") and re.search(r"display:none", b)]
     ok = hide and (rules[hide[0]][0] != "[hidden]" or all(h > o for h in hide for o in own) or "!important" in rules[hide[0]][1])
-    print("%s: %s" % (c, "hidden wins" if ok else "can show"))' "$H" "$CSSX")"
+    print("%s: %s" % (key, "hidden wins" if ok else "can show"))' "$H" "$CSSX")"
 assert_contains "A5: Refresh and the theme picker have a [hidden] rule that wins over their display" "$hid" "2 hidden elements
-palette: hidden wins
-btn: hidden wins"
+.palette: hidden wins
+#refresh: hidden wins"
+# the sidebar sticks: the shell aligns to the top (stretch would make the nav as high as the page, so it never moves),
+# and the content column draws the line that runs the full height, over the nav's own border
+assert "A6: the shell aligns its children to the top, so the sticky nav sticks" test "$(decl .shell align-items)" = flex-start
+assert "A6: the content column's left border overlaps the nav's right one" test "$(decl .col margin-left) $(decl .col border-left)" = "-1px 1px solid var(--border)"
 # A6: the sidebar's box and look
 assert "A6: nav is 248px wide" test "$(decl nav width)" = 248px
 assert "A6: with a right border" grep -q '^1px solid' <<<"$(decl nav border-right)"

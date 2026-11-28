@@ -979,7 +979,8 @@ CSS = """
 --series-1:#3987e5;--series-2:#d95926;--series-3:#199e70;--track:#184f95;--shadow:none}
 body{margin:0;background:var(--page);color:var(--text-primary);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 button,select{font:inherit;color:inherit}
-.shell{display:flex;align-items:stretch}.col{flex:1;min-width:0}
+.shell{display:flex;align-items:flex-start}
+.col{flex:1;min-width:0;margin-left:-1px;border-left:1px solid var(--border)}
 header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;box-sizing:border-box;min-height:56px;padding:10px 24px;
 border-bottom:1px solid var(--border)}
 .crumb{display:flex;align-items:center;gap:6px;color:var(--text-secondary)}.crumb b{color:var(--text-primary);font-weight:500}
@@ -990,10 +991,10 @@ border-bottom:1px solid var(--border)}
 .select select{appearance:none;box-sizing:border-box;height:32px;padding:0 30px 0 10px;border:1px solid var(--border);
 border-radius:8px;background:var(--surface-1);box-shadow:var(--shadow);cursor:pointer}
 .select svg{position:absolute;right:9px;top:9px;pointer-events:none;color:var(--text-secondary)}
-.btn{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;height:32px;padding:0 12px;border:1px solid var(--border);
+.tools button{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;height:32px;padding:0 12px;border:1px solid var(--border);
 border-radius:8px;background:var(--surface-1);box-shadow:var(--shadow);font-weight:500;cursor:pointer}
-.btn[hidden]{display:none}.btn:disabled{opacity:.6;cursor:default}
-.btn:hover:enabled,.select select:hover{background:color-mix(in srgb,var(--surface-1) 90%,var(--text-primary))}
+#refresh[hidden]{display:none}.tools button:disabled{opacity:.6;cursor:default}
+.tools button:hover:enabled,.select select:hover{background:color-mix(in srgb,var(--surface-1) 90%,var(--text-primary))}
 nav{flex:none;box-sizing:border-box;width:248px;position:sticky;top:0;display:flex;flex-wrap:wrap;align-content:flex-start;
 align-items:center;gap:4px;padding:12px 10px;border-right:1px solid var(--border)}
 nav>details{flex:1 0 100%}
@@ -1169,7 +1170,7 @@ def render_pages(dbpath, out):
     tools = ('<div class="tools"><span class="sub">Last ingested: %s.</span><span class="sub" id="refresh-note">%s</span>'
              '<label class="palette" id="palette-picker" hidden>Theme <span class="select"><select id="palette">'
              '<option value="">Default</option><option value="iris">Iris</option></select>%s</span></label>'
-             '<button class="btn" id="refresh" type="button" hidden>%sRefresh</button></div>'
+             '<button id="refresh" type="button" hidden>%sRefresh</button></div>'
              % (e(last_ingested(db, dbpath)), e(FILE_NOTE), CHEV, ICON_REFRESH))
     pages = {}
     for p, secs in built:

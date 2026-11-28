@@ -105,7 +105,7 @@ assert_contains "and it carries the nonce" "$R" "<script nonce=\"$nonce\">(funct
 assert_contains "with the token" "$R" "var T = \"$TOKEN\""
 assert_contains "it posts /refresh" "$R" 'post("/refresh")'
 assert_contains "and a heartbeat every 60 s" "$R" 'post("/heartbeat").catch(function () {}); }, 60000)'
-assert_contains "the button, which the script shows" "$R" '<button class="btn" id="refresh" type="button" hidden><svg '
+assert_contains "the button, which the script shows" "$R" '<button id="refresh" type="button" hidden><svg '
 assert_contains "the script shows it" "$R" "b.hidden = false;"
 assert_contains "Last ingested in the header" "$R" '<div class="tools"><span class="sub">Last ingested: '
 assert_not_contains "no inline handlers" "$R" " onclick="

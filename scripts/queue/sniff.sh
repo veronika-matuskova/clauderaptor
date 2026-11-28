@@ -97,6 +97,11 @@
 #   test_*), doc (*.md), caller (any other file). One flag per name and file, at its first line, worded as the
 #   question to the planner ("`export()` is also called from `b.js:12`: in scope or out?"); at most 10 per
 #   brief, then a line "(<n> more left-out reference(s) not listed)".
+# - no size estimate (hard): at the ## Risk heading's line, when no line in Risk is "Size:" followed by a number
+#   ("Size: about 120 changed lines, ..."; a list marker or bold, "- **Size:**", is fine).
+# - no review focus (hard): at the ## Acceptance criteria heading's line, when no line in that section starts
+#   with "Review focus:" (same markers). Guard: a brief without that section gets no such flag (a missing section
+#   is review.sh's exit 2).
 #
 # Findings mode (--findings, for a code or test review that needs changes; pr-queue.sh runs it before the judge):
 # a finding is the review's claim, so a reference it gets wrong is the review's mistake, not the agent's. It
@@ -472,6 +477,9 @@ FIXTURE_RE = re.compile(r"\b(fixture|stub|example|for example)\b", re.I)
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
 EG_RE = re.compile(r"(?<!\w)e\.g\.", re.I)
 HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*$")
+_MARK = r"^\s*(?:[-*+]\s+|[0-9]+[.)]\s+)?[*_]*"
+SIZE_RE = re.compile(_MARK + r"Size[*_]*:[*_]*\s*(?:about|around|approx\.?|~)?\s*[0-9]", re.I)
+FOCUS_RE = re.compile(_MARK + r"Review focus[*_]*:", re.I)
 # "Check:", "Checks:", or "Check (manual, after the PR opens):": the parenthetical is part of the Check's text.
 CHECK_RE = re.compile(r"[*_`]*\bchecks?\s*(\([^)\n]*\))?\s*[*_`]*\s*:[*_`]*", re.I)
 MANUAL_RE = re.compile(r"\b(manual|manually|by hand)\b", re.I)
@@ -593,6 +601,14 @@ def brief_sniff():
         block_check[start] = "\n".join(parts) if started else None
 
     in_crit = lambda i: i in block_of or section[i] == "acceptance criteria"
+
+    # a section's required line: hard flag at its heading, only when the section is there
+    def need_line(sec, rx, cat, why):
+        head = [i for i, line in enumerate(lines) if heading[i] and section[i] == sec and HEADING_RE.match(line)]
+        if head and not any(section[i] == sec and not heading[i] and rx.match(line) for i, line in enumerate(lines)):
+            flag("hard", cat, head[0] + 1, lines[head[0]].strip(), why)
+    need_line("risk", SIZE_RE, "no size estimate", "Risk has no \"Size: about <n> changed lines, <m> of them tests\" line")
+    need_line("acceptance criteria", FOCUS_RE, "no review focus", "Acceptance criteria ends with no \"Review focus: A<n>, ...\" line")
 
     # Known names: the ones a line says it adds, or calls fixtures, stubs or examples. In a criterion, its text
     # before the Check and its Check count apart: a marker in one makes only the names in that one known (a

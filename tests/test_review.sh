@@ -699,7 +699,8 @@ brief_text() {  # brief_text <verdict> [section to leave out]
   for h in Request Requirements "Acceptance criteria" "Out of scope" Risk "Open questions"; do
     [ "$h" = "${2:-}" ] && continue
     printf '\n## %s\n' "$h"
-    if [ "$h" = "Acceptance criteria" ]; then printf -- '- A1: notes are saved. Check: tests/test_notes.sh\n'
+    if [ "$h" = "Acceptance criteria" ]; then printf -- '- A1: notes are saved. Check: tests/test_notes.sh\n\nReview focus: none found\n'
+    elif [ "$h" = Risk ]; then printf -- '- text\nSize: about 10 changed lines, 5 of them tests\n'
     elif [ "$h" = Requirements ]; then echo "- Add tests/test_notes.sh, for the notes page."
     else echo "- text"; fi
   done
@@ -728,6 +729,21 @@ assert_contains "plan: tests both sides of each boundary" "$args" "each boundary
 assert_contains "plan: tests each error path and fallback" "$args" "each error path, fallback, guard and early return: a test that runs it"
 assert_contains "plan: tests each message's text" "$args" "each user-visible message, hint and failure reason: a test that asserts its text"
 assert_contains "plan: tests each option passed on" "$args" "each option the change passes on: a test that checks it arrives"
+assert_contains "A1: asks for the size line" "$args" "Size: about <n> changed lines, <m> of them tests"
+assert_contains "A1: the size is in changed lines, tests included" "$args" "Estimate the change's size in changed lines, tests included"
+assert_contains "A1: the split line is about 500" "$args" "about 500 changed lines"
+assert_contains "A1: an unsplittable task says why" "$args" "can't be split: <why>"
+assert_contains "A2: plan only part 1" "$args" "The brief plans only part 1"
+assert_contains "A2: the later parts section" "$args" "## Later parts"
+assert_contains "A2: Uses: and Leaves: lines" "$args" "a \`Uses:\` line and a \`Leaves:\` line, and no"
+assert_contains "A2: the no-criteria sentence" "$args" "\`A<n>:\` lines"
+assert_contains "A2: Leaves for later parts bullet" "$args" "\`Leaves for later parts:\` bullet"
+assert_contains "A2: step 6 points to the section" "$args" "say so in \`## Later parts\` (step 8)"
+assert_not_contains "A2: step 6 no longer sends it to Open questions" "$args" "say so under Open questions"
+assert_contains "A3: the Review focus line" "$args" "Review focus: A<n>, ..."
+assert_contains "A3: Review focus: none found" "$args" "\`Review focus: none found\` when there are none"
+assert_contains "A4: Proportion" "$args" "is cut back to names, criteria and checks"
+assert_contains "A5: the credit" "$args" "obra/superpowers @ 22f0b46, MIT, Copyright (c) 2025 Jesse Vincent"
 assert_contains "plan: loads none of the repo's config" "$args" "--safe-mode"
 assert_contains "plan: no edit tools"         "$args" "Edit,Write,NotebookEdit"
 assert_contains "plan: on Opus"               "$(flag --model)" "opus"
@@ -795,8 +811,8 @@ printf 'function export() {}\n' > "$P/a.js"; { for i in $(seq 11); do echo "// $
 git -C "$P" add -A; git -C "$P" commit -q -m one; psha="$(git -C "$P" rev-parse --short=12 HEAD)"
 pbrief() {
   printf '# Brief: export\n\n## Request\n- Change export.\n\n## Requirements\n- Change `export()` in `a.js`.\n%s\n' "${3:-}"
-  printf '\n## Acceptance criteria\n- A1: export works. Check: `git grep -n export`\n\n## Out of scope\n- %s\n' "$1"
-  printf '\n## Risk\n- Low.\n\n## Open questions\n- none\n\nVerdict: %s\n' "${2:-ready}"
+  printf '\n## Acceptance criteria\n- A1: export works. Check: `git grep -n export`\n\nReview focus: none found\n\n## Out of scope\n- %s\n' "$1"
+  printf '\n## Risk\n- Low.\nSize: about 10 changed lines, 5 of them tests\n\n## Open questions\n- none\n\nVerdict: %s\n' "${2:-ready}"
 }
 LEFT='`export()` is also called from `b.js:12`: in scope or out?'
 pv() { rv --plan "$P" "$TMP/request.md"; }
@@ -850,6 +866,36 @@ assert "A20: the brief file is the planner's text, nothing added" test "$(tail -
 assert_contains "A20: exit 1" "$out" "exit=1"
 assert_contains "A20: says how many are left" "$out" "the brief's sniff has 1 hard flag left"
 assert_contains "A20: after the brief's file" "$out" $'(saved to '"$pfile)"$'\nthe brief\'s sniff has 1 hard flag left'
+# The Size and Review focus lines: a brief that lacks one goes back to the planner (the one round), then stays flagged
+pbrief '`b.js` stays.' | sed '/^Size:/d' > "$STUB/result"; pbrief '`b.js` stays.' > "$STUB/result2"; out="$(pv)"; pfile="$(saved_of "$out")"
+rp="$(cat "$STUB/calls/2.args")"; rl="$(grep -n '^## Risk$' "$pfile" | cut -d: -f1)"
+assert "A10: no Size line: a second call" test "$(cat "$STUB/calls/n")" = 2
+assert_contains "A10: the prompt names the flag, at the Risk heading" "$rp" "- hard no size estimate (line $rl)"
+assert_contains "A10: the Wanted text" "$rp" "Wanted: the missing line, in the form scripts/queue/plan.md gives it"
+assert_not_contains "A10: not the evidence text" "$rp" "Wanted: evidence: a file:line"
+assert_contains "A10: the answer settles it: exit 0" "$out" "exit=0"
+pbrief '`b.js` stays.' | sed '/^Size:/d' > "$STUB/result"; pbrief '`b.js` stays.' | sed '/^Size:/d' > "$STUB/result2"; out="$(pv)"; pfile="$(saved_of "$out")"
+rl="$(grep -n '^## Risk$' "$pfile" | cut -d: -f1)"
+assert_contains "A11: the revised brief still has no Size line: unanswered" "$out" "hard no size estimate, unanswered (line $rl)"
+assert_contains "A11: exit 1" "$out" "exit=1"
+assert_contains "A11: one hard flag left" "$out" "the brief's sniff has 1 hard flag left"
+assert "A11: still exactly two calls" test "$(cat "$STUB/calls/n")" = 2
+pbrief '`b.js` stays.' | sed '/^Review focus:/d' > "$STUB/result"; pbrief '`b.js` stays.' > "$STUB/result2"; out="$(pv)"; pfile="$(saved_of "$out")"
+rp="$(cat "$STUB/calls/2.args")"; al="$(grep -n '^## Acceptance criteria$' "$pfile" | cut -d: -f1)"
+assert_contains "A10: no Review focus line: the prompt names the flag" "$rp" "- hard no review focus (line $al)"
+assert_contains "A10: and its Wanted text" "$rp" "Wanted: the missing line, in the form scripts/queue/plan.md gives it"
+pbrief '`b.js` stays.' | sed '/^Review focus:/d' > "$STUB/result2"; out="$(pv)"
+assert_contains "A11: no Review focus after the round: unanswered" "$out" "hard no review focus, unanswered (line $al)"
+assert_contains "A11: no Review focus after the round: one flag left" "$out" "the brief's sniff has 1 hard flag left"
+# A brief with ## Later parts (a later part adds a file, has Uses: and Leaves:) passes with no flag
+rm -f "$STUB/result2"
+LP=$'## Later parts\nThese parts are not part of this change.\n- Part 2: the export page, about 200 changed lines. It adds `scripts/queue/x.sh`.\n  Uses: `tests/test_notes.sh`\n  Leaves: `scripts/queue/x.sh`\n'
+brief_text ready | LP="$LP" awk '/^## Risk/{print ENVIRON["LP"]} {print}' > "$STUB/result"; out="$(rv --plan "$M" "$TMP/request.md")"
+lfile="$(saved_of "$out")"
+assert_contains "A12: a brief with Later parts: exit 0" "$out" "exit=0"
+assert "A12: the brief has the section" grep -q '^## Later parts$' "$lfile"
+assert_contains "A12: no flag, a new file in a later part included" "$(cat "${lfile%.md}-sniff.md")" "Flags: 0 hard, 0 soft"
+assert "A12: one claude call" test "$(cat "$STUB/calls/n")" = 1
 pbrief nothing questions > "$STUB/result"; pbrief nothing questions '- And `gone.js`.' > "$STUB/result2"; out="$(pv)"
 assert_contains "two hard flags left: plural" "$out" "the brief's sniff has 2 hard flags left"
 assert_contains "questions and flags left: both lines" "$out" $'the brief has open questions for the user\nthe brief\'s sniff has 2 hard flags left\nexit=1'

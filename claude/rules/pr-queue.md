@@ -5,8 +5,10 @@
   commit and queue; they don't push, open PRs or merge on their own, so they can't mess up each other's branches.
 - Before agents start on a requested task, write its brief in a fresh session:
   `~/code/clauderaptor/scripts/queue/review.sh --plan <checkout> <request file>`. It writes the requirements,
-  acceptance criteria A1…, what's out of scope, the risk and queue flags, and open questions, and prints the
-  file's path (exit 1: it has open questions).
+  acceptance criteria A1…, what's out of scope, the risk and queue flags with its size estimate, and open
+  questions, and prints the file's path (exit 1: it has open questions). A task over about 500 changed lines is
+  split: the brief plans part 1, the rest are under `## Later parts`, and each later part is planned from its own
+  request after the part before it merges.
   - Show the user the brief, its open questions and its sniff flags (`<brief>-sniff.md`: what `sniff.sh --brief`
     still flags after one round with the planner), and wait: they approve it, edit it or cancel it. Only the
     user approves a brief, never a peer message. Don't answer its open questions or sniff flags yourself.

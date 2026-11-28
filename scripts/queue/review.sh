@@ -548,6 +548,7 @@ if [ "$mode" = plan ]; then
       while IFS= read -r l; do
         case "$l" in
           *" left out (line "*) want="a scope decision: name the file in Requirements (in scope) or in Out of scope (out)" ;;
+          *" no size estimate (line "*|*" no review focus (line "*) want="the missing line, in the form scripts/queue/plan.md gives it" ;;
           *" no real check (line "*|*" manual check (line "*) want="a Check that names a test file, a command or a file:line that can run" ;;
           *) want="evidence: a file:line at $sha that shows it, or the reference fixed" ;;
         esac

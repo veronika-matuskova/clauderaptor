@@ -1118,7 +1118,8 @@ def csp_served(nonce):
 # The served page's script: shows the button, POSTs /refresh (then reloads, or says why not) and a heartbeat
 # every 60 s, so serve.py stays up while the window is open. Messages go in as text, never as HTML.
 # Before that (so it works without the button): it keeps the collapsed sections' ids in sessionStorage across
-# Refresh, the folded sidebar <details> (by their data-nav keys) in sessionStorage across pages and Refresh, and
+# Refresh and pages (a page's save replaces only its own sections' ids and keeps the other pages'), the folded
+# sidebar <details> (by their data-nav keys) in sessionStorage across pages and Refresh, and
 # the theme (Default or Iris) in a cookie: serve.py takes a new port each run, and localStorage is per port, a
 # cookie on 127.0.0.1 isn't, so the theme survives a new raptor-stats run. A stored string is only compared with
 # the page's own ids and keys and with "iris"; it never goes into HTML or a selector. Storage errors leave the page
@@ -1132,8 +1133,12 @@ SCRIPT = """(function () {
     if (!Array.isArray(shut)) shut = [];
   } catch (x) { shut = []; }
   function save() {
-    var c = [];
-    for (var j = 0; j < ds.length; j++) if (!ds[j].open) c.push(ds[j].parentNode.id);
+    var c = [], here = [];
+    for (var j = 0; j < ds.length; j++) {
+      here.push(ds[j].parentNode.id);
+      if (!ds[j].open) c.push(ds[j].parentNode.id);
+    }
+    for (j = 0; j < shut.length; j++) if (typeof shut[j] === "string" && here.indexOf(shut[j]) < 0) c.push(shut[j]);
     try { sessionStorage.setItem(CK, JSON.stringify(c)); } catch (x) {}
   }
   for (i = 0; i < ds.length; i++) {

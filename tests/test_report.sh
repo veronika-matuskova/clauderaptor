@@ -895,6 +895,20 @@ assert_contains "refuses a page that is not a report" "$(py 'try:
     r.served_page("<html><body></body></html>", "nonceNONCEnonce1234", "tokenTOKENtoken-_123456")
 except ValueError as ex:
     print("ValueError", ex)')" "ValueError not a report page"
+# An --out name that needs URL quoting, with characters outside [a-z.-]: the link to it is quoted in both files,
+# and served_page still points it at /?t=<token>.
+WO="$TMP/o/weird/My_report #1.html"; WQ="$(qs "$WO")"
+report --db "$FX" --out "$WO" >/dev/null; rc=$?
+assert "pages A10: --out My_report #1.html: exit 0" test "$rc" -eq 0
+assert_contains "pages A10: its own link is quoted (Queue now)" "$(cat "$WO")" \
+  '<a href="My_report%20%231.html" data-page="queue-now" aria-current="page">Queue now</a>'
+assert_contains "pages A10: and quoted on Queue stats" "$(cat "$WQ")" '<a href="My_report%20%231.html" data-page="queue-now">Queue now</a>'
+for f in "$WO" "$WQ"; do
+  page="$(served "$f")"; b="$(basename "$f")"
+  assert_contains "pages A10: served, the quoted name's link goes to /?t=<token> ($b)" "$page" \
+    "<a href=\"/?t=$K\" data-page=\"queue-now\""
+  assert_not_contains "pages A10: served, no link left to the file ($b)" "$page" 'href="My_report'
+done
 
 echo "-- the top bar, the sidebar, collapsible sections, the layout and the themes"
 SERVED="$out"; SEC_IDS="headline rework review-value milestones tokens timeline repos hints data"
@@ -1030,7 +1044,23 @@ for bad in zoom "vw" "vh" "clamp(" "scale("; do assert_not_contains "A10: no $ba
 assert_contains "A11: the script keeps collapsed sections in sessionStorage" "$SERVED" 'sessionStorage.getItem(CK)'
 assert_contains "A11: and saves them" "$SERVED" 'sessionStorage.setItem(CK, JSON.stringify(c))'
 assert_contains "A11: the collapsed ones (not the open ones)" "$SERVED" \
-  'for (var j = 0; j < ds.length; j++) if (!ds[j].open) c.push(ds[j].parentNode.id);'
+  '      if (!ds[j].open) c.push(ds[j].parentNode.id);'
+# The whole section block, as one string: the restore loop, and a save that replaces only this page's ids and
+# keeps the stored ids of the other page's sections (Queue now and Queue stats share CK).
+assert_contains "pages A9: the section memory, restore and save, keeps the other page's collapsed ids" "$SERVED" '  function save() {
+    var c = [], here = [];
+    for (var j = 0; j < ds.length; j++) {
+      here.push(ds[j].parentNode.id);
+      if (!ds[j].open) c.push(ds[j].parentNode.id);
+    }
+    for (j = 0; j < shut.length; j++) if (typeof shut[j] === "string" && here.indexOf(shut[j]) < 0) c.push(shut[j]);
+    try { sessionStorage.setItem(CK, JSON.stringify(c)); } catch (x) {}
+  }
+  for (i = 0; i < ds.length; i++) {
+    if (shut.indexOf(ds[i].parentNode.id) >= 0) ds[i].open = false;
+    ds[i].addEventListener("toggle", save);
+  }
+  var SK = '
 assert_contains "A11: on each section's toggle" "$SERVED" 'ds[i].addEventListener("toggle", save)'
 assert_contains "A11: of the sections' details" "$SERVED" 'document.querySelectorAll("section > details")'
 assert_contains "A11: closes only the stored sections' ids" "$SERVED" 'if (shut.indexOf(ds[i].parentNode.id) >= 0) ds[i].open = false;'
@@ -1049,6 +1079,23 @@ assert_contains "pages A9: saves the folded ones (not the open ones), by key" "$
 assert_contains "pages A9: folds only the stored keys, compared with the page's own" "$SERVED" \
   'if (fold.indexOf(nd[i].getAttribute("data-nav")) >= 0) nd[i].open = false;'
 assert_contains "pages A9: on each sidebar details' toggle" "$SERVED" 'nd[i].addEventListener("toggle", saveNav);'
+# The whole sidebar block, as one string: the restore loop runs over every sidebar <details>, folds only the
+# stored keys, and opens none.
+assert_contains "pages A9: the sidebar block, read, save and the restore loop, as one" "$SERVED" '  var SK = "clauderaptor-stats-sidebar", nd = document.querySelectorAll("nav details[data-nav]"), fold = [];
+  try {
+    fold = JSON.parse(sessionStorage.getItem(SK) || "[]");
+    if (!Array.isArray(fold)) fold = [];
+  } catch (x) { fold = []; }
+  function saveNav() {
+    var c = [];
+    for (var j = 0; j < nd.length; j++) if (!nd[j].open) c.push(nd[j].getAttribute("data-nav"));
+    try { sessionStorage.setItem(SK, JSON.stringify(c)); } catch (x) {}
+  }
+  for (i = 0; i < nd.length; i++) {
+    if (fold.indexOf(nd[i].getAttribute("data-nav")) >= 0) nd[i].open = false;
+    nd[i].addEventListener("toggle", saveNav);
+  }
+  function palette(v) {'
 assert_contains "pages A9: the section memory is as it was" "$SERVED" 'var CK = "clauderaptor-stats-collapsed"'
 assert "pages A9: the sidebar's details have the keys the script reads" test "$(grep -o 'data-nav="[a-z-]*"' "$QS" | tr '\n' ' ')" = \
   'data-nav="cat-pr-queue" data-nav="page-queue-now" data-nav="page-queue-stats" '

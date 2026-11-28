@@ -39,7 +39,8 @@ The task above gives the repo, the commit to plan at and the file with the reque
    A1… are the only criteria in it. The later parts go in the `## Later parts` section: they are not part of this
    change, and each is planned later, from its own request, after the part before it merges. Each later part
    has a title, its size estimate, its scope in one or two sentences, a `Uses:` line and a `Leaves:` line, and no
-   `A<n>:` lines. A file a later part will add is named with "add" or "new". Interfaces: part 1's Requirements
+   `A<n>:` lines. A file, function or flag a later part will add is named on a line with "add" or "new"
+   (e.g. "Leaves: new `render_page()`"). Interfaces: part 1's Requirements
    end with a `Leaves for later parts:` bullet, and each later part's `Uses:` and `Leaves:` lines, give exact
    names: functions, files, flags, env vars and output formats.
 9. Review focus. Before you finish, list the failure modes the request implies that no criterion checks yet (an

@@ -896,6 +896,11 @@ assert_contains "A12: a brief with Later parts: exit 0" "$out" "exit=0"
 assert "A12: the brief has the section" grep -q '^## Later parts$' "$lfile"
 assert_contains "A12: no flag, a new file in a later part included" "$(cat "${lfile%.md}-sniff.md")" "Flags: 0 hard, 0 soft"
 assert "A12: one claude call" test "$(cat "$STUB/calls/n")" = 1
+assert_contains "fix 1: plan.md asks for add/new on a function or flag a later part adds" "$args" 'A file, function or flag a later part will add is named on a line with "add" or "new"'
+LP2=$'## Later parts\nThese parts are not part of this change.\n- Part 2: the page, about 200 changed lines. It adds `scripts/queue/x.sh`.\n  Uses: `tests/test_notes.sh`\n  Leaves: new `render_page()` and the new flag `--page`\n'
+brief_text ready | LP="$LP2" awk '/^## Risk/{print ENVIRON["LP"]} {print}' > "$STUB/result"; out="$(rv --plan "$M" "$TMP/request.md")"; lfile="$(saved_of "$out")"
+assert_contains "fix 1: a later part's Leaves: with a new function and flag: exit 0" "$out" "exit=0"
+assert_contains "fix 1: no flag" "$(cat "${lfile%.md}-sniff.md")" "Flags: 0 hard, 0 soft"
 pbrief nothing questions > "$STUB/result"; pbrief nothing questions '- And `gone.js`.' > "$STUB/result2"; out="$(pv)"
 assert_contains "two hard flags left: plural" "$out" "the brief's sniff has 2 hard flags left"
 assert_contains "questions and flags left: both lines" "$out" $'the brief has open questions for the user\nthe brief\'s sniff has 2 hard flags left\nexit=1'

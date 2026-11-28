@@ -28,7 +28,7 @@ export PATH="$TMP/gitbin:$PATH" HOLD="$TMP/hold"
 stop_servers() { local p; while read -r p; do kill -9 "$p" 2>/dev/null; done < <(cat "$TMP/pids" 2>/dev/null); rm -rf "$TMP"; }
 trap stop_servers EXIT
 
-SD="$XDG_STATE_HOME/clauderaptor-stats"; DB="$SD/stats.db"; OUT="$SD/report.html"
+SD="$XDG_STATE_HOME/clauderaptor-stats"; DB="$SD/stats.db"; OUT="$SD/report.html"; QS="$SD/queue-stats.html"
 # event <n>: a merged branch feat/b<n>
 event() { printf '{"v":1,"ts":"2026-10-0%dT10:00:00.000Z","event":"merged","repo":"app","branch":"feat/b%d","job_id":"%d-feat-b%d","pr":%d}\n' \
   "$1" "$1" "$1" "$1" "$1" >> "$PR_QUEUE_DIR/events.jsonl"; }
@@ -118,7 +118,39 @@ assert_contains "a JSON reply: no sniffing" "$J" "X-Content-Type-Options: nosnif
 assert_contains "a JSON reply: no referrer" "$J" "Referrer-Policy: no-referrer"
 nonce2="$(req "$PORT" GET "/?t=$TOKEN" | sed -n "s/^Content-Security-Policy:.*'nonce-\([A-Za-z0-9_-]*\)'.*/\1/p")"
 assert "a new nonce for each page" test -n "$nonce2" -a "$nonce2" != "$nonce"
+assert_contains "it is Queue now" "$R" '<title>Queue now · clauderaptor stats</title>'
+# The sidebar's links on a served page point at the server, with its token.
+assert "pages A10: the served sidebar's page links carry the token" test \
+  "$(grep -o '<nav.*</nav>' <<<"$R" | grep -o 'href="[^"]*"' | sed -E 's/#[a-z-]+"$/"/' | sort | uniq -c | tr -s ' ' | tr '\n' '|')" = \
+  " 1 href=\"/?t=$TOKEN\"| 10 href=\"/queue-stats.html?t=$TOKEN\"|"
+
+echo "-- the Queue stats page"
+R="$(req "$PORT" GET "/queue-stats.html?t=$TOKEN")"
+assert "pages A11: the right token: 200" test "$(head -1 <<<"$R")" = 200
+csp="$(grep -i '^Content-Security-Policy:' <<<"$R")"
+nonce="$(sed -n "s/.*'nonce-\([A-Za-z0-9_-]*\)'.*/\1/p" <<<"$csp")"
+assert "pages A11: the CSP header has a nonce" test "${#nonce}" -ge 16
+assert_contains "pages A11: the same CSP" "$csp" \
+  "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; script-src 'nonce-$nonce'; connect-src 'self'; frame-ancestors 'none'"
+assert "pages A11: one script" test "$(grep -o '<script' <<<"$R" | wc -l)" -eq 1
+assert_contains "pages A11: with the nonce" "$R" "<script nonce=\"$nonce\">(function () {"
+assert_contains "pages A11: not in a frame" "$R" "X-Frame-Options: DENY"
+assert_contains "pages A11: not cached" "$R" "Cache-Control: no-store"
+assert_contains "pages A11: no referrer" "$R" "Referrer-Policy: no-referrer"
+assert_contains "pages A11: it is Queue stats" "$R" '<title>Queue stats · clauderaptor stats</title>'
 assert_contains "the page has the db's numbers" "$R" 'Merged branches</div><div class="tv">1<'
+assert "pages A10: its sidebar's page links carry the token" test \
+  "$(grep -o '<nav.*</nav>' <<<"$R" | grep -o 'href="[^"]*"' | sed -E 's/^href="#[a-z-]+"$/#/' | sort | uniq -c | tr -s ' ' | tr '\n' '|')" = \
+  " 9 #| 1 href=\"/?t=$TOKEN\"| 1 href=\"/queue-stats.html?t=$TOKEN\"|"
+assert "pages A12: no token: 403" test "$(code "$PORT" GET /queue-stats.html)" = 403
+assert "pages A12: a wrong token: 403" test "$(code "$PORT" GET "/queue-stats.html?t=${TOKEN%?}x")" = 403
+assert "pages A12: an empty token: 403" test "$(code "$PORT" GET "/queue-stats.html?t=")" = 403
+assert "pages A12: another host: 403" test "$(code "$PORT" GET "/queue-stats.html?t=$TOKEN" "Host: evil.example:$PORT")" = 403
+assert "pages A12: localhost:<port>: 200" test "$(code "$PORT" GET "/queue-stats.html?t=$TOKEN" "Host: localhost:$PORT")" = 200
+for pth in /report.html /stats.db /../queue-stats.html /queue-stats.html/ /Queue-Stats.html /queue-stats.htm /x/queue-stats.html; do
+  assert "pages A12: GET $pth with the token: 404" test "$(code "$PORT" GET "$pth?t=$TOKEN")" = 404
+done
+assert "pages A12: POST /queue-stats.html: 404" test "$(code "$PORT" POST /queue-stats.html "X-Raptor-Token: $TOKEN")" = 404
 
 echo "-- the token"
 assert "no token: 403" test "$(code "$PORT" GET /)" = 403
@@ -170,9 +202,13 @@ assert "a ticket opens the page: 200" test "$(code "$PORT" GET "/?k=$tk")" = 200
 assert "only once: 403" test "$(code "$PORT" GET "/?k=$tk")" = 403
 assert "a made-up ticket: 403" test "$(code "$PORT" GET "/?k=${tk%?}x")" = 403
 assert "the token as a ticket: 403" test "$(code "$PORT" GET "/?k=$TOKEN")" = 403
+tk="$(body "$PORT" POST /ticket "X-Raptor-Token: $TOKEN" | python3 -I -B -c 'import json, sys; print(json.load(sys.stdin)["ticket"])')"
+assert "pages A12: a ticket doesn't open /queue-stats.html: 403" test "$(code "$PORT" GET "/queue-stats.html?k=$tk")" = 403
+assert "pages A12: and isn't used up there: it then opens /" test "$(code "$PORT" GET "/?k=$tk")" = 200
+assert "pages A12: once" test "$(code "$PORT" GET "/?k=$tk")" = 403
 
 echo "-- refresh picks up new data"
-assert_contains "no sessions yet" "$(body "$PORT" GET "/?t=$TOKEN")" '<tr><td>sessions</td><td class="num">0</td></tr>'
+assert_contains "no sessions yet" "$(body "$PORT" GET "/queue-stats.html?t=$TOKEN")" '<tr><td>sessions</td><td class="num">0</td></tr>'
 assert_contains "the queue: nothing yet" "$(body "$PORT" GET "/?t=$TOKEN")" '<h3>app</h3><p class="empty">Nothing running or queued.</p>'
 event 2
 # a branch queued since: Queue now reads the queue's files at each rebuild
@@ -185,14 +221,16 @@ printf '%s\n' '{"type":"assistant","timestamp":"2026-10-02T10:00:00.000Z","sessi
 R="$(req "$PORT" POST /refresh "X-Raptor-Token: $TOKEN" "Origin: http://127.0.0.1:$PORT")"
 assert "200" test "$(head -1 <<<"$R")" = 200
 assert_contains "ok" "$R" '{"ok": true, "message": "refreshed"}'
-assert_contains "the page has the new numbers" "$(body "$PORT" GET "/?t=$TOKEN")" 'Merged branches</div><div class="tv">2<'
-assert_contains "and so does the file" "$(cat "$OUT")" 'Merged branches</div><div class="tv">2<'
+assert_contains "pages A14: the stats page has the new numbers" "$(body "$PORT" GET "/queue-stats.html?t=$TOKEN")" 'Merged branches</div><div class="tv">2<'
+assert_contains "pages A14: and so does its file" "$(cat "$QS")" 'Merged branches</div><div class="tv">2<'
 assert_contains "the page shows the queue as it is now" "$(body "$PORT" GET "/?t=$TOKEN")" \
   '<h4>Queued</h4><ol class="q"><li><span class="qb">feat/now-queued</span>, waiting '
 assert_not_contains "and no longer says it is empty" "$(body "$PORT" GET "/?t=$TOKEN")" "Nothing running or queued."
 assert_not_contains "which has no script" "$(cat "$OUT")" "<script"
 assert "and stays 0600" test "$(stat -c %a "$OUT")" = 600
-assert_contains "the ingest read --projects" "$(body "$PORT" GET "/?t=$TOKEN")" '<tr><td>sessions</td><td class="num">1</td></tr>'
+assert_not_contains "pages A14: the stats file has no script" "$(cat "$QS")" "<script"
+assert "pages A14: and stays 0600" test "$(stat -c %a "$QS")" = 600
+assert_contains "the ingest read --projects" "$(body "$PORT" GET "/queue-stats.html?t=$TOKEN")" '<tr><td>sessions</td><td class="num">1</td></tr>'
 assert_contains "the page shows a failed refresh's error, and reloads only on ok" "$(body "$PORT" GET "/?t=$TOKEN")" \
   'if (r.ok && j.ok) { location.reload(); return; }
         say("Refresh failed: " + (j.error || "HTTP " + r.status));'
@@ -225,6 +263,18 @@ assert_contains "says so" "$R" "the report file is not a report page"
 assert_not_contains "and doesn't serve it" "$R" "not the report"
 mv "$TMP/report.bak" "$OUT"
 assert "the report again: 200" test "$(code "$PORT" GET "/?t=$TOKEN")" = 200
+mv "$QS" "$TMP/stats.bak"
+R="$(req "$PORT" GET "/queue-stats.html?t=$TOKEN")"
+assert "pages A13: no stats file: 503" test "$(head -1 <<<"$R")" = 503
+assert "pages A13: says to run raptor-stats" test "$(sed '1,/^$/d' <<<"$R")" = "no report yet: run raptor-stats"
+assert "pages A13: while / still opens" test "$(code "$PORT" GET "/?t=$TOKEN")" = 200
+echo '<html><body>not the stats page</body></html>' > "$QS"
+R="$(req "$PORT" GET "/queue-stats.html?t=$TOKEN")"
+assert "pages A13: a stats file that is not a report page: 500" test "$(head -1 <<<"$R")" = 500
+assert "pages A13: says so" test "$(sed '1,/^$/d' <<<"$R")" = "the report file is not a report page: run raptor-stats"
+assert_not_contains "pages A13: and doesn't serve it" "$R" "not the stats page"
+mv "$TMP/stats.bak" "$QS"
+assert "pages A13: the stats page again: 200" test "$(code "$PORT" GET "/queue-stats.html?t=$TOKEN")" = 200
 
 echo "-- one refresh at a time"
 mkfifo "$HOLD"  # the ingest's git waits on it until the test writes
@@ -268,11 +318,24 @@ echo "-- the log"
 assert_not_contains "no token in the log" "$(cat "$SD.log")" "$TOKEN"
 assert_not_contains "no ticket in the log" "$(cat "$SD.log")" "$tk"
 assert_contains "but the requests" "$(cat "$SD.log")" "GET / 200"
+assert_contains "pages A12: and the stats page's" "$(cat "$SD.log")" "GET /queue-stats.html 200"
 
 echo "-- stops"
 kill "$PID"
 assert "on SIGTERM" gone "$PID"
 assert "and removes serve.json" test ! -e "$SD/serve.json"
+
+echo "-- --out elsewhere: the other pages are read from next to it"
+SD3="$TMP/xdg3/clauderaptor-stats"; mkdir -p "$SD3" "$TMP/xo"; cp "$DB" "$SD3/"
+python3 -I -B "$RP" --db "$DB" --out "$TMP/xo/x.html" >/dev/null 2>&1
+start_server "$SD3" --out "$TMP/xo/x.html" --idle 120
+R="$(req "$PORT" GET "/queue-stats.html?t=$TOKEN")"
+assert "pages A11: 200 from <dir>/queue-stats.html (none in the stats folder)" test "$(head -1 <<<"$R")" = 200 -a ! -e "$SD3/queue-stats.html"
+assert_contains "pages A11: Merged branches" "$R" 'Merged branches</div><div class="tv">'
+assert_contains "pages A11: / is x.html" "$(body "$PORT" GET "/?t=$TOKEN")" '<title>Queue now · clauderaptor stats</title>'
+mv "$TMP/xo/queue-stats.html" "$TMP/xo/moved.html"
+assert "pages A11: and it is that file: gone, 503" test "$(code "$PORT" GET "/queue-stats.html?t=$TOKEN")" = 503
+kill "$PID"; gone "$PID"
 
 echo "-- idle timeout"
 SD2="$TMP/xdg2/clauderaptor-stats"; mkdir -p "$SD2"; cp "$DB" "$OUT" "$SD2/"

@@ -24,8 +24,9 @@ server (`serve.py open`). The parts on their own: `stats.py` (ingest, `stats.py 
 
 ## Refresh
 
-The window's header has a **Refresh** button and the time of the last ingest. Refresh runs the ingest and
-rebuilds the report, then reloads the page; an error shows next to the button (the details are in `serve.log`).
+The top bar of every page has a **Refresh** button and the time of the last ingest. Refresh runs the ingest and
+rebuilds all pages, then reloads the page you are on; an error shows next to the button (the details are in
+`serve.log`).
 
 The button needs `serve.py`, which `raptor-stats` starts in the background: Python's standard library only, on
 `127.0.0.1` and a free port, for this stats folder. Running `raptor-stats` again while it is up reuses it and
@@ -35,19 +36,28 @@ a one-time link, not the token. The page's script runs under a CSP nonce and can
 page sends a heartbeat every minute; the server stops 10 minutes after its last request (`--idle`), so soon
 after the window closes. Opened as a plain file, the page has no script and the button stays hidden.
 
+The server serves Queue now at `/` (the `--out` file, `report.html`) and every other page at `/<file>` (Queue
+stats at `/queue-stats.html`, from the file next to `report.html`), each with the token; the sidebar's links on a
+served page carry it. Any other path is 404, and Edge's one-time link opens only `/`.
+
 ## Layout
 
-A sticky row of quick links at the top leads to each section, and each section can be collapsed by clicking its
-heading. The served page remembers collapsed sections across Refresh (the plain file starts with all open). From
-a 1200px window the page shows two columns: Queue now, Headline, Cost and tokens, Timeline and By repo span both,
-Rework sits next to Review value and What to change next to Data. Charts never render larger than in one column
-(722px); tables use the section's full width. The theme picker in the link row switches between Default and Iris
-(skydeck's palette, MIT); the served page keeps the choice in a cookie on 127.0.0.1, so it survives Refresh and a
-new `raptor-stats` run (which gets a new port).
+The app is a set of pages. Each has the same top bar (the logo, "clauderaptor stats", Refresh, the last ingest
+and the theme picker) and the same sidebar on the left. The sidebar lists the categories and their pages, so far
+"PR queue" with **Queue now** (`report.html`) and **Queue stats** (`queue-stats.html`, next to it), and under
+each page the links to its sections (Queue now has only one, so none). Categories and pages can be folded; the
+served pages remember what is folded while the window is open. Each section can be collapsed by clicking its
+heading, and the served page remembers collapsed sections across Refresh (the plain file starts with all open).
+
+From a 1420px window (1200px plus the 220px sidebar) Queue stats shows two columns: Headline, Cost and tokens,
+Timeline and By repo span both, Rework sits next to Review value and What to change next to Data. Charts never
+render larger than in one column (722px); tables use the section's full width. The theme picker in the top bar
+switches between Default and Iris (skydeck's palette, MIT); the served page keeps the choice in a cookie on
+127.0.0.1, so it survives Refresh and a new `raptor-stats` run (which gets a new port).
 
 ## Queue now
 
-The report's first section shows what the PR queue is doing right now, per repo: the running branch, its step
+The Queue now page, the one the window opens on, shows what the PR queue is doing right now, per repo: the running branch, its step
 (merging main, code review, test review, judge, e2e, waiting for CI, merging) and for how long; the queued
 branches in order, with their wait; and the last failures that nobody has re-queued yet (5 per repo, "needs your
 decision" marked). It is read from the queue's files (`$PR_QUEUE_DIR`) each time the report is built, not from

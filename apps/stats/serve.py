@@ -13,11 +13,13 @@ stops at most --idle seconds after the window closes.
 
 The server binds 127.0.0.1 on a free port and makes a random token (secrets.token_urlsafe). Every request needs
 a Host of 127.0.0.1:<port> or localhost:<port> (against DNS rebinding) and the token, else 403:
-- GET /?t=<token>, or GET /?k=<ticket>: the report file as a page with a CSP nonce, the script and the token
-  (report.served_page). A ticket is a link for one Edge window: it works once, for 2 minutes.
+- GET /?t=<token>, or GET /?k=<ticket>: the first page of report.PAGES (Queue now, the --out file), and
+  GET /<file>?t=<token> for each other page (Queue stats: /queue-stats.html, read from its file next to --out):
+  the file as a page with a CSP nonce, the script and the token (report.served_page, which also points the page
+  links at the server). A ticket is a link for one Edge window: it works once, for 2 minutes, and only on /.
 - POST /refresh, /heartbeat or /ticket with the header X-Raptor-Token: <token>, and no Origin or the page's own
-  (http://<Host>): /refresh runs stats.py ingest and report.py --out (subprocesses), one at a time (409 while one
-  runs), and says {"ok": ...} with a short message, never a traceback or a path (those go to the log);
+  (http://<Host>): /refresh runs stats.py ingest and report.py --out, which rebuilds every page (subprocesses),
+  one at a time (409 while one runs), and says {"ok": ...} with a short message, never a traceback or a path (those go to the log);
   /heartbeat keeps the server up; /ticket makes a ticket (what open asks for).
 Other paths are 404, other methods 501.
 The token never goes into a process's arguments nor a world-readable file: the server writes it, with its pid
@@ -58,6 +60,17 @@ START_TIMEOUT = 15  # for a new server to say it's ready
 MAX_BODY = 4096
 TOKEN_HEADER = "X-Raptor-Token"
 POST_PATHS = ("/refresh", "/heartbeat", "/ticket")
+
+
+def page_file(out, path):
+    """The file of the page a GET path names (from report.PAGES: / is --out, /<file> another page's file next to
+    it), or None."""
+    if path == "/":
+        return out
+    for p in report.PAGES[1:]:
+        if path == "/" + p.file:
+            return os.path.join(os.path.dirname(out), p.file)
+    return None
 
 
 def die(msg, code=2):
@@ -236,15 +249,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self.host():
             return self.forbidden()
         u = urllib.parse.urlsplit(self.path)
-        if u.path != "/":
+        f = page_file(srv.out, u.path)
+        if f is None:
             return self.reply(404, {"ok": False, "error": "not found"})
         q = urllib.parse.parse_qs(u.query, keep_blank_values=True)
         t, k = q.get("t", []), q.get("k", [])
-        if not ((len(t) == 1 and not k and srv.authorized(t[0])) or (len(k) == 1 and not t and srv.use_ticket(k[0]))):
+        # A ticket opens only / (the page's script then moves to /?t=), and isn't used up on another path.
+        if not ((len(t) == 1 and not k and srv.authorized(t[0]))
+                or (len(k) == 1 and not t and u.path == "/" and srv.use_ticket(k[0]))):
             return self.forbidden()
         srv.touch()
         try:
-            with open(srv.out, encoding="utf-8") as fh:
+            with open(f, encoding="utf-8") as fh:
                 page = fh.read()
         except OSError:
             return self.reply(503, body=b"no report yet: run raptor-stats\n", ctype="text/plain")

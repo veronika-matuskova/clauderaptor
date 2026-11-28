@@ -478,7 +478,7 @@ FENCE_RE = re.compile(r"^\s*(```|~~~)")
 EG_RE = re.compile(r"(?<!\w)e\.g\.", re.I)
 HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*$")
 _MARK = r"^\s*(?:[-*+]\s+|[0-9]+[.)]\s+)?[*_]*"
-SIZE_RE = re.compile(_MARK + r"Size[*_]*:[*_]*\s*(?:about|around|approx\.?|~)?\s*[0-9]", re.I)
+SIZE_RE = re.compile(_MARK + r"Size[*_]*:[*_]*\s*(?:about\s*)?[0-9]", re.I)
 FOCUS_RE = re.compile(_MARK + r"Review focus[*_]*:", re.I)
 # "Check:", "Checks:", or "Check (manual, after the PR opens):": the parenthetical is part of the Check's text.
 CHECK_RE = re.compile(r"[*_`]*\bchecks?\s*(\([^)\n]*\))?\s*[*_`]*\s*:[*_`]*", re.I)

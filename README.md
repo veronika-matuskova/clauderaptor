@@ -48,4 +48,14 @@ Optional apps that live in `apps/`, each with its own install (`clauderaptor`'s 
 Runs before every commit via the pre-commit hook. Every script needs tests in `tests/test_<name>.sh`.
 
 ## Credits
-Several of the PR queue's ideas come from Vojtěch Havránek's [vojtahavranek/claude](https://github.com/vojtahavranek/claude): briefs with numbered acceptance criteria and a "Not proven" line, treating agents' reports as claims, the brief's check for what it leaves out, and a judge that checks findings with RAN/READ evidence. They are reworded here; no files or text are copied.
+
+### vojtahavranek/claude
+Vojtěch Havránek's [vojtahavranek/claude](https://github.com/vojtahavranek/claude) gave the PR queue several ideas: briefs with numbered acceptance criteria and a "Not proven" line, treating agents' reports as claims, the brief's check for what it leaves out, and a judge that checks findings with RAN/READ evidence. They are reworded here; no files or text are copied.
+
+### obra/superpowers
+Jesse Vincent's [obra/superpowers](https://github.com/obra/superpowers) (commit 22f0b46, MIT license) is the source of:
+- the `brainstorming` skill (`claude/skills/brainstorming/`), adapted for the main session;
+- the `writing-skills` skill (`claude/skills/writing-skills/`), shortened, with tests run in `claude -p` sessions;
+- the planner's Review focus, Interfaces and Proportion checks (`scripts/queue/plan.md`), taken from its `writing-plans` skill.
+
+A copy of its license is next to each skill, in `LICENSE`.

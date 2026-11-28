@@ -40,12 +40,14 @@ A micro-test checks the wording itself, sample by sample:
   `--disallowed-tools "Edit,Write,NotebookEdit"`. Without `--safe-mode` the session loads the installed
   guidance from `~/.claude` (a symlink to this repo's `claude/`), so the control wouldn't be a control.
 
-A sample of `review-judge.md`, from the checkout (`task.md`: the task header, then the prompt variant):
+A sample of `review-judge.md`, run from the checkout, with its files in the test folder (`task.md`: the
+task header, then the prompt variant):
 
 ```sh
-~/code/clauderaptor/scripts/capped.sh claude -p "$(cat task.md)" --output-format json --permission-mode auto \
-  --model opus --effort high --safe-mode --append-system-prompt-file rules.md \
-  --disallowed-tools "Edit,Write,NotebookEdit" </dev/null > control-1.json
+t=~/code/clauderaptor/tasks/skill-tests/<file-slug>-<yyyy-mm-dd>
+~/code/clauderaptor/scripts/capped.sh claude -p "$(cat "$t/task.md")" --output-format json --permission-mode auto \
+  --model opus --effort high --safe-mode --append-system-prompt-file "$t/rules.md" \
+  --disallowed-tools "Edit,Write,NotebookEdit" </dev/null > "$t/control-1.json"
 ```
 
 **Where they go:** `tasks/skill-tests/<file-slug>-<yyyy-mm-dd>/` in the main checkout (gitignored by

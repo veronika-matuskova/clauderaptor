@@ -196,7 +196,7 @@ rmdir "$TJ"
 echo "-- empty-db guard (A17)"
 fresh; t add-epic e1; assert "no tasks.json: ok" test "$RC" -eq 0
 fresh; echo '{"version": 1, "epics": []}' > "$TJ"; t add-epic e1; assert "empty backup: ok" test "$RC" -eq 0
-for content in '{"version": 1, "epics": [{"name": "old", "stories": []}]}' 'not json'; do
+for content in '{"version": 1, "epics": [{"name": "old", "stories": []}]}' 'not json' '[]'; do
   fresh; printf '%s\n' "$content" > "$TJ"; snap
   t add-epic e1
   fails "backup '${content:0:12}'" "tasks: $TJ holds a backup but the db $DB has no epics: it would be overwritten. Move the file away to start a new store; nothing changed"
@@ -236,6 +236,28 @@ t add e1 T; fails "add on a store with no epics" "tasks: no epic e1; the epics a
 mkdir -p "$CLAUDERAPTOR_TASKS_STATE_DIR"; echo "this is not a database, just text" > "$DB"
 t add-epic e1; fails "db that is not sqlite" "tasks: db error: "
 assert_contains "db error says nothing changed" "$OUT" "; nothing changed"
+fresh
+
+echo "-- second review round"
+fresh; t add-epic e1 >/dev/null; t add e1 T --number 1 >/dev/null
+t status e1/1 in-progress
+assert "status in-progress prints and stores 'in progress'" test "$OUT" = "@1 e1/1: idea -> in progress"
+assert "tasks.json holds 'in progress'" test "$(jq_py "$TJ" 'print(d["epics"][0]["stories"][0]["status"])')" = "in progress"
+ln "$TJ" "$TMP/hardlink.json"; cp "$TJ" "$TMP/hardlink.before"
+t add e1 U; assert "tasks.json replaced, not written in place" cmp "$TMP/hardlink.json" "$TMP/hardlink.before"
+assert "and the new tasks.json has the change" grep -q '"U"' "$TJ"
+assert "schema_version holds 1" test "$(python3 -I -B -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('SELECT version FROM schema_version').fetchall())" "$DB")" = "[(1,)]"
+chmod 644 "$DB"; t add e1 V
+assert "an existing db is tightened to 0600" test "$(stat -c %a "$DB")" = 600
+t list --tasks-dir "$TMP/A"; assert "list accepts --tasks-dir" test "$RC" -eq 0
+assert_contains "list --tasks-dir lists" "$OUT" "@1 1 T [in progress]"
+fresh; HASHSTATE="$TMP/a#b"
+CLAUDERAPTOR_TASKS_STATE_DIR="$HASHSTATE" t add-epic e1
+CLAUDERAPTOR_TASKS_STATE_DIR="$HASHSTATE" t add e1 T --number 1 >/dev/null
+CLAUDERAPTOR_TASKS_STATE_DIR="$HASHSTATE" t list
+assert "list with a # in the state dir" test "$OUT" = "$(printf 'e1 (1 open, 0 done)\n  @1 1 T [idea]')"
+CLAUDERAPTOR_TASKS_STATE_DIR="$HASHSTATE" t status @1 "done"
+assert "status @id with a # in the state dir" test "$OUT" = "@1 e1/1: idea -> done"
 fresh
 
 echo "-- help and docs (A20)"

@@ -46,3 +46,6 @@ Optional apps that live in `apps/`, each with its own install (`clauderaptor`'s 
     tests/run.sh
 
 Runs before every commit via the pre-commit hook. Every script needs tests in `tests/test_<name>.sh`.
+
+## Credits
+Several of the PR queue's ideas come from Vojtěch Havránek's [vojtahavranek/claude](https://github.com/vojtahavranek/claude): briefs with numbered acceptance criteria and a "Not proven" line, treating agents' reports as claims, the brief's check for what it leaves out, and a judge that checks findings with RAN/READ evidence. They are reworded here; no files or text are copied.

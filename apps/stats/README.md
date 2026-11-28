@@ -94,8 +94,29 @@ end), so a branch started before the milestone stays "before" even when it merge
 with it, and a review without a job by its own time. With several milestones, each one's "before" runs from the
 previous milestone (or the beginning of the data) and its "after" to the next one (or now).
 
+## Tasks
+`tasks.py` is a small task store for the sessions of this machine: epics, and stories that can nest. The db is
+`$CLAUDERAPTOR_TASKS_STATE_DIR/tasks.db`, else `${XDG_STATE_HOME:-~/.local/state}/clauderaptor-tasks/tasks.db`. Like
+the stats db it is never written inside a git checkout (exit 2).
+
+    apps/stats/tasks.py add-epic <name>
+    apps/stats/tasks.py add <epic> <title> [--number N] [--desc D] [--status S] [--parent REF] [--file F]...
+    apps/stats/tasks.py status <ref> <status>
+    apps/stats/tasks.py list [<epic>]
+
+A story is `<epic>/<number>` or `@<id>`; `list` prints both. A bare number is refused. Statuses are `idea`, `in
+progress` (or `in-progress`), `done` and `dropped`. A story with sub-stories counts as done only when all of them do.
+`add-epic` also makes the folder `<tasks dir>/<name>/` when it is missing.
+
+Every change also writes the readable backup `tasks.json` (version 1) in the tasks folder: `--tasks-dir` (after any
+subcommand), else `$CLAUDERAPTOR_TASKS_DIR`, else the `tasks/` folder of the main checkout (also from a worktree),
+which git ignores. A db with no epics never overwrites a `tasks.json` that holds a backup. The Tasks page reads the
+db with `tasks.load(db)`.
+
 ## Data
 The db and the report stay on this machine, in `${XDG_STATE_HOME:-~/.local/state}/clauderaptor-stats/`, never in
 a git checkout: `report.py` and `serve.py` refuse one, and the repo's pre-commit hook refuses stats data. So do the
 server's `serve.json`, `serve.log` and `serve.lock`. The page loads nothing from the network: it talks only to its
 own server on 127.0.0.1.
+
+The task db, `${XDG_STATE_HOME:-~/.local/state}/clauderaptor-tasks/tasks.db`, stays there too.

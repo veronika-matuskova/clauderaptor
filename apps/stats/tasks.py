@@ -180,7 +180,8 @@ def resolve(conn, ref):
     """(id, epic_id, epic name, number) of the story a ref names: <epic>/<number> or @<id>."""
     q = ("SELECT s.id, s.epic_id, e.name, s.number FROM stories s JOIN epics e ON e.id = s.epic_id WHERE %s")
     if ref.startswith("@"):
-        row = conn.execute(q % "s.id = ?", (int(ref[1:]),)).fetchone() if ref[1:].isdigit() else None
+        sid = int(ref[1:]) if re.fullmatch(r"[0-9]+", ref[1:]) else None
+        row = conn.execute(q % "s.id = ?", (sid,)).fetchone() if sid is not None and sid <= 2**63 - 1 else None
     elif "/" in ref:
         epic, number = ref.split("/", 1)
         row = conn.execute(q % "e.name = ? AND s.number = ?", (epic, number)).fetchone()
@@ -225,8 +226,8 @@ def change(args, fn):
 
 def cmd_add_epic(args):
     name = args.name
-    if not name or "/" in name or name.startswith("."):
-        die("bad epic name %r: one folder name, not empty, no /, not starting with ." % name)
+    if not name or "/" in name or name.startswith((".", "@")):
+        die("bad epic name %r: one folder name, not empty, no /, not starting with . or @ (@ starts an @<id> ref)" % name)
     check_one_line("epic name", name)
 
     def fn(conn, tasks_dir):

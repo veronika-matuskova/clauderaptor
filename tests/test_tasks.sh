@@ -281,6 +281,18 @@ printf '%s\n' '{' '  "version": 1,' '  "epics": [' '    {' '      "name": "e1",'
 assert "tasks.json raw text, indent 2" cmp "$TJ" "$TMP/expected.json"
 fresh
 
+echo "-- fourth review round"
+fresh; t add-epic e1 >/dev/null; t add e1 T >/dev/null; snap
+for r in '@²' '@99999999999999999999'; do
+  t status "$r" "done"; fails "status $r" "tasks: no story $r"
+  t add e1 U --parent "$r"; fails "--parent $r" "tasks: no story $r"
+done
+same "bad @ refs"
+t status @9223372036854775807 "done"; fails "largest sqlite id, absent" "tasks: no story @9223372036854775807"
+t add-epic @a; fails "epic name starting with @" "tasks: bad epic name '@a': one folder name, not empty, no /, not starting with . or @ (@ starts an @<id> ref)"
+same "epic @a"
+fresh
+
 echo "-- help and docs (A20)"
 t -h; assert "-h exits 0" test "$RC" -eq 0
 for c in add-epic add status list; do assert_contains "-h names $c" "$OUT" "$c"; done

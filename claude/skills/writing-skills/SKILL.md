@@ -19,8 +19,12 @@ don't write the guidance.
 A micro-test checks the wording itself, sample by sample:
 
 - **One sample = one fresh `claude -p` session**, run under `~/code/clauderaptor/scripts/capped.sh`.
-- **System prompt = the real context** the guidance will live in: the whole file (the full skill, rule file or
-  queue prompt), not the guidance alone. **User message = a task that tempts the failure.**
+- **The real context** the guidance will live in, the whole file, not the guidance alone:
+  - a skill, rule file, agent file or `CLAUDE.md`: the system prompt is the whole file; the user message is a
+    task that tempts the failure.
+  - a queue prompt (`plan.md`, `sniff.md`, `review-tests.md`, `review-judge.md`): build it the way
+    `scripts/queue/review.sh` does. The `-p` message is a task header that tempts the failure, then the whole
+    prompt file; the system prompt (`--append-system-prompt-file`) is a rules file.
 - **Always run a no-guidance control** next to the wording under test: the same file without the guidance.
 - **Reps per variant:** 5 when the guidance runs on Sonnet or Haiku, 3 when it runs on Opus (e.g. `plan.md`,
   `review-judge.md`). One round has at most the control plus 2 wordings.
@@ -30,15 +34,18 @@ A micro-test checks the wording itself, sample by sample:
   different shapes mean the wording doesn't bind: tighten the form before you add words.
 - **Use the model the guidance runs on**, with `--model`: `scripts/queue/review.conf` names it for the queue
   prompts, an agent file's `model:` for an agent. Name a cheap model when the guidance runs on a cheap one.
-- **Flags:** `--safe-mode`, and the context file with `--append-system-prompt-file`. Without `--safe-mode`
-  the session loads the installed guidance from `~/.claude` (a symlink to this repo's `claude/`), so the
-  control wouldn't be a control. These are the flags `scripts/queue/review.sh` starts its sessions with.
+- **Flags,** the ones `scripts/queue/review.sh` starts its sessions with: `--output-format json`,
+  `--permission-mode auto`, `--model`, `--effort` (for a queue prompt, its kind's `<kind>_effort` in
+  `review.conf`), `--safe-mode`, the system prompt with `--append-system-prompt-file`, and
+  `--disallowed-tools "Edit,Write,NotebookEdit"`. Without `--safe-mode` the session loads the installed
+  guidance from `~/.claude` (a symlink to this repo's `claude/`), so the control wouldn't be a control.
 
-A sample, from the checkout:
+A sample of `review-judge.md`, from the checkout (`task.md`: the task header, then the prompt variant):
 
 ```sh
-~/code/clauderaptor/scripts/capped.sh claude -p "$(cat task.md)" --output-format json \
-  --model sonnet --safe-mode --append-system-prompt-file control.md > control-1.json
+~/code/clauderaptor/scripts/capped.sh claude -p "$(cat task.md)" --output-format json --permission-mode auto \
+  --model opus --effort high --safe-mode --append-system-prompt-file rules.md \
+  --disallowed-tools "Edit,Write,NotebookEdit" </dev/null > control-1.json
 ```
 
 **Where they go:** `tasks/skill-tests/<file-slug>-<yyyy-mm-dd>/` in the main checkout (gitignored by

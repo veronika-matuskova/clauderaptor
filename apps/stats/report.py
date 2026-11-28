@@ -8,12 +8,14 @@ ${XDG_STATE_HOME:-~/.local/state}/clauderaptor-stats/stats.db), --out to report.
 pages: the first, Queue now, goes to --out; every other one to its file next to --out (Queue stats:
 queue-stats.html; an --out of that name is refused, exit 2). Each page is self-contained (inline CSS and SVG, the
 logo and icon inlined as data: PNGs, no script, no fonts; the only links go to the pages and their sections), so
-opening it makes no network requests. Every page has the same top bar (the logo, "clauderaptor stats", Refresh,
-Last ingested and the theme picker) and the same sidebar on the left: PAGES' categories, their pages and each
-page's sections, each a <details open>. Each section can be collapsed (a <details>, open at first). From a 1420px
-window (1200px plus the 220px sidebar) a page shows two columns; SVG charts never render larger than in the
-one-column page (722px). Default and Iris (from skydeck) colour themes; the served page's script keeps the theme
-(in a cookie, across raptor-stats runs) and remembers collapsed sections and folded sidebar entries across Refresh.
+opening it makes no network requests. Every page has the same top bar (a breadcrumb "PR queue / <page>", and on the
+right Last ingested, the Theme picker and Refresh) and, on the left, the same sidebar (248px: the logo and the name
+"clauderaptor stats", then PAGES' categories, their pages with an icon, and each page's sections, each a
+<details open>). Each section is a card and can be collapsed (a <details>, open at first). From a 1420px window (the
+248px sidebar leaves 1172px) a page shows two columns; SVG charts never render larger than in the one-column page
+(722px). Default (light or dark, by the system) and Iris (from skydeck; dark only) colour themes; the served page's
+script keeps the theme (in a cookie, across raptor-stats runs) and remembers collapsed sections and folded sidebar
+entries across Refresh.
 Like the db the pages stay on this machine: report.py refuses (exit 2) to write them into a git work tree, and
 writes each 0600, atomically.
 The files have a Refresh button that stays hidden: serve.py serves a page with a script (served_page: a CSP
@@ -937,6 +939,22 @@ def s_queue_now(now=None):
     return section("Queue now", asof + body, "queue-now")
 
 
+# Inline SVG icons (Lucide-style strokes; no xmlns, the pages are HTML and the no-network test forbids "//").
+def svg(size, paths, cls=""):
+    return ('<svg%s width="%d" height="%d" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+            'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">%s</svg>'
+            % (' class="%s"' % cls if cls else "", size, size, paths))
+
+
+CHEV = svg(14, '<path d="m6 9 6 6 6-6"/>', "chev")
+SLASH = svg(14, '<path d="m9 18 6-12"/>')
+ICON_REFRESH = svg(15, '<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/>')
+ICON_NOW = svg(16, '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', "ico")
+ICON_STATS = svg(16, '<path d="M3 3v18h18"/><path d="M8 17v-5"/><path d="M13 17V8"/><path d="M18 17v-9"/>', "ico")
+ICON_PAGE = svg(16, '<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/>', "ico")
+PAGE_ICONS = {"queue-now": ICON_NOW, "queue-stats": ICON_STATS}  # by Page.id; any other page gets ICON_PAGE
+
+
 CSS = """
 .viz-root{color-scheme:light;--surface-1:#fcfcfb;--page:#f9f9f7;--text-primary:#0b0b0b;--text-secondary:#52514e;
 --muted:#898781;--grid:#e1e0d9;--axis:#c3c2b7;--border:rgba(11,11,11,.10);--series-1:#2a78d6;--series-2:#eb6834;
@@ -947,63 +965,118 @@ CSS = """
 :root[data-theme="dark"] .viz-root{color-scheme:dark;--surface-1:#1a1a19;--page:#0d0d0d;--text-primary:#f0efec;
 --text-secondary:#c3c2b7;--grid:#2c2c2a;--axis:#383835;--border:rgba(255,255,255,.10);--series-1:#3987e5;
 --series-2:#d95926;--series-3:#199e70;--track:#184f95}
-/* Iris: the neutral colours of skydeck's Iris palette (skydeck, web/style.css, MIT licence), light and dark. Like
-   skydeck's palettes it leaves the series colours, the track and forced-colors as they are. Set by
+/* Tokens the look adds: a faint shadow in Default light (none in dark), and tints mixed from the theme's own colours. */
+.viz-root{--shadow:0 1px 2px rgba(11,11,11,.05);--hover:color-mix(in srgb,var(--text-primary) 5%,transparent);
+--active:color-mix(in srgb,var(--text-primary) 8%,transparent);--tint:color-mix(in srgb,var(--text-primary) 3%,transparent);
+--warn:color-mix(in srgb,var(--series-2) 72%,var(--text-primary))}
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .viz-root{--shadow:none}}
+:root[data-theme="dark"] .viz-root{--shadow:none}
+/* Iris: the dark neutral colours of skydeck's Iris palette (skydeck, web/style.css, MIT licence). Iris is dark only,
+   whatever the system setting, so it also sets Default dark's series colours and track. Set by
    <html data-palette="iris">; no attribute is Default (above). */
-:root[data-palette="iris"] .viz-root{--page:#ede6fa;--surface-1:#fcfaff;--text-primary:#241523;
---text-secondary:#5c4b78;--muted:#8b7ba8;--grid:#e3daf4;--axis:#d3c6ec;--border:#d5c8ee;--accent:#6c47c9}
-@media (prefers-color-scheme:dark){:root[data-palette="iris"]:where(:not([data-theme="light"])) .viz-root{
---page:#16131f;--surface-1:#241f32;--text-primary:#ece6f2;--text-secondary:#aaa1b9;--muted:#7a7090;--grid:#332c45;
---axis:#41395a;--border:#4b4364;--accent:#9d7df2}}
-:root[data-palette="iris"][data-theme="dark"] .viz-root{--page:#16131f;--surface-1:#241f32;--text-primary:#ece6f2;
---text-secondary:#aaa1b9;--muted:#7a7090;--grid:#332c45;--axis:#41395a;--border:#4b4364;--accent:#9d7df2}
+:root[data-palette="iris"] .viz-root{color-scheme:dark;--page:#16131f;--surface-1:#241f32;--text-primary:#ece6f2;
+--text-secondary:#aaa1b9;--muted:#7a7090;--grid:#332c45;--axis:#41395a;--border:#4b4364;--accent:#9d7df2;
+--series-1:#3987e5;--series-2:#d95926;--series-3:#199e70;--track:#184f95;--shadow:none}
 body{margin:0;background:var(--page);color:var(--text-primary);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
-header{display:flex;align-items:center;gap:14px;padding:12px 16px;border-bottom:1px solid var(--border)}
-.logo{width:96px;height:96px;flex:none}.brand{font-size:17px;font-weight:600;margin:0}
-.shell{display:flex;align-items:flex-start}
-main{flex:1;min-width:0;max-width:1536px;margin:0 auto;padding:24px 16px 48px}
-h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:0 0 12px}h3{font-size:14px;margin:18px 0 6px}
-section{background:var(--surface-1);border:1px solid var(--border);border-radius:8px;padding:16px 18px;margin:16px 0}
-nav{flex:none;box-sizing:border-box;width:220px;position:sticky;top:0;padding:24px 8px 24px 16px}
-nav ul{list-style:none;margin:0;padding-left:16px}nav li{margin:2px 0}nav details{margin:2px 0}
-nav details>summary{color:var(--text-secondary);font-weight:600}
-nav details details>summary{color:var(--text-primary);font-size:14px;font-weight:400}
-nav a{color:var(--accent,var(--text-primary))}nav a[aria-current="page"]{font-weight:600}
-.palette{margin-left:auto;color:var(--text-secondary)}
-.palette[hidden]{display:none}.palette select{font:inherit;background:var(--surface-1);color:var(--text-primary);
-border:1px solid var(--axis);border-radius:6px}
-section>details{margin:0}section>details>summary{color:var(--text-primary);font-size:17px;margin:0 0 12px}
-section>details:not([open])>summary{margin:0}section>details>summary::marker{color:var(--accent,var(--text-secondary))}
-section>details>summary h2{display:inline;margin:0}
+button,select{font:inherit;color:inherit}
+.shell{display:flex;align-items:stretch}.col{flex:1;min-width:0}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;box-sizing:border-box;min-height:56px;padding:10px 24px;
+border-bottom:1px solid var(--border)}
+.crumb{display:flex;align-items:center;gap:6px;color:var(--text-secondary)}.crumb b{color:var(--text-primary);font-weight:500}
+.crumb svg{color:var(--muted)}
+.tools{margin-left:auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px}.tools .sub{font-size:12px}
+.palette{display:flex;align-items:center;gap:8px;color:var(--text-secondary)}.palette[hidden]{display:none}
+.select{position:relative;display:inline-flex}
+.select select{appearance:none;box-sizing:border-box;height:32px;padding:0 30px 0 10px;border:1px solid var(--border);
+border-radius:8px;background:var(--surface-1);box-shadow:var(--shadow);cursor:pointer}
+.select svg{position:absolute;right:9px;top:9px;pointer-events:none;color:var(--text-secondary)}
+.btn{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;height:32px;padding:0 12px;border:1px solid var(--border);
+border-radius:8px;background:var(--surface-1);box-shadow:var(--shadow);font-weight:500;cursor:pointer}
+.btn[hidden]{display:none}.btn:disabled{opacity:.6;cursor:default}
+.btn:hover:enabled,.select select:hover{background:color-mix(in srgb,var(--surface-1) 90%,var(--text-primary))}
+nav{flex:none;box-sizing:border-box;width:248px;position:sticky;top:0;display:flex;flex-wrap:wrap;align-content:flex-start;
+align-items:center;gap:4px;padding:12px 10px;border-right:1px solid var(--border)}
+nav>details{flex:1 0 100%}
+.logo{width:96px;height:96px;flex:none;margin:2px 0 14px 4px}
+.brand{flex:1;min-width:0;margin:0 0 12px 6px;font-size:17px;font-weight:600;line-height:1.2}
+.brand span{display:block;font-size:12px;font-weight:400;color:var(--text-secondary);line-height:1.3}
+nav ul{list-style:none;margin:0;padding:0}nav li{margin:2px 0}nav details{margin:0}
+nav summary{position:relative;display:flex;align-items:center;list-style:none;cursor:pointer}
+nav summary::-webkit-details-marker{display:none}
+nav>details>summary{justify-content:space-between;height:30px;padding:0 8px;border-radius:6px;color:var(--text-secondary);
+font-size:12px;font-weight:500}
+nav>details>summary:hover{background:var(--hover);color:var(--text-primary)}
+nav details details>summary{height:34px;font-size:14px;font-weight:400}
+nav .ico{position:absolute;left:8px;top:9px;pointer-events:none;color:var(--text-secondary)}
+nav details details>summary .chev{position:absolute;right:8px;top:10px;color:var(--text-secondary)}
+nav details:not([open])>summary>.chev{transform:rotate(-90deg)}
+nav a{color:var(--text-primary);text-decoration:none}
+nav details details>summary a{display:block;flex:1;box-sizing:border-box;height:34px;padding:0 28px 0 32px;border-radius:7px;line-height:34px}
+nav a:hover{background:var(--hover)}
+nav a[aria-current="page"]{background:var(--active);color:var(--accent,var(--text-primary));font-weight:500}
+nav details details>ul{margin:2px 0 8px 16px;padding-left:10px;border-left:1px solid var(--border)}
+nav details details>ul a{display:block;padding:4px 8px;border-radius:6px;color:var(--text-secondary)}
+nav details details>ul a:hover{color:var(--text-primary)}
+main{box-sizing:border-box;max-width:1536px;margin:0 auto;padding:24px 24px 48px}
+h1{font-size:22px;font-weight:600;letter-spacing:-.01em;margin:0 0 4px}h1+.sub{margin:0}
+h2{font-size:17px;font-weight:600;letter-spacing:-.01em;margin:0 0 12px}
+h3{font-size:14px;font-weight:600;margin:20px 0 8px}details>h3:first-of-type,details>.sub+h3{margin-top:4px}
+section{background:var(--surface-1);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);margin:16px 0}
+section>details{margin:0;padding:0 20px 20px}section>details:not([open]){padding-bottom:0}
+section>details>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;box-sizing:border-box;
+margin:0 -20px;padding:16px 20px;border-radius:12px;list-style:none;color:var(--text-primary);font-size:17px}
+section>details>summary::-webkit-details-marker{display:none}
+section>details>summary:hover{background:var(--tint)}
+section>details>summary::after{content:"";flex:none;width:7px;height:7px;margin-right:4px;
+border-right:1.5px solid var(--text-secondary);border-bottom:1.5px solid var(--text-secondary);
+transform:translateY(-2px) rotate(45deg)}
+section>details:not([open])>summary::after{transform:rotate(-45deg)}
+section>details>summary h2{margin:0}
+#headline{background:none;border:0;box-shadow:none}
+#headline>details{padding:0}#headline>details>summary{margin:0;padding:0 0 12px}#headline>details>summary:hover{background:none}
 @media (min-width:1420px){.sections{display:grid;grid-template-columns:1fr 1fr;column-gap:16px;row-gap:16px;
 align-items:start;margin:16px 0}.sections>section{margin:0;min-width:0}.wide{grid-column:1/-1}}
-.sub,.n,.empty,.legend{color:var(--text-secondary)}.n{font-weight:400;font-size:12px;margin-left:6px}
-.empty{font-style:italic}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}
-.tile{border:1px solid var(--border);border-radius:8px;padding:10px 12px}
-.tl{color:var(--text-secondary);font-size:12px}.tv{font-size:24px;font-weight:600;margin:2px 0}
+.sub,.empty,.legend{color:var(--text-secondary)}.empty{font-style:italic}
+.n{display:inline-flex;align-items:center;height:20px;padding:0 8px;margin-left:8px;border:1px solid var(--border);
+border-radius:999px;background:var(--tint);color:var(--text-secondary);font-size:12px;font-weight:500;vertical-align:1px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:16px}
+.tile{background:var(--surface-1);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);padding:16px 18px}
+.tl{color:var(--text-secondary);font-size:12px;font-weight:500}
+.tv{font-size:24px;font-weight:600;margin:6px 0 2px;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
 .ts{color:var(--muted);font-size:12px}
 .chart{width:100%;max-width:722px;height:auto;display:block}.chart text{font:12px system-ui,-apple-system,"Segoe UI",sans-serif}
 .lbl,.val{fill:var(--text-primary)}.tick{fill:var(--muted);font-variant-numeric:tabular-nums}
-.grid{stroke:var(--grid);stroke-width:1}.axis{stroke:var(--axis);stroke-width:1}
+.grid{stroke:var(--grid);stroke-width:1;stroke-dasharray:3 3}.axis{stroke:var(--axis);stroke-width:1}
 .s1{fill:var(--series-1)}.s2{fill:var(--series-2)}.s3{fill:var(--series-3)}.track{fill:var(--track)}
 .inside{fill:#fff;font-weight:600}.hit{fill:transparent}.mark:hover path,.mark:hover rect:not(.hit){opacity:.8}
 .legend span{margin-right:14px;white-space:nowrap}
 .rule-mark{stroke:var(--series-2);stroke-width:2;stroke-dasharray:4 3}
-.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.sw{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
 i.s1{background:var(--series-1)}i.s2{background:var(--series-2)}i.s3{background:var(--series-3)}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:722px}@media (max-width:640px){.pair{grid-template-columns:1fr}}
-table{border-collapse:collapse;width:100%;margin:6px 0;font-size:13px}
-th,td{text-align:left;padding:4px 8px;border-bottom:1px solid var(--grid);overflow-wrap:anywhere}
-th{color:var(--text-secondary);font-weight:600}td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;overflow-wrap:normal}
-details{margin:6px 0}summary{cursor:pointer}details details>summary{color:var(--text-secondary);font-size:12px}
-.hints li{margin:6px 0}
+table{border-collapse:separate;border-spacing:0;width:100%;margin:8px 0;font-size:13px;border:1px solid var(--border);
+border-radius:10px;overflow:hidden}
+th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--grid);overflow-wrap:anywhere}
+th{background:var(--tint);color:var(--text-secondary);font-weight:500;border-bottom-color:var(--border)}
+tbody tr:last-child td{border-bottom:0}tbody tr:hover td{background:var(--tint)}
+td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;overflow-wrap:normal}
+details{margin:6px 0}summary{cursor:pointer}section>details details{margin:10px 0}
+section>details details>summary{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;height:28px;padding:0 10px;
+border:1px solid var(--border);border-radius:8px;background:var(--surface-1);color:var(--text-secondary);font-size:12px;
+font-weight:500;list-style:none}
+section>details details>summary::-webkit-details-marker{display:none}
+section>details details>summary::before{content:"";width:5px;height:5px;border-right:1.5px solid currentColor;
+border-bottom:1.5px solid currentColor;transform:rotate(-45deg)}
+section>details details[open]>summary::before{transform:translateY(-2px) rotate(45deg)}
+section>details details>summary:hover{background:var(--hover);color:var(--text-primary)}
+ul.hints{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.hints li{position:relative;margin:0;padding:12px 14px 12px 36px;border:1px solid var(--border);border-radius:10px;
+background:var(--tint)}
+.hints li::before{content:"";position:absolute;left:15px;top:19px;width:8px;height:8px;border-radius:50%;background:var(--series-2)}
 h4{font-size:13px;margin:10px 0 4px;color:var(--text-secondary)}ul.q,ol.q{margin:0;padding-left:22px}
-.q li{margin:2px 0;overflow-wrap:anywhere}.qb{font-weight:600}.decide{color:var(--series-2)}
-.refresh{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0 0}
-.refresh button{font:inherit;padding:3px 12px;border:1px solid var(--axis);border-radius:6px;cursor:pointer;
-background:var(--surface-1);color:var(--text-primary)}.refresh button:disabled{opacity:.6;cursor:default}
-.refresh button[hidden]{display:none}
+.q li{margin:2px 0;overflow-wrap:anywhere}.qb{font-weight:600}
+.decide{display:inline-block;padding:0 9px;border:1px solid color-mix(in srgb,var(--series-2) 40%,transparent);border-radius:999px;
+background:color-mix(in srgb,var(--series-2) 12%,var(--surface-1));color:var(--warn);font-size:12px;font-weight:500;line-height:20px}
 @media (forced-colors:active){.s1,.s2,.s3{fill:CanvasText}nav a{color:LinkText}}
 """
 
@@ -1051,8 +1124,9 @@ def slug(v):
 
 
 def sidebar(built, current, first_file):
-    """The sidebar: one <nav>, each category and page a <details open> (data-nav is the key the served script
-    remembers it by). A page's link, and a link to another page's section, carry data-page (served_page points
+    """The sidebar: one <nav>, starting with the logo and the app's name; then each category and page a <details open>
+    (data-nav is the key the served script remembers it by). A page's <summary> holds its icon, its link and, when
+    it lists sections, a fold chevron, the icon and the chevron outside the link. A page's link, and a link to another page's section, carry data-page (served_page points
     them at the server); links to the current page's own sections are #<id>. A page with one section lists none."""
     def file_of(p):
         return first_file if p is PAGES[0] else p.file
@@ -1062,13 +1136,15 @@ def sidebar(built, current, first_file):
         if not cats or cats[-1][0] != p.category:
             cats.append((p.category, []))
         cats[-1][1].append((p, secs))
-    out = ['<nav aria-label="Pages">']
+    out = ['<nav aria-label="Pages"><img class="logo" src="%s" alt=""><div class="brand">clauderaptor<span>stats</span></div>'
+           % png_data("logo.png")]
     for cat, pages in cats:
-        out.append('<details open data-nav="cat-%s"><summary>%s</summary><ul>' % (e(slug(cat)), e(cat)))
+        out.append('<details open data-nav="cat-%s"><summary>%s%s</summary><ul>' % (e(slug(cat)), e(cat), CHEV))
         for p, secs in pages:
             cur = ' aria-current="page"' if p is current else ""
-            out.append('<li><details open data-nav="page-%s"><summary><a href="%s" data-page="%s"%s>%s</a></summary>'
-                       % (e(p.id), e(file_of(p)), e(p.id), cur, e(p.title)))
+            out.append('<li><details open data-nav="page-%s"><summary>%s<a href="%s" data-page="%s"%s>%s</a>%s</summary>'
+                       % (e(p.id), PAGE_ICONS.get(p.id, ICON_PAGE), e(file_of(p)), e(p.id), cur, e(p.title),
+                          CHEV if len(secs) > 1 else ""))
             if len(secs) > 1:
                 links = []
                 for sec in secs:
@@ -1089,13 +1165,12 @@ def render_pages(dbpath, out):
     db = Db(dbpath)
     built = [(p, p.render(db, dbpath)) for p in PAGES]
     first_file = urllib.parse.quote(os.path.basename(out))
-    # The button stays hidden in the file (no script there); the served page's script shows it.
-    refresh = ('<p class="refresh"><button id="refresh" type="button" hidden>Refresh</button>'
-               '<span class="sub">Last ingested: %s.</span><span class="sub" id="refresh-note">%s</span></p>'
-               % (e(last_ingested(db, dbpath)), e(FILE_NOTE)))
-    # The theme picker stays hidden in the file (Default); the served page's script shows it.
-    picker = ('<label class="palette" id="palette-picker" hidden>Theme <select id="palette">'
-              '<option value="">Default</option><option value="iris">Iris</option></select></label>')
+    # Refresh and the theme picker stay hidden in the file (no script there); the served page's script shows them.
+    tools = ('<div class="tools"><span class="sub">Last ingested: %s.</span><span class="sub" id="refresh-note">%s</span>'
+             '<label class="palette" id="palette-picker" hidden>Theme <span class="select"><select id="palette">'
+             '<option value="">Default</option><option value="iris">Iris</option></select>%s</span></label>'
+             '<button class="btn" id="refresh" type="button" hidden>%sRefresh</button></div>'
+             % (e(last_ingested(db, dbpath)), e(FILE_NOTE), CHEV, ICON_REFRESH))
     pages = {}
     for p, secs in built:
         path = out if p is PAGES[0] else os.path.join(os.path.dirname(out), p.file)
@@ -1103,11 +1178,11 @@ def render_pages(dbpath, out):
             '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">%s'
             '<link rel="icon" type="image/png" href="%s">'
-            '<title>%s · %s</title><style>%s</style></head><body class="viz-root"><header>'
-            '<img class="logo" src="%s" alt=""><div><p class="brand">%s</p>%s</div>%s</header>'
-            '<div class="shell">%s<main>%s<div class="sections">%s</div></main></div></body></html>\n'
-            % (CSP_META, png_data("icon.png"), e(p.title), e(APP), CSS, png_data("logo.png"), e(APP), refresh, picker,
-               sidebar(built, p, first_file), p.intro, "".join(secs)))
+            '<title>%s · %s</title><style>%s</style></head><body class="viz-root"><div class="shell">%s<div class="col">'
+            '<header><div class="crumb"><span>%s</span>%s<b>%s</b></div>%s</header>'
+            '<main>%s<div class="sections">%s</div></main></div></div></body></html>\n'
+            % (CSP_META, png_data("icon.png"), e(p.title), e(APP), CSS, sidebar(built, p, first_file),
+               e(p.category), SLASH, e(p.title), tools, p.intro, "".join(secs)))
     return pages
 
 

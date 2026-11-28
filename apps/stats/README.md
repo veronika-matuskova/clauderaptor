@@ -42,18 +42,21 @@ served page carry it. Any other path is 404, and Edge's one-time link opens only
 
 ## Layout
 
-The app is a set of pages. Each has the same top bar (the logo, "clauderaptor stats", Refresh, the last ingest
-and the theme picker) and the same sidebar on the left. The sidebar lists the categories and their pages, so far
-"PR queue" with **Queue now** (`report.html`) and **Queue stats** (`queue-stats.html`, next to it), and under
-each page the links to its sections (Queue now has only one, so none). Categories and pages can be folded; the
-served pages remember what is folded while the window is open. Each section can be collapsed by clicking its
-heading, and the served page remembers collapsed sections across Refresh (the plain file starts with all open).
+The app is a set of pages in a shadcn-like look. Each has the same top bar and the same sidebar. The top bar (56px)
+shows a breadcrumb, "PR queue / <page>", and on the right the last ingest, the **Theme** picker and **Refresh**. The
+sidebar (248px, on the left) starts with the logo and the name "clauderaptor stats", then lists the categories and
+their pages, so far "PR queue" with **Queue now** (`report.html`) and **Queue stats** (`queue-stats.html`, next to
+it), and under each page the links to its sections (Queue now has only one, so none). Categories and pages can be
+folded (a page with sections by its chevron); the served pages remember what is folded while the window is open.
+Each section is a card that can be collapsed by clicking its heading, and the served page remembers collapsed
+sections across Refresh (the plain file starts with all open).
 
-From a 1420px window (1200px plus the 220px sidebar) Queue stats shows two columns: Headline, Cost and tokens,
+From a 1420px window (the 248px sidebar leaves 1172px for the page) Queue stats shows two columns: Headline, Cost and tokens,
 Timeline and By repo span both, Rework sits next to Review value and What to change next to Data. Charts never
 render larger than in one column (722px); tables use the section's full width. The theme picker in the top bar
-switches between Default and Iris (skydeck's palette, MIT); the served page keeps the choice in a cookie on
-127.0.0.1, so it survives Refresh and a new `raptor-stats` run (which gets a new port).
+switches between Default (light or dark, as the system is set) and Iris (skydeck's palette, MIT), which is dark only;
+the served page keeps the choice in a cookie on 127.0.0.1, so it survives Refresh and a new `raptor-stats` run (which
+gets a new port).
 
 ## Queue now
 

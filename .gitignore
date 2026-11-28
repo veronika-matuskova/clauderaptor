@@ -34,3 +34,4 @@ __pycache__/
 *.sqlite3-shm
 events*.jsonl
 report.html
+queue-stats.html

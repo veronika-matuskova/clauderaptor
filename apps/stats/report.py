@@ -1,20 +1,25 @@
 #!/usr/bin/env python3
-"""The stats db as one static, local HTML report: how effective the PR queue is.
+"""The stats db as static, local HTML pages: what the PR queue is doing and how effective it is.
 
   report.py [--db PATH] [--out PATH] [--open [--windows-user NAME]]
 
 --db defaults to stats.py's db ($CLAUDERAPTOR_STATS_DIR/stats.db, else
-${XDG_STATE_HOME:-~/.local/state}/clauderaptor-stats/stats.db), --out to report.html next to it. The page is
-self-contained (inline CSS and SVG, the logo and icon inlined as data: PNGs, no script, no fonts; the only links
-go to the page's own sections), so opening it makes no network requests. A sticky row of quick links leads to the
-sections, and each section can be collapsed (a <details>, open at first). From a 1200px window the page shows two
-columns; SVG charts never render larger than in the one-column page (722px). Default and Iris (from skydeck) colour
-themes; the served page's script keeps the theme (in a cookie, across raptor-stats runs) and remembers collapsed
-sections across Refresh. Like the db it stays on this machine: report.py refuses (exit 2) to write it into a git
-work tree, and writes it 0600, atomically.
-The file has a Refresh button that stays hidden: serve.py serves the page with a script (served_page: a CSP
-nonce) that shows it and asks serve.py, on 127.0.0.1 only, to ingest and rebuild. raptor-stats goes through
-serve.py; report.py --open opens the plain file, without Refresh.
+${XDG_STATE_HOME:-~/.local/state}/clauderaptor-stats/stats.db), --out to report.html next to it. PAGES lists the
+pages: the first, Queue now, goes to --out; every other one to its file next to --out (Queue stats:
+queue-stats.html; an --out of that name is refused, exit 2). Each page is self-contained (inline CSS and SVG, the
+logo and icon inlined as data: PNGs, no script, no fonts; the only links go to the pages and their sections), so
+opening it makes no network requests. Every page has the same top bar (the logo, "clauderaptor stats", Refresh,
+Last ingested and the theme picker) and the same sidebar on the left: PAGES' categories, their pages and each
+page's sections, each a <details open>. Each section can be collapsed (a <details>, open at first). From a 1420px
+window (1200px plus the 220px sidebar) a page shows two columns; SVG charts never render larger than in the
+one-column page (722px). Default and Iris (from skydeck) colour themes; the served page's script keeps the theme
+(in a cookie, across raptor-stats runs) and remembers collapsed sections and folded sidebar entries across Refresh.
+Like the db the pages stay on this machine: report.py refuses (exit 2) to write them into a git work tree, and
+writes each 0600, atomically.
+The files have a Refresh button that stays hidden: serve.py serves a page with a script (served_page: a CSP
+nonce, and the page links pointed at the server with its token) that shows it and asks serve.py, on 127.0.0.1
+only, to ingest and rebuild all pages. raptor-stats goes through serve.py; report.py --open opens the plain
+--out file, without Refresh.
 --open then opens it in an Edge app window with its own profile (under WSL: msedge.exe through interop, the
 Windows user's %LOCALAPPDATA%\\clauderaptor-stats\\stats-profile). The Windows user is the only one under
 /mnt/c/Users with an Edge folder; with several, name yours (--windows-user or $CLAUDERAPTOR_WINDOWS_USER).
@@ -39,7 +44,7 @@ numbers; a db without the milestones table shows "no data yet". A milestone's no
 (schema 6, not ingested since) shows the milestones without notes.
 The cost-and-tokens section reads stats.py's transcript views (v_tokens_by_role, v_cache_hit_rate,
 v_subagent_share, v_cost_per_merged_branch) and says "no data yet" while a db doesn't have them.
-The first section, "Queue now", isn't from the db: at render time it reads the queue's own files in $PR_QUEUE_DIR
+The Queue now page's section isn't from the db: at render time it reads the queue's own files in $PR_QUEUE_DIR
 (default ${XDG_STATE_HOME:-~/.local/state}/pr-queue), so every Refresh shows the queue as it is. Per repo
 (repos/<repo>/): the running jobs (running/*.job) with their step, from the job's last event in events.jsonl (or
 $STATS_EVENTS_FILE) that names one (STEPS, REVIEW_STEPS), and how long ago that event was; the queued ones
@@ -377,12 +382,13 @@ def hints(m):
 
 # --- sections -------------------------------------------------------------------------------------------------
 
-# Sections that span both columns of the two-column layout (from a 1200px window); the others sit side by side.
+# Sections that span both columns of the two-column layout (from a 1420px window: 1200px plus the sidebar); the
+# others sit side by side.
 WIDE = ("queue-now", "headline", "tokens", "timeline", "repos")
 
 
 class Section(str):
-    """A section's HTML, with its title and id, so render() makes the quick links from the sections themselves."""
+    """A section's HTML, with its title and id, so the sidebar lists a page's sections from the sections themselves."""
 
 
 def section(title, body, sid):
@@ -952,20 +958,24 @@ CSS = """
 :root[data-palette="iris"][data-theme="dark"] .viz-root{--page:#16131f;--surface-1:#241f32;--text-primary:#ece6f2;
 --text-secondary:#aaa1b9;--muted:#7a7090;--grid:#332c45;--axis:#41395a;--border:#4b4364;--accent:#9d7df2}
 body{margin:0;background:var(--page);color:var(--text-primary);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:1536px;margin:0 auto;padding:24px 16px 48px}
-header{display:flex;align-items:center;gap:14px}.logo{width:96px;height:96px;flex:none}
+header{display:flex;align-items:center;gap:14px;padding:12px 16px;border-bottom:1px solid var(--border)}
+.logo{width:96px;height:96px;flex:none}.brand{font-size:17px;font-weight:600;margin:0}
+.shell{display:flex;align-items:flex-start}
+main{flex:1;min-width:0;max-width:1536px;margin:0 auto;padding:24px 16px 48px}
 h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:0 0 12px}h3{font-size:14px;margin:18px 0 6px}
-section{background:var(--surface-1);border:1px solid var(--border);border-radius:8px;padding:16px 18px;margin:16px 0;
-scroll-margin-top:64px}
-nav{position:sticky;top:0;z-index:2;background:var(--page);display:flex;flex-wrap:wrap;align-items:center;
-gap:4px 16px;margin:12px 0 0;padding:8px 0}
-nav a{color:var(--accent,var(--text-primary))}.palette{margin-left:auto;color:var(--text-secondary)}
+section{background:var(--surface-1);border:1px solid var(--border);border-radius:8px;padding:16px 18px;margin:16px 0}
+nav{flex:none;box-sizing:border-box;width:220px;position:sticky;top:0;padding:24px 8px 24px 16px}
+nav ul{list-style:none;margin:0;padding-left:16px}nav li{margin:2px 0}nav details{margin:2px 0}
+nav details>summary{color:var(--text-secondary);font-weight:600}
+nav details details>summary{color:var(--text-primary);font-size:14px;font-weight:400}
+nav a{color:var(--accent,var(--text-primary))}nav a[aria-current="page"]{font-weight:600}
+.palette{margin-left:auto;color:var(--text-secondary)}
 .palette[hidden]{display:none}.palette select{font:inherit;background:var(--surface-1);color:var(--text-primary);
 border:1px solid var(--axis);border-radius:6px}
 section>details{margin:0}section>details>summary{color:var(--text-primary);font-size:17px;margin:0 0 12px}
 section>details:not([open])>summary{margin:0}section>details>summary::marker{color:var(--accent,var(--text-secondary))}
 section>details>summary h2{display:inline;margin:0}
-@media (min-width:1200px){.sections{display:grid;grid-template-columns:1fr 1fr;column-gap:16px;row-gap:16px;
+@media (min-width:1420px){.sections{display:grid;grid-template-columns:1fr 1fr;column-gap:16px;row-gap:16px;
 align-items:start;margin:16px 0}.sections>section{margin:0;min-width:0}.wide{grid-column:1/-1}}
 .sub,.n,.empty,.legend{color:var(--text-secondary)}.n{font-weight:400;font-size:12px;margin-left:6px}
 .empty{font-style:italic}
@@ -1006,30 +1016,99 @@ FILE_NOTE = "Opened as a file: run raptor-stats to refresh."
 SAFE = re.compile(r"[A-Za-z0-9_-]{16,}")  # what secrets.token_urlsafe makes
 
 
-def render(dbpath):
-    db = Db(dbpath)
+class Page:
+    """A page of the app: its id and title, its sidebar category, its file next to --out (None for the first
+    page, which is --out itself), render(db, dbpath), which returns its Sections in order, and an optional intro
+    (HTML above its sections)."""
+
+    def __init__(self, id, title, category, file, render, intro=""):
+        self.id, self.title, self.category, self.file, self.render, self.intro = id, title, category, file, render, intro
+
+
+def p_queue_now(db, dbpath):
+    return [s_queue_now()]
+
+
+def p_queue_stats(db, dbpath):
     m = metrics(db)
-    parts = [s_queue_now(), s_headline(m), s_rework(db, m), s_review_value(db, m), s_milestones(db), s_tokens(db), s_timeline(db), s_repos(db),
-             s_hints(m), s_data(db, dbpath)]
+    return [s_headline(m), s_rework(db, m), s_review_value(db, m), s_milestones(db), s_tokens(db), s_timeline(db),
+            s_repos(db), s_hints(m), s_data(db, dbpath)]
+
+
+STATS_INTRO = ('<h1>clauderaptor: how the PR queue is doing</h1><p class="sub">A round is one run of a branch through '
+               'the queue. Shares show their n; below %d they say "not enough data".</p>' % MIN_N)
+# The pages, in sidebar order. The first is written to --out and served at /; every other one is written to its
+# file next to --out and served at /<file>.
+PAGES = (
+    Page("queue-now", "Queue now", "PR queue", None, p_queue_now),
+    Page("queue-stats", "Queue stats", "PR queue", "queue-stats.html", p_queue_stats, STATS_INTRO),
+)
+APP = "clauderaptor stats"
+
+
+def slug(v):
+    return re.sub(r"[^a-z0-9]+", "-", v.lower()).strip("-")
+
+
+def sidebar(built, current, first_file):
+    """The sidebar: one <nav>, each category and page a <details open> (data-nav is the key the served script
+    remembers it by). A page's link, and a link to another page's section, carry data-page (served_page points
+    them at the server); links to the current page's own sections are #<id>. A page with one section lists none."""
+    def file_of(p):
+        return first_file if p is PAGES[0] else p.file
+
+    cats = []
+    for p, secs in built:
+        if not cats or cats[-1][0] != p.category:
+            cats.append((p.category, []))
+        cats[-1][1].append((p, secs))
+    out = ['<nav aria-label="Pages">']
+    for cat, pages in cats:
+        out.append('<details open data-nav="cat-%s"><summary>%s</summary><ul>' % (e(slug(cat)), e(cat)))
+        for p, secs in pages:
+            cur = ' aria-current="page"' if p is current else ""
+            out.append('<li><details open data-nav="page-%s"><summary><a href="%s" data-page="%s"%s>%s</a></summary>'
+                       % (e(p.id), e(file_of(p)), e(p.id), cur, e(p.title)))
+            if len(secs) > 1:
+                links = []
+                for sec in secs:
+                    if p is current:
+                        links.append('<li><a href="#%s">%s</a></li>' % (e(sec.sid), e(sec.title)))
+                    else:
+                        links.append('<li><a href="%s#%s" data-page="%s">%s</a></li>'
+                                     % (e(file_of(p)), e(sec.sid), e(p.id), e(sec.title)))
+                out.append("<ul>%s</ul>" % "".join(links))
+            out.append("</details></li>")
+        out.append("</ul></details>")
+    out.append("</nav>")
+    return "".join(out)
+
+
+def render_pages(dbpath, out):
+    """{path: html} of every page in PAGES: the first at out, the others next to it."""
+    db = Db(dbpath)
+    built = [(p, p.render(db, dbpath)) for p in PAGES]
+    first_file = urllib.parse.quote(os.path.basename(out))
     # The button stays hidden in the file (no script there); the served page's script shows it.
     refresh = ('<p class="refresh"><button id="refresh" type="button" hidden>Refresh</button>'
                '<span class="sub">Last ingested: %s.</span><span class="sub" id="refresh-note">%s</span></p>'
                % (e(last_ingested(db, dbpath)), e(FILE_NOTE)))
-    # One link per section, from the same list as the sections: a link targets the <section id> (not its
-    # <details>), so it scrolls to a collapsed section and leaves it collapsed. The theme picker stays hidden in
-    # the file (Default); the served page's script shows it.
-    nav = ('<nav>%s<label class="palette" id="palette-picker" hidden>Theme <select id="palette">'
-           '<option value="">Default</option><option value="iris">Iris</option></select></label></nav>'
-           % "".join('<a href="#%s">%s</a>' % (e(p.sid), e(p.title)) for p in parts))
-    return ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
+    # The theme picker stays hidden in the file (Default); the served page's script shows it.
+    picker = ('<label class="palette" id="palette-picker" hidden>Theme <select id="palette">'
+              '<option value="">Default</option><option value="iris">Iris</option></select></label>')
+    pages = {}
+    for p, secs in built:
+        path = out if p is PAGES[0] else os.path.join(os.path.dirname(out), p.file)
+        pages[path] = (
+            '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">%s'
             '<link rel="icon" type="image/png" href="%s">'
-            '<title>clauderaptor stats</title><style>%s</style></head><body class="viz-root"><main><header>'
-            '<img class="logo" src="%s" alt=""><div>'
-            '<h1>clauderaptor: how the PR queue is doing</h1><p class="sub">A round is one run of a branch through '
-            'the queue. Shares show their n; below %d they say "not enough data".</p>%s</div></header>%s'
-            '<div class="sections">%s</div></main></body></html>\n'
-            % (CSP_META, png_data("icon.png"), CSS, png_data("logo.png"), MIN_N, refresh, nav, "".join(parts)))
+            '<title>%s · %s</title><style>%s</style></head><body class="viz-root"><header>'
+            '<img class="logo" src="%s" alt=""><div><p class="brand">%s</p>%s</div>%s</header>'
+            '<div class="shell">%s<main>%s<div class="sections">%s</div></main></div></body></html>\n'
+            % (CSP_META, png_data("icon.png"), e(p.title), e(APP), CSS, png_data("logo.png"), e(APP), refresh, picker,
+               sidebar(built, p, first_file), p.intro, "".join(secs)))
+    return pages
 
 
 def csp_served(nonce):
@@ -1039,10 +1118,11 @@ def csp_served(nonce):
 # The served page's script: shows the button, POSTs /refresh (then reloads, or says why not) and a heartbeat
 # every 60 s, so serve.py stays up while the window is open. Messages go in as text, never as HTML.
 # Before that (so it works without the button): it keeps the collapsed sections' ids in sessionStorage across
-# Refresh, and the theme (Default or Iris) in a cookie: serve.py takes a new port each run, and localStorage is
-# per port, a cookie on 127.0.0.1 isn't, so the theme survives a new raptor-stats run. A stored string is only
-# compared with the page's own ids and with "iris"; it never goes into HTML or a selector. Storage errors leave
-# the page working, unsaved.
+# Refresh, the folded sidebar <details> (by their data-nav keys) in sessionStorage across pages and Refresh, and
+# the theme (Default or Iris) in a cookie: serve.py takes a new port each run, and localStorage is per port, a
+# cookie on 127.0.0.1 isn't, so the theme survives a new raptor-stats run. A stored string is only compared with
+# the page's own ids and keys and with "iris"; it never goes into HTML or a selector. Storage errors leave the page
+# working, unsaved.
 SCRIPT = """(function () {
   var T = %s, b = document.getElementById("refresh"), n = document.getElementById("refresh-note");
   var CK = "clauderaptor-stats-collapsed", PK = "clauderaptor-stats-palette", root = document.documentElement;
@@ -1059,6 +1139,20 @@ SCRIPT = """(function () {
   for (i = 0; i < ds.length; i++) {
     if (shut.indexOf(ds[i].parentNode.id) >= 0) ds[i].open = false;
     ds[i].addEventListener("toggle", save);
+  }
+  var SK = "clauderaptor-stats-sidebar", nd = document.querySelectorAll("nav details[data-nav]"), fold = [];
+  try {
+    fold = JSON.parse(sessionStorage.getItem(SK) || "[]");
+    if (!Array.isArray(fold)) fold = [];
+  } catch (x) { fold = []; }
+  function saveNav() {
+    var c = [];
+    for (var j = 0; j < nd.length; j++) if (!nd[j].open) c.push(nd[j].getAttribute("data-nav"));
+    try { sessionStorage.setItem(SK, JSON.stringify(c)); } catch (x) {}
+  }
+  for (i = 0; i < nd.length; i++) {
+    if (fold.indexOf(nd[i].getAttribute("data-nav")) >= 0) nd[i].open = false;
+    nd[i].addEventListener("toggle", saveNav);
   }
   function palette(v) {
     if (v === "iris") root.setAttribute("data-palette", "iris"); else root.removeAttribute("data-palette");
@@ -1102,13 +1196,27 @@ SCRIPT = """(function () {
 })();"""
 
 
+# A link to a page (and to another page's section) in the sidebar: served_page points it at the server.
+PAGE_LINK = re.compile(r'<a href="[^"#]*(#[a-z-]+)?" data-page="([a-z-]+)"')
+
+
+def served_link(m, token):
+    p = next((p for p in PAGES if p.id == m.group(2)), None)
+    if p is None:
+        return m.group(0)
+    return '<a href="/%s?t=%s%s" data-page="%s"' % ("" if p is PAGES[0] else p.file, token, m.group(1) or "", p.id)
+
+
 def served_page(page, nonce, token):
-    """The report file's page as serve.py serves it: the CSP with the nonce and connect-src 'self', and the
-    script, with that nonce and the token. ValueError if the page isn't a report page."""
+    """A report page's file as serve.py serves it: the CSP with the nonce and connect-src 'self', the script,
+    with that nonce and the token, and the links to the pages pointed at the server: /?t=<token> for the first
+    page, /<file>?t=<token> for the others, #<id> kept (links that are only #<id> stay). ValueError if the page
+    isn't a report page."""
     if not SAFE.fullmatch(nonce) or not SAFE.fullmatch(token):
         raise ValueError("a nonce and a token are token_urlsafe strings")
     if page.count(CSP_META) != 1 or "</body>" not in page:
         raise ValueError("not a report page")
+    page = PAGE_LINK.sub(lambda m: served_link(m, token), page)  # token is SAFE: nothing to escape
     head, _, tail = page.rpartition("</body>")
     meta = '<meta http-equiv="Content-Security-Policy" content="%s">' % csp_served(nonce)  # no " in it: a nonce is SAFE
     return (head.replace(CSP_META, meta) + '<script nonce="%s">%s</script></body>' % (nonce, SCRIPT % ('"%s"' % token))
@@ -1224,7 +1332,8 @@ def open_in_edge(report, user):
 def main(argv):
     ap = argparse.ArgumentParser(prog="report.py", description="The stats db as a local, static HTML report.")
     ap.add_argument("--db", default=None, help="the stats db (default: %s)" % stats.default_db())
-    ap.add_argument("--out", default=None, help="the HTML file (default: report.html next to the default db)")
+    ap.add_argument("--out", default=None, help="the first page's HTML file (default: report.html next to the "
+                    "default db); the other pages go next to it")
     ap.add_argument("--open", action="store_true", help="then open it in an Edge app window (WSL)")
     ap.add_argument("--windows-user", default=os.environ.get("CLAUDERAPTOR_WINDOWS_USER") or None,
                     help="the Windows user whose Edge profile folder to use, when several have one")
@@ -1232,10 +1341,14 @@ def main(argv):
     os.umask(0o077)
     dbpath = a.db or stats.default_db()
     out = a.out or os.path.join(os.path.dirname(stats.default_db()), "report.html")
+    for p in PAGES[1:]:
+        if os.path.basename(out) == p.file:
+            die("--out can't be named %s: that is the %s page's file, written next to --out" % (p.file, p.title))
     if not os.path.isfile(dbpath):
         die("no stats db at %s: run apps/stats/stats.py ingest first" % dbpath)
     refuse_work_tree(out)
-    write_atomic(out, render(dbpath))
+    for path, text in render_pages(dbpath, out).items():
+        write_atomic(path, text)
     if a.open:
         open_in_edge(out, a.windows_user)
     else:

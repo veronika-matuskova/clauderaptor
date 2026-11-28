@@ -40,9 +40,11 @@ out="$(PATH="$TMP/bin:$PATH" bash "$DS" --windows-user bob 2>&1)"; rc=$?
 assert "with --windows-user: exit 0" test "$rc" -eq 0
 assert_contains "ingest's counts" "$out" "1 jobs"
 assert "the report next to the db" test -f "$SD/report.html"
-assert_contains "the report has the ingested numbers" "$(cat "$SD/report.html")" "Merged branches</div><div class=\"tv\">1<"
+assert "pages A16: and the Queue stats page" test -f "$SD/queue-stats.html"
+assert_contains "the report has the ingested numbers" "$(cat "$SD/queue-stats.html")" "Merged branches</div><div class=\"tv\">1<"
 assert_contains "the report written as a file" "$out" "report: $SD/report.html"
 assert_contains "the file's Refresh button is hidden" "$(cat "$SD/report.html")" '<button id="refresh" type="button" hidden>'
+assert_contains "pages A16: the stats file's too" "$(cat "$SD/queue-stats.html")" '<button id="refresh" type="button" hidden>'
 pid="$(python3 -I -B -c 'import json, sys; print(json.load(open(sys.argv[1]))["pid"])' "$SD/serve.json" 2>/dev/null)"
 port="$(python3 -I -B -c 'import json, sys; print(json.load(open(sys.argv[1]))["port"])' "$SD/serve.json" 2>/dev/null)"
 echo "$pid" >> "$TMP/pids"

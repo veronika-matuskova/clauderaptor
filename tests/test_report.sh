@@ -23,6 +23,8 @@ text() { python3 -I -B -c 'import html, re, sys
 s = re.sub(r"<(style|title)>.*?</\1>", "", open(sys.argv[1]).read(), flags=re.S)
 print(html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", s))))' "$1"; }
 hints() { grep -o 'data-hint="[a-z-]*"' "$1" | sort | tr '\n' ' '; }
+# qs <--out file>: the Queue stats page written next to it
+qs() { echo "${1%/*}/queue-stats.html"; }
 
 # An empty db: the schema and views of an ingest of an empty queue state.
 EMPTY="$TMP/out/empty.db"
@@ -72,11 +74,17 @@ INSERT INTO findings (review_id, n, sev_norm, category) VALUES ('s1', 1, 'blocke
 "
 
 echo "-- the fixture's numbers"
-OUT="$TMP/out/fx.html"
+# The fixture's pages: Queue now in $OUT, Queue stats in $QS. Every other test writes its pages under $TMP/o, so
+# these two stay as they are.
+OUT="$TMP/out/fx.html"; QS="$TMP/out/queue-stats.html"
 out="$(report --db "$FX" --out "$OUT")"; rc=$?
 assert "exits 0" test "$rc" -eq 0
-assert_contains "prints where it wrote" "$out" "report: $OUT"
-T="$(text "$OUT")"
+assert "prints where it wrote: the --out page, one line" test "$out" = "report: $OUT"
+assert "pages A1: two files, no temp file" test "$(cd "$TMP/out" && find . -name '*.html' | sort | tr '\n' ' ')" = "./fx.html ./queue-stats.html "
+assert "pages A1: the --out page holds only Queue now" test "$(grep -o '<section id="[a-z-]*"' "$OUT" | tr '\n' ' ')" = '<section id="queue-now" '
+assert "pages A1: queue-stats.html holds the other nine, in order" test "$(grep -o '<section id="[a-z-]*"' "$QS" | sed -E 's/.*id="//; s/"//' | tr '\n' ' ')" = \
+  "headline rework review-value milestones tokens timeline repos hints data "
+T="$(text "$QS")"
 assert_contains "merged branches" "$T" "Merged branches 5 from 17 review runs"
 assert_contains "first-pass yield with its n" "$T" "First-pass yield 40% merged in 1 round, n=5"
 assert_contains "median rounds" "$T" "Median rounds to merge 2 n=5"
@@ -103,9 +111,10 @@ assert_contains "data note: row counts" "$T" "jobs 13 reviews 18 findings 24"
 assert_contains "data note: stays on this machine" "$T" "The data stays on this machine"
 assert_contains "transcript tables, no transcripts ingested: empty" "$T" "sessions 0 usage_daily 0"
 
-# no_network <html file>: the page links only to its own sections, loads nothing and has no script
+# no_network <html file> <the --out file's name>: the page links only to the pages (the --out file and
+# queue-stats.html) and their sections, loads nothing and has no script
 no_network() {
-  local h B tags png_re uri bad
+  local h B tags png_re uri bad o="${2//./\\.}"
   h="$(cat "$1")"
   # The icon and the logo are the only images, inlined as data: PNGs; with them blanked out, nothing may link out.
   png_re='data:image/png;base64,[A-Za-z0-9+/]*=*'
@@ -128,18 +137,23 @@ no_network() {
   assert_not_contains "no other link" "$tags" "<link"
   assert_not_contains "no other img" "$tags" "<img"
   assert_not_contains "no other tag with a src" "$tags" "src="
-  assert "the only other tags with an href are same-page links" test -z "$(grep 'href=' <<<"$tags" | grep -vxE '<a href="#[a-z-]+">')"
+  assert "the only other tags with an href are links to the pages and their sections" test -z "$(grep 'href=' <<<"$tags" | grep -vxE \
+    -e '<a href="#[a-z-]+">' -e "<a href=\"$o\" data-page=\"queue-now\"( aria-current=\"page\")?>" \
+    -e '<a href="queue-stats\.html(#[a-z-]+)?" data-page="queue-stats"( aria-current="page")?>')"
   assert_contains "a CSP that allows nothing but inline styles and data: images" "$h" \
     "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'\">"
 }
 echo "-- no network, no script"
-H="$(cat "$OUT")"
-no_network "$OUT"
+H="$(cat "$QS")"; HN="$(cat "$OUT")"
+no_network "$OUT" fx.html
+no_network "$QS" fx.html
 
 echo "-- the Refresh button, as a file"
-assert_contains "is hidden (no script shows it)" "$H" '<button id="refresh" type="button" hidden>Refresh</button>'
-assert_contains "with a note to run raptor-stats" "$T" "Refresh Last ingested: "
-assert_contains "the note" "$T" "Opened as a file: run raptor-stats to refresh."
+for f in "$OUT" "$QS"; do
+  assert_contains "is hidden (no script shows it) ($(basename "$f"))" "$(cat "$f")" '<button id="refresh" type="button" hidden>Refresh</button>'
+  assert_contains "with a note to run raptor-stats ($(basename "$f"))" "$(text "$f")" "Refresh Last ingested: "
+  assert_contains "the note ($(basename "$f"))" "$(text "$f")" "Opened as a file: run raptor-stats to refresh."
+done
 assert_contains "the data note says it talks only to its local server" "$T" \
   "loads nothing from the network. Opened by raptor-stats, it talks only to its own local server (serve.py, on 127.0.0.1), for Refresh."
 
@@ -186,11 +200,11 @@ J2="$(job lib running 3700 feat/lib-start)"; ev "$J2" 3690 job_started
 job web running 10 "${XSS/1/3}" >/dev/null
 res idle 500 "FAILED feat/idle: a conflict (log: /s/i.log)"; res idle 400 "MERGED feat/idle: #7 as 1234abc"
 mkdir -p "$Q/repos/idle/queue" "$Q/repos/idle/running"
-QOUT="$TMP/out/queue.html"
+QOUT="$TMP/o/queue.html"
 PR_QUEUE_DIR="$Q" report --db "$FX" --out "$QOUT" >/dev/null
 QH="$(cat "$QOUT")"; QT="$(text "$QOUT")"
 # qrepo <repo>: the text of one repo's part of Queue now (no space before a ":" or "," that follows a tag)
-qrepo() { sed -E "s/.*Queue now (.*) Headline .*/\1/; s/.* $1 (Running|Queued|Needs attention|Nothing)/\1/
+qrepo() { sed -E "s/.*Queue now (.*)$/\1/; s/.* $1 (Running|Queued|Needs attention|Nothing)/\1/
   s/ (app|idle|lib|web) (Running|Queued|Needs attention|Nothing) .*//; s/ ([:,]) /\1 /g" <<<"$QT"; }
 QA="$(qrepo app)"
 assert_contains "A1: the step from the job's last step event, and for how long" "$QA" "Running feat/tests: test review, for 2 min Queued"
@@ -214,36 +228,38 @@ assert_contains "A6: the job file's branch as text" "$QH" "&lt;script&gt;alert(1
 assert_contains "A6: a running job's branch as text" "$QH" "&lt;script&gt;alert(3)&lt;/script&gt;</span>: running"
 assert_contains "A6: results.log's text as text" "$QH" "&lt;script&gt;alert(2)&lt;/script&gt;</span>: &lt;img src=x onerror=alert(1)&gt;"
 assert_not_contains "A6: paths are text, not links" "$QH" "href=\"/s"
-no_network "$QOUT"
+no_network "$QOUT" queue.html
+no_network "$(qs "$QOUT")" queue.html
 assert "A7: Queue now is the first section" test "$(grep -o '<section id="[a-z-]*"' "$QOUT" | head -1)" = '<section id="queue-now"'
 assert "A7: the As of time is HH:MM:SS" grep -qE '<h2>Queue now</h2></summary><p class="sub">As of [0-2][0-9]:[0-5][0-9]:[0-5][0-9]\.</p>' "$QOUT"
 assert_contains "A7: the repos in order" "$(grep -o '<h3>[a-z]*</h3>' "$QOUT" | tr -d '\n')" "<h3>app</h3><h3>idle</h3><h3>lib</h3><h3>web</h3>"
 qtext() { text "$1" | sed -E 's/ ([:,]) /\1 /g'; }
 QE="$TMP/q-events.jsonl"; cp "$Q/events.jsonl" "$QE"; ev "$J" 5 e2e_started
-STATS_EVENTS_FILE="$QE" PR_QUEUE_DIR="$Q" report --db "$FX" --out "$TMP/out/queue-ev.html" >/dev/null
-assert_contains "\$STATS_EVENTS_FILE is read instead of events.jsonl" "$(qtext "$TMP/out/queue-ev.html")" "feat/tests: test review, for 2 min"
-PR_QUEUE_DIR="$Q" report --db "$FX" --out "$TMP/out/queue-ev.html" >/dev/null
-assert_contains "and events.jsonl's newer event: e2e" "$(qtext "$TMP/out/queue-ev.html")" "feat/tests: e2e, for "
+STATS_EVENTS_FILE="$QE" PR_QUEUE_DIR="$Q" report --db "$FX" --out "$TMP/o/queue-ev.html" >/dev/null
+assert_contains "\$STATS_EVENTS_FILE is read instead of events.jsonl" "$(qtext "$TMP/o/queue-ev.html")" "feat/tests: test review, for 2 min"
+PR_QUEUE_DIR="$Q" report --db "$FX" --out "$TMP/o/queue-ev.html" >/dev/null
+assert_contains "and events.jsonl's newer event: e2e" "$(qtext "$TMP/o/queue-ev.html")" "feat/tests: e2e, for "
 # the other steps, one event each ("review_started code" is an event and its kind: split on purpose)
 for s in "main_merged:reviewing" "review_started code:code review" "review_started judge:judge" "e2e_waiting:waiting for the e2e lock" \
   "pr_opened:waiting for CI" "checks_finished:merging" "job_queued:merging main"; do
   # shellcheck disable=SC2086
   ev "$J" 1 ${s%%:*}
-  PR_QUEUE_DIR="$Q" report --db "$FX" --out "$TMP/out/queue-ev.html" >/dev/null
-  assert_contains "step of ${s%%:*}: ${s#*:}" "$(qtext "$TMP/out/queue-ev.html")" "feat/tests: ${s#*:}, for "
+  PR_QUEUE_DIR="$Q" report --db "$FX" --out "$TMP/o/queue-ev.html" >/dev/null
+  assert_contains "step of ${s%%:*}: ${s#*:}" "$(qtext "$TMP/o/queue-ev.html")" "feat/tests: ${s#*:}, for "
 done
-PR_QUEUE_DIR="$TMP/no-such-dir" report --db "$FX" --out "$TMP/out/noq.html" >/dev/null; rc=$?
+PR_QUEUE_DIR="$TMP/no-such-dir" report --db "$FX" --out "$TMP/o/noq.html" >/dev/null; rc=$?
 assert "A5: no queue state: still exits 0" test "$rc" -eq 0
-NT="$(text "$TMP/out/noq.html")"
+NT="$(text "$TMP/o/noq.html")"
 assert_contains "A5: says no queue state at the path" "$NT" "Queue now As of "
-assert_contains "A5: the path" "$NT" "no queue state at $TMP/no-such-dir Headline"
-assert_contains "A5: and the rest of the report renders" "$NT" "Merged branches 5 from 17 review runs"
-assert_contains "A5: to the end" "$NT" "The data stays on this machine"
+assert "A5: the path, at the end of the page" test "$(sed -E 's/.*no queue state at //; s/ +$//' <<<"$NT")" = "$TMP/no-such-dir"
+NST="$(text "$(qs "$TMP/o/noq.html")")"
+assert_contains "A5: and the rest of the report renders" "$NST" "Merged branches 5 from 17 review runs"
+assert_contains "A5: to the end" "$NST" "The data stays on this machine"
 assert_contains "no repos yet" "$(text "$OUT")" "Queue now As of "
-assert_contains "no repos yet: said so" "$(text "$OUT")" "No repos in the queue yet. Headline"
+assert "no repos yet: said so, at the end of the page" test "$(sed -E 's/.*Queue now As of [0-9:]+\. //; s/ +$//' <<<"$(text "$OUT")")" = "No repos in the queue yet."
 
 echo "-- hints fire"
-assert_contains "all hints fire on the fixture" "$(hints "$OUT")" \
+assert_contains "all hints fire on the fixture" "$(hints "$QS")" \
   'data-hint="category" data-hint="costly-ready" data-hint="first-pass" data-hint="precision" data-hint="top-reason" '
 assert_contains "precision hint, plain language" "$T" "Most blocking findings are downgraded or rejected by the judge (reviewer precision 30% (n=10))"
 assert_contains "category hint names the category" "$T" "[mutation] findings keep coming back (6 of 8 findings with a category): add a rule or agent instruction"
@@ -263,35 +279,35 @@ UPDATE reviews SET cost_usd = 1.0, verdict = CASE WHEN id IN ('ch1', 'ch2') THEN
 UPDATE jobs SET fail_reason = 'e2e' WHERE job_id = 'f5b';
 UPDATE jobs SET round = 1 WHERE job_id = 'm3';
 UPDATE jobs SET ended = '2026-10-27T10:00:00.000Z' WHERE round IS NOT NULL;"
-report --db "$OK" --out "$TMP/out/ok.html" >/dev/null
-assert "no hint but top-reason (40% is its line)" test "$(hints "$TMP/out/ok.html")" = 'data-hint="top-reason" '
-T2="$(text "$TMP/out/ok.html")"
+report --db "$OK" --out "$TMP/o/ok.html" >/dev/null
+assert "no hint but top-reason (40% is its line)" test "$(hints "$(qs "$TMP/o/ok.html")")" = 'data-hint="top-reason" '
+T2="$(text "$(qs "$TMP/o/ok.html")")"
 assert_contains "weekly trends need 4 weeks" "$T2" "not enough data: weekly trends need 4 weeks, there is 1"
 sql "$OK" "UPDATE jobs SET fail_reason = 'checks_failed' WHERE job_id = 'f4a';"
-report --db "$OK" --out "$TMP/out/ok.html" >/dev/null
-assert "below 40%: no top-reason hint" test -z "$(hints "$TMP/out/ok.html")"
-assert_contains "no hint: says nothing stands out" "$(text "$TMP/out/ok.html")" "Nothing stands out yet"
+report --db "$OK" --out "$TMP/o/ok.html" >/dev/null
+assert "below 40%: no top-reason hint" test -z "$(hints "$(qs "$TMP/o/ok.html")")"
+assert_contains "no hint: says nothing stands out" "$(text "$(qs "$TMP/o/ok.html")")" "Nothing stands out yet"
 cp "$OK" "$TMP/out/ok2.db"
 sql "$TMP/out/ok2.db" "UPDATE reviews SET verdict = 'ready' WHERE id = 'ch1';
 UPDATE findings SET ruling = 'rejected' WHERE review_id = 'j1' AND n = 6;"
-report --db "$TMP/out/ok2.db" --out "$TMP/out/ok2.html" >/dev/null
-assert "high at \$1.00 avg, 4 of 5 ready; precision 50%: both fire" test "$(hints "$TMP/out/ok2.html")" = 'data-hint="costly-ready" data-hint="precision" '
+report --db "$TMP/out/ok2.db" --out "$TMP/o/ok2.html" >/dev/null
+assert "high at \$1.00 avg, 4 of 5 ready; precision 50%: both fire" test "$(hints "$(qs "$TMP/o/ok2.html")")" = 'data-hint="costly-ready" data-hint="precision" '
 cp "$FX" "$TMP/out/few.db"
 # 1 of 4 rulings confirmed; code high 3 reviews; judge 5 reviews at \$1.02 on average, 4 ready (not code or tests)
 sql "$TMP/out/few.db" "DELETE FROM findings WHERE review_id = 'j1' AND n IN (2, 3, 7, 8, 9, 10);
 DELETE FROM reviews WHERE id IN ('ch4', 'ch5');
 INSERT INTO reviews (id, kind, verdict, cost_usd) VALUES ('j3', 'judge', 'ready', 1.5), ('j4', 'judge', 'ready', 1.5), ('j5', 'judge', 'ready', 1.5);
 DELETE FROM jobs WHERE job_id IN ('m1', 'f6', 'e7');"
-report --db "$TMP/out/few.db" --out "$TMP/out/few.html" >/dev/null
-T3="$(text "$TMP/out/few.html")"
-assert "small n: only the category hint" test "$(hints "$TMP/out/few.html")" = 'data-hint="category" '
+report --db "$TMP/out/few.db" --out "$TMP/o/few.html" >/dev/null
+T3="$(text "$(qs "$TMP/o/few.html")")"
+assert "small n: only the category hint" test "$(hints "$(qs "$TMP/o/few.html")")" = 'data-hint="category" '
 assert_contains "small n: precision says not enough data" "$T3" "Reviewer precision not enough data judge-confirmed blocking findings, n=4"
 assert_contains "small n: no ruling bar" "$T3" "Judge rulings on blocking findings n=4 not enough data (n=4)"
 
 echo "-- hints at their exact thresholds"
 # hint_case <name> <sql>: the empty db plus the rows, rendered; prints its hints
 hint_case() { cp "$EMPTY" "$TMP/out/$1.db"; sql "$TMP/out/$1.db" "$2"
-  python3 -I -B "$RP" --db "$TMP/out/$1.db" --out "$TMP/out/$1.html" >/dev/null 2>&1; hints "$TMP/out/$1.html"; }
+  python3 -I -B "$RP" --db "$TMP/out/$1.db" --out "$TMP/o/$1.html" >/dev/null 2>&1; hints "$(qs "$TMP/o/$1.html")"; }
 # cat_rows <n mutation> <n other>: test-review findings with a category
 cat_rows() { echo "INSERT INTO reviews (id, kind) VALUES ('t', 'tests');
 WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < $(($1 + $2)))
@@ -322,14 +338,14 @@ ny_rows() { local d i=0; for d in 2025-12-15 2025-12-22 2025-12-29 2025-12-31 20
   i=$((i + 1)); echo "INSERT INTO jobs (job_id, repo, branch, round, ended, outcome) VALUES ('n$i', 'app', 'b$i', 1, '${d}T12:00:00.000Z', 'merged');"
   done; }
 hint_case newyear "$(ny_rows)" >/dev/null
-T6="$(text "$TMP/out/newyear.html")"
+T6="$(text "$(qs "$TMP/o/newyear.html")")"
 assert_contains "Monday 29 Dec to Sunday 4 Jan is one week" "$T6" \
   "Week of Rounds Merged First-pass yield Review cost Rule changes 2025-12-15 1 1 not enough data (n=1) – 0 2025-12-22 1 1 not enough data (n=1) – 0 2025-12-29 4 4 not enough data (n=4) – 0 2026-01-05 1 1 not enough data (n=1) – 0"
 
 echo "-- a review group without any cost"
 out="$(hint_case nocost "INSERT INTO reviews (id, kind, verdict, cost_usd) VALUES ('j', 'judge', 'ready', NULL);")"
-assert "a ready review with no cost: the report is written" test -f "$TMP/out/nocost.html"
-assert_contains "its cost per ready is a dash" "$(text "$TMP/out/nocost.html")" "judge – 1 – – not enough data (n=1) –"
+assert "a ready review with no cost: the report is written" test -f "$TMP/o/nocost.html"
+assert_contains "its cost per ready is a dash" "$(text "$(qs "$TMP/o/nocost.html")")" "judge – 1 – – not enough data (n=1) –"
 
 echo "-- the transcript views (stats.py's sessions and usage_daily)"
 TK="$TMP/out/tokens.db"; cp "$FX" "$TK"
@@ -369,8 +385,8 @@ INSERT INTO reviews (id, repo, branch, kind, verdict, cost_usd, finished) VALUES
  ('rv1', 'app', 'feat/one', 'code', 'ready', 1.0, '2026-10-04T10:00:00.000Z'),
  ('rj1', 'app', 'feat/one', 'judge', 'ready', 0.3, '2026-10-04T12:00:00.000Z'),
  ('rv2', 'app', '<i>feat/two</i>', 'tests', 'ready', 0.5, '2026-10-11T10:00:00.000Z');"
-report --db "$TK" --out "$TMP/out/tokens.html" >/dev/null
-T4="$(text "$TMP/out/tokens.html")"
+report --db "$TK" --out "$TMP/o/tokens.html" >/dev/null
+T4="$(text "$(qs "$TMP/o/tokens.html")")"
 assert_contains "est. \$ by role: summed over repos, ranked, each labelled estimate" "$T4" \
   "Estimated \$ by role (estimate) agent \$20.00 est. review \$1.25 est. <b>main</b> \$0.50 est. judge \$0.00 est."
 assert_contains "unpriced messages noted" "$T4" "3 messages had no known price and are not in the estimate."
@@ -385,52 +401,56 @@ assert_contains "cost per merged branch: how many have agent cost" "$T4" "Agent 
 assert_contains "cost per merged branch: newest first, agent est. + review + judge" "$T4" \
   "tool feat/five 2026-10-26 0 – – – – app feat/four 2026-10-26 1 \$2.50 – – \$2.50 tool feat/three 2026-10-19 0 – – – – app <i>feat/two</i> 2026-10-12 0 – \$0.50 – \$0.50 app feat/one 2026-10-05 2 \$10.00 \$1.00 \$0.30 \$11.30"
 assert_contains "row counts of the new tables" "$T4" "sessions 12 usage_daily 12"
-H4="$(cat "$TMP/out/tokens.html")"
+H4="$(cat "$(qs "$TMP/o/tokens.html")")"
 assert_contains "a role name is escaped" "$H4" "&lt;b&gt;main&lt;/b&gt;"
 assert_contains "a branch name is escaped" "$H4" "&lt;i&gt;feat/two&lt;/i&gt;"
-# tokslice <text>: the Cost and tokens section's text, from after the quick links' text
+# tokslice <text>: the Cost and tokens section's text, from after the sidebar's text
 tokslice() { grep -o 'Cost and tokens.*Timeline' <<<"${1#*What to change Data }"; }
-assert_not_contains "A7: the Cost and tokens slice doesn't start at the quick links" "$(tokslice "$T")" "Headline Rework Review value"
+assert_not_contains "A7: the Cost and tokens slice doesn't start at the sidebar" "$(tokslice "$T")" "Headline Rework Review value"
 assert_contains "no transcripts ingested: no data yet, but the merged branches are listed" "$(tokslice "$T")" \
   "Estimated \$ by role (estimate) no data yet Cache hit rate by role no data yet Subagent share no data yet Cost per merged branch Agent cost found for 0 of 5 merged branches"
 NV="$TMP/out/noviews.db"; cp "$FX" "$NV"
 sql "$NV" "DROP VIEW v_tokens_by_role; DROP VIEW v_cache_hit_rate; DROP VIEW v_subagent_share; DROP VIEW v_cost_per_merged_branch;
 DROP TABLE sessions; DROP TABLE usage_daily;"
-report --db "$NV" --out "$TMP/out/noviews.html" >/dev/null
-T6="$(text "$TMP/out/noviews.html")"
+report --db "$NV" --out "$TMP/o/noviews.html" >/dev/null
+T6="$(text "$(qs "$TMP/o/noviews.html")")"
 assert_contains "without the views (a db from before them): no data yet, four times" "$(tokslice "$T6")" \
   "Estimated \$ by role (estimate) no data yet Cache hit rate by role no data yet Subagent share no data yet Cost per merged branch no data yet"
 assert_contains "and the transcript tables have no table yet" "$T6" "sessions no table yet usage_daily no table yet"
 
 echo "-- an empty db"
-out="$(report --db "$EMPTY" --out "$TMP/out/empty.html")"; rc=$?
+out="$(report --db "$EMPTY" --out "$TMP/o/empty.html")"; rc=$?
 assert "renders an empty db" test "$rc" -eq 0
-T5="$(text "$TMP/out/empty.html")"
+T5="$(text "$(qs "$TMP/o/empty.html")")"
 assert_contains "empty: zero merged" "$T5" "Merged branches 0"
 assert_contains "empty: not enough data" "$T5" "First-pass yield not enough data"
 assert_contains "empty: no data yet" "$T5" "Why rounds failed n=0 no data yet"
 assert_contains "empty: hints say nothing" "$T5" "Nothing stands out yet"
 : > "$TMP/out/bare.db"
-out="$(report --db "$TMP/out/bare.db" --out "$TMP/out/bare.html")"; rc=$?
+out="$(report --db "$TMP/out/bare.db" --out "$TMP/o/bare.html")"; rc=$?
 assert "a db without any table renders too" test "$rc" -eq 0
-assert_contains "and says no table yet" "$(text "$TMP/out/bare.html")" "jobs no table yet"
-out="$(report --db "$TMP/out/missing.db" --out "$TMP/out/missing.html")"; rc=$?
+assert_contains "and says no table yet" "$(text "$(qs "$TMP/o/bare.html")")" "jobs no table yet"
+out="$(report --db "$TMP/out/missing.db" --out "$TMP/o/missing/missing.html")"; rc=$?
 assert "a missing db: exit 2" test "$rc" -eq 2
 assert_contains "says to ingest first" "$out" "run apps/stats/stats.py ingest first"
-assert "and writes nothing" test ! -e "$TMP/out/missing.html"
+assert "and writes nothing, not even its folder" test ! -e "$TMP/o/missing"
 assert "nor makes a db" test ! -e "$TMP/out/missing.db"
 
 echo "-- file mode, atomic, default paths"
 assert "report is 0600" test "$(stat -c %a "$OUT")" = 600
-chmod 644 "$OUT"; report --db "$FX" --out "$OUT" >/dev/null
+assert "pages A1: queue-stats.html is 0600" test "$(stat -c %a "$QS")" = 600
+chmod 644 "$OUT" "$QS"; report --db "$FX" --out "$OUT" >/dev/null
 assert "rewritten 0600" test "$(stat -c %a "$OUT")" = 600
+assert "pages A1: queue-stats.html rewritten 0600" test "$(stat -c %a "$QS")" = 600
 assert "no temp file left" test -z "$(find "$TMP/out" -name '.report-*')"
 SD="$XDG_STATE_HOME/clauderaptor-stats"
 mkdir -p "$SD"; chmod 700 "$SD"; cp "$FX" "$SD/stats.db"
 out="$(report)"; rc=$?
 assert "defaults: exit 0" test "$rc" -eq 0
 assert "defaults: report.html next to the default db" test -f "$SD/report.html"
-assert_contains "defaults: the default db's numbers" "$(text "$SD/report.html")" "Merged branches 5"
+assert "pages A1: defaults: and queue-stats.html" test -f "$SD/queue-stats.html"
+assert "pages A1: defaults: says report.html" test "$out" = "report: $SD/report.html"
+assert_contains "defaults: the default db's numbers" "$(text "$SD/queue-stats.html")" "Merged branches 5"
 CLAUDERAPTOR_STATS_DIR="$TMP/custom/st" report --db "$FX" >/dev/null
 assert "CLAUDERAPTOR_STATS_DIR: report there" test -f "$TMP/custom/st/report.html"
 assert "its folder made 0700" test "$(stat -c %a "$TMP/custom/st")" = 700
@@ -444,6 +464,18 @@ assert "nothing made there" test ! -e "$TMP/repo/sub/new"
 out="$(CLAUDERAPTOR_STATS_DIR="$TMP/repo/st" report --db "$FX")"; rc=$?
 assert "exit 2: a default out path inside a repo" test "$rc" -eq 2
 assert "nothing made there either" test ! -e "$TMP/repo/st"
+
+echo "-- an --out named like another page's file"
+out="$(report --db "$FX" --out "$TMP/o/named/queue-stats.html")"; rc=$?
+assert "pages A15: exit 2" test "$rc" -eq 2
+assert "pages A15: says why, in one line" test "$out" = \
+  "report: --out can't be named queue-stats.html: that is the Queue stats page's file, written next to --out"
+assert "pages A15: writes nothing" test ! -e "$TMP/o/named"
+out="$(report --db "$FX" --out "$TMP/o/named/my-queue-stats.html")"; rc=$?
+assert "pages A15: my-queue-stats.html is fine: exit 0" test "$rc" -eq 0
+assert "pages A15: and both pages are written" test -f "$TMP/o/named/my-queue-stats.html" -a -f "$TMP/o/named/queue-stats.html"
+assert_contains "pages A15: its Queue now link is its own name" "$(cat "$TMP/o/named/queue-stats.html")" \
+  '<a href="my-queue-stats.html" data-page="queue-now">Queue now</a>'
 
 echo "-- --open: an Edge app window"
 mkdir -p "$TMP/bin" "$TMP/users/alice/AppData/Local/Microsoft/Edge"
@@ -505,12 +537,12 @@ assert "no Windows user with Edge: exit 2" test "$rc" -eq 2
 assert_contains "and says to name one" "$out" "cannot find your Windows user"
 
 echo "-- --open outside WSL"
-out="$(PATH="$TMP/bin:$PATH" python3 -I -B "$RP" --db "$FX" --out "$TMP/out/nowsl.html" --open 2>&1)"; rc=$?
+out="$(PATH="$TMP/bin:$PATH" python3 -I -B "$RP" --db "$FX" --out "$TMP/o/nowsl.html" --open 2>&1)"; rc=$?
 assert "no msedge.exe: exit 0" test "$rc" -eq 0
-assert_contains "prints the report's path" "$out" "report: $TMP/out/nowsl.html"
+assert_contains "prints the report's path" "$out" "report: $TMP/o/nowsl.html"
 assert_contains "and a hint" "$out" "open it in a browser"
 mkdir -p "$TMP/pyonly"; ln -s "$(command -v python3)" "$TMP/pyonly/python3"
-out="$(PATH="$TMP/pyonly" STATS_EDGE="$TMP/bin/msedge.exe" "$TMP/pyonly/python3" -I -B "$RP" --db "$FX" --out "$TMP/out/nowsl.html" --open 2>&1)"; rc=$?
+out="$(PATH="$TMP/pyonly" STATS_EDGE="$TMP/bin/msedge.exe" "$TMP/pyonly/python3" -I -B "$RP" --db "$FX" --out "$TMP/o/nowsl.html" --open 2>&1)"; rc=$?
 assert "no wslpath: exit 0" test "$rc" -eq 0
 assert_contains "says wslpath is missing" "$out" "wslpath not found"
 sleep 0.3
@@ -547,8 +579,8 @@ INSERT INTO rule_changes (repo, sha, ts, subject) VALUES
  ('tool', '0123abc', '2026-10-28T09:00:00.000Z', 'docs: CLAUDE.md'),
  ('app', 'old1234', '2025-10-05T09:00:00.000Z', 'docs: a year earlier');
 INSERT OR REPLACE INTO meta (key, value) VALUES ('last_ingest', '2026-11-01T08:30:00.000Z');"
-report --db "$DV" --out "$TMP/out/derived.html" >/dev/null
-TV="$(text "$TMP/out/derived.html")"; HV="$(cat "$TMP/out/derived.html")"
+report --db "$DV" --out "$TMP/o/derived.html" >/dev/null
+TV="$(text "$(qs "$TMP/o/derived.html")")"; HV="$(cat "$(qs "$TMP/o/derived.html")")"
 assert_contains "escaped rate with n: a fix within 14 days on the same files" "$TV" "Escaped defects n=5 Escaped rate: 20% (n=5)"
 assert_contains "the escaped branch and its fix" "$TV" "Escaped branches (1) Repo Branch Merged Fixed by app feat/one 2026-10-05 f1"
 assert_contains "flaky rate with n" "$TV" "Flaky CI n=5 Flaky rate: 40% (n=5)"
@@ -561,14 +593,14 @@ assert_contains "the rule changes listed" "$TV" "Rule changes n=4 Rule changes (
 assert_contains "the weekly trend counts them" "$TV" "2026-10-26 7 2 not enough data (n=2) \$11.10 3"
 assert_contains "last ingested: meta's time, not the file's" "$TV" "Last ingested: 2026-11-01 08:30. Generated"
 assert_contains "row counts of the git and checks tables" "$TV" "checks 7 main_commits 8 rule_changes 4"
-TE="$(text "$OUT")"
+TE="$(text "$QS")"
 assert_contains "no git rows: not enough data" "$TE" "Escaped defects n=0 Escaped rate: not enough data (n=0)"
 assert_contains "no failed checks: not enough data" "$TE" "Flaky CI n=0 Flaky rate: not enough data (n=0)"
-assert_not_contains "no rule changes: no marks" "$(cat "$OUT")" 'class="rule-mark"'
+assert_not_contains "no rule changes: no marks" "$(cat "$QS")" 'class="rule-mark"'
 OLD="$TMP/out/old-meta.db"; cp "$FX" "$OLD"; sql "$OLD" "DROP TABLE meta;"
 touch -d '2026-10-30 07:15' "$OLD"
-report --db "$OLD" --out "$TMP/out/old-meta.html" >/dev/null
-assert_contains "no meta table: the db file's time, said so" "$(text "$TMP/out/old-meta.html")" "Last ingested: 2026-10-30 07:15 (the db file's time)."
+report --db "$OLD" --out "$TMP/o/old-meta.html" >/dev/null
+assert_contains "no meta table: the db file's time, said so" "$(text "$(qs "$TMP/o/old-meta.html")")" "Last ingested: 2026-10-30 07:15 (the db file's time)."
 
 echo "-- before and after: the milestones"
 # One milestone at 2026-11-10 12:00 (its name hostile) and one not on main yet. Merged branches: b1 started 1 s
@@ -622,15 +654,15 @@ print(s.count("<p class=\"sub\">"))' "$1"; }
 heads() { python3 -I -B -c 'import html, re, sys
 s = re.search(r"<section id=\"milestones\".*?</section>", open(sys.argv[1]).read(), flags=re.S).group(0)
 print(" | ".join(html.unescape(h) for h in re.findall(r"<h4>(.*?)</h4>", s)))' "$1"; }
-out="$(report --db "$MS" --out "$TMP/out/ms.html")"; rc=$?
+out="$(report --db "$MS" --out "$TMP/o/ms.html")"; rc=$?
 assert "milestones: exits 0" test "$rc" -eq 0
-MT="$(msec "$TMP/out/ms.html")"; MH="$(cat "$TMP/out/ms.html")"
+MT="$(msec "$(qs "$TMP/o/ms.html")")"; MH="$(cat "$(qs "$TMP/o/ms.html")")"
 assert_contains "fair A15: the intro says per repo, All repos and what first-pass yield counts" "$MT" \
   "Before and after A milestone (apps/stats/milestones.json) is a commit on a repo's main. A branch counts by when its first round started, a review by its branch's first round (or its own time, without a job). Each repo with data on either side has its own table (a review's repo, else its branch's); All repos sums them, with the reviews that have no repo. First-pass yield: of the branches whose first round has finished, the share whose first round merged (or ended ready), so a failed first round is not first-pass even when a later round merges. Before: from the previous milestone (or the start); after: to the next one (or now)."
 assert_contains "A7: the milestone, its repo, short commit and time; note A7: its note after them, before the tables" "$MT" \
   "<script>alert(9)</script> app abcdef1, 2026-11-10 12:00 what <i>x</i> changed app Before After"
 assert "fair A5, A8: a table per repo, by name, then All repos; none for trA, which has no repo" \
-  test "$(heads "$TMP/out/ms.html")" = "app | tool | All repos"
+  test "$(heads "$(qs "$TMP/o/ms.html")")" = "app | tool | All repos"
 # app: before b1, b3 and b7 (by their failed round 1) and tr6 (b3's cycle); after b2 and j2 (of b2).
 assert_contains "fair A5: app's own table" "$MT" \
   "app Before After Mutation findings per test review not enough data (n=1) not enough data (n=0) Surviving mutations, of those the test review tried not enough data (n=0) not enough data (n=0) Judge confirms: test-review findings not enough data (n=0) not enough data (n=2) Judge confirms: code-review findings not enough data (n=0) not enough data (n=1) First-pass yield not enough data (n=3) not enough data (n=1) Mutation share of finding kinds (test reviews) not enough data (n=2) not enough data (n=0) tool Before After"
@@ -642,28 +674,28 @@ assert_contains "fair A5: tool's own table, a review's repo from its job" "$MT" 
 assert_contains "fair A7, A8, A12: All repos, its six rows in order, the mutation share last; trA only here" "$MT" \
   "All repos Before After Mutation findings per test review 2.8 (n=6) not enough data (n=1) Surviving mutations, of those the test review tried not enough data (n=0) not enough data (n=0) Judge confirms: test-review findings 50% (n=6) not enough data (n=2) Judge confirms: code-review findings 20% (n=5) not enough data (n=1) First-pass yield 67% (n=6) not enough data (n=1) Mutation share of finding kinds (test reviews) 77% (n=22) not enough data (n=3) later"
 assert_contains "A9: a milestone not on main yet; note A9: with its note" "$MT" "later app 1234567 not merged yet not on main yet"
-assert_contains "the section comes after Review value" "$(grep -o '<section id="[a-z-]*"' "$TMP/out/ms.html" | tr '\n' ' ')" \
+assert_contains "the section comes after Review value" "$(grep -o '<section id="[a-z-]*"' "$(qs "$TMP/o/ms.html")" | tr '\n' ' ')" \
   '<section id="review-value" <section id="milestones" <section id="tokens"'
 assert_not_contains "A10: the name's tag is escaped" "$MH" "<script>alert(9)"
 assert_contains "A10: as text" "$MH" "&lt;script&gt;alert(9)&lt;/script&gt;"
 assert_not_contains "note A8: the note's tag is escaped" "$MH" "<i>x</i>"
 assert_contains "note A8: as text" "$MH" "&lt;i&gt;x&lt;/i&gt;"
-assert "note A10: the intro and one note per milestone with one" test "$(subs "$TMP/out/ms.html")" -eq 3
+assert "note A10: the intro and one note per milestone with one" test "$(subs "$(qs "$TMP/o/ms.html")")" -eq 3
 # A db whose milestones have no note column (schema 6, not ingested since): the milestones, without notes.
 MN="$TMP/out/msnonote.db"; cp "$MS" "$MN"
 sql "$MN" "ALTER TABLE milestones RENAME TO m7; CREATE TABLE milestones (name TEXT NOT NULL, repo TEXT NOT NULL,
  sha TEXT NOT NULL, ts TEXT); INSERT INTO milestones SELECT name, repo, sha, ts FROM m7; DROP TABLE m7;"
 assert "the copy has no note column" test "$(python3 -I -B -c 'import sqlite3, sys
 print(sqlite3.connect(sys.argv[1]).execute("SELECT COUNT(*) FROM pragma_table_info(\"milestones\") WHERE name = \"note\"").fetchone()[0])' "$MN")" -eq 0
-out="$(report --db "$MN" --out "$TMP/out/msnonote.html")"; rc=$?
+out="$(report --db "$MN" --out "$TMP/o/msnonote.html")"; rc=$?
 assert "note A11: no note column: exits 0" test "$rc" -eq 0
-MNT="$(msec "$TMP/out/msnonote.html")"
+MNT="$(msec "$(qs "$TMP/o/msnonote.html")")"
 assert_contains "note A11: the milestone, without a note" "$MNT" "<script>alert(9)</script> app abcdef1, 2026-11-10 12:00 app Before After"
 assert_contains "note A11: the one not on main yet, without a note" "$MNT" "later app 1234567 not on main yet"
-assert "note A11: no note element" test "$(subs "$TMP/out/msnonote.html")" -eq 1
+assert "note A11: no note element" test "$(subs "$(qs "$TMP/o/msnonote.html")")" -eq 1
 # fp <db>: the first-pass yield row of its first milestone's All repos table
-fp() { report --db "$1" --out "$TMP/out/fp.html" >/dev/null
-  msec "$TMP/out/fp.html" | grep -o 'All repos Before After .*' | grep -o 'First-pass yield [^A-Z]*' | head -1; }
+fp() { report --db "$1" --out "$TMP/o/fp.html" >/dev/null
+  msec "$(qs "$TMP/o/fp.html")" | grep -o 'All repos Before After .*' | grep -o 'First-pass yield [^A-Z]*' | head -1; }
 assert_contains "fair A2: b3 and b7 (round 1 failed, round 2 merged) count once each, not first-pass: 4 of 6" \
   "$(fp "$MS")" "First-pass yield 67% (n=6) not enough data (n=1)"
 # fp_one <outcome as SQL> <started>: fp of the fixture with one more round-1 job (app), and nothing else changed
@@ -691,8 +723,8 @@ cp "$MS" "$TMP/out/ms6.db"; sql "$TMP/out/ms6.db" "UPDATE jobs SET queued = '202
 UPDATE jobs SET ended = '2026-11-10T12:20:00.000Z' WHERE job_id = 'b5';"
 assert_contains "A6: queued and ended after: both after" "$(fp "$TMP/out/ms6.db")" "First-pass yield not enough data (n=4) not enough data (n=3)"
 cp "$MS" "$TMP/out/ms6r.db"; sql "$TMP/out/ms6r.db" "UPDATE reviews SET finished = '2026-11-10T11:00:00.000Z' WHERE id = 'trA';"
-report --db "$TMP/out/ms6r.db" --out "$TMP/out/ms6r.html" >/dev/null
-MT6="$(msec "$TMP/out/ms6r.html")"
+report --db "$TMP/out/ms6r.db" --out "$TMP/o/ms6r.html" >/dev/null
+MT6="$(msec "$(qs "$TMP/o/ms6r.html")")"
 assert_contains "A6: a review without a job written before: before" "$MT6" \
   "All repos Before After Mutation findings per test review 2.7 (n=7) not enough data (n=0)"
 assert_contains "A6: its findings too" "$MT6" "Mutation share of finding kinds (test reviews) 76% (n=25) not enough data (n=0) later"
@@ -715,13 +747,13 @@ assert_contains "A8: one milestone: a branch started later is in its after" "$(f
 # before the first.
 sql "$M2" "INSERT INTO milestones (name, repo, sha, ts) VALUES ('second', 'tool', 'fedcba9876', '2026-11-10T14:00:00.000Z');
 INSERT INTO reviews (id, job_id, repo, kind, finished) VALUES ('trL', NULL, 'lib', 'tests', '2026-11-10T15:00:00.000Z');"
-report --db "$M2" --out "$TMP/out/ms2.html" >/dev/null
-M2T="$(msec "$TMP/out/ms2.html")"
-assert "note A10: a milestone without a note has no note element" test "$(subs "$TMP/out/ms2.html")" -eq 3
+report --db "$M2" --out "$TMP/o/ms2.html" >/dev/null
+M2T="$(msec "$(qs "$TMP/o/ms2.html")")"
+assert "note A10: a milestone without a note has no note element" test "$(subs "$(qs "$TMP/o/ms2.html")")" -eq 3
 assert_contains "A8: the first's after ends at the second" "$M2T" \
   "First-pass yield 67% (n=6) not enough data (n=1) Mutation share of finding kinds (test reviews) 77% (n=22) not enough data (n=3) second"
 assert "fair A6: tool, with rows only before the first, isn't under the second; lib, after the second, only there" \
-  test "$(heads "$TMP/out/ms2.html")" = "app | tool | All repos | app | lib | All repos"
+  test "$(heads "$(qs "$TMP/o/ms2.html")")" = "app | tool | All repos | app | lib | All repos"
 assert_contains "fair A6: lib, with data only after, shows n=0 before" "$M2T" \
   "lib Before After Mutation findings per test review not enough data (n=0) not enough data (n=1) Surviving mutations, of those the test review tried not enough data (n=0) not enough data (n=0) Judge confirms: test-review findings not enough data (n=0) not enough data (n=0) Judge confirms: code-review findings not enough data (n=0) not enough data (n=0) First-pass yield not enough data (n=0) not enough data (n=0) Mutation share of finding kinds (test reviews) not enough data (n=0) not enough data (n=0) All repos"
 assert_contains "A8: the second's before starts at the first (b2, j2, trA), its after has the later branch b8" "$M2T" \
@@ -748,11 +780,11 @@ INSERT INTO reviews (id, job_id, repo, kind, mut_tried, mut_caught, mut_survived
 INSERT INTO findings (review_id, n, sev_norm, ruling, source) VALUES ('jn', 1, 'blocker', 'confirmed', 'tests'),
  ('jz', 1, 'blocker', 'confirmed', NULL);
 INSERT INTO milestones (name, repo, sha, ts) VALUES ('mut', 'app', 'aaaaaaa1', '2026-11-10T12:00:00.000Z');"
-out="$(report --db "$MM" --out "$TMP/out/mut.html")"; rc=$?
+out="$(report --db "$MM" --out "$TMP/o/mut.html")"; rc=$?
 assert "surviving mutations: exits 0" test "$rc" -eq 0
-MMT="$(msec "$TMP/out/mut.html")"; MMH="$(cat "$TMP/out/mut.html")"
+MMT="$(msec "$(qs "$TMP/o/mut.html")")"; MMH="$(cat "$(qs "$TMP/o/mut.html")")"
 assert "fair A8, A13: the repos by name; none for jn (no repo) or zz (a ruling with no source counts nowhere)" \
-  test "$(heads "$TMP/out/mut.html")" = "<b>r</b> | app | tool | All repos"
+  test "$(heads "$(qs "$TMP/o/mut.html")")" = "<b>r</b> | app | tool | All repos"
 assert_contains "fair A9: 12 of 60 mutants survived, n: the 5 reviews with counts (tn, without, left out)" "$MMT" \
   "app Before After Mutation findings per test review 0.0 (n=6) not enough data (n=0) Surviving mutations, of those the test review tried 20% (12 of 60 mutants, n=5) not enough data (n=0) Judge"
 assert_contains "fair: a review's repo is reviews.repo before its job's: tn under app, not tool; jt's round 1 under tool" "$MMT" \
@@ -762,13 +794,13 @@ assert_contains "fair A8: jn's ruling (no repo) only in All repos" "$MMT" \
 assert_not_contains "fair A13: the repo name's tag is escaped" "$MMH" "<b>r</b>"
 assert_contains "fair A13: as text" "$MMH" "<h4>&lt;b&gt;r&lt;/b&gt;</h4>"
 # surv <db>: the Surviving mutations row of its first milestone's All repos table
-surv() { report --db "$1" --out "$TMP/out/surv.html" >/dev/null
-  msec "$TMP/out/surv.html" | grep -o 'All repos Before After .*' | grep -o 'Surviving mutations, of those the test review tried [^A-Z]*' | head -1; }
+surv() { report --db "$1" --out "$TMP/o/surv.html" >/dev/null
+  msec "$(qs "$TMP/o/surv.html")" | grep -o 'All repos Before After .*' | grep -o 'Surviving mutations, of those the test review tried [^A-Z]*' | head -1; }
 cp "$MM" "$TMP/out/mut4.db"; sql "$TMP/out/mut4.db" "DELETE FROM reviews WHERE id = 'm5';"
 assert_contains "fair A10: 4 reviews with counts: not enough data" "$(surv "$TMP/out/mut4.db")" \
   "Surviving mutations, of those the test review tried not enough data (n=4) not enough data (n=0)"
 cp "$MM" "$TMP/out/mut0.db"; sql "$TMP/out/mut0.db" "UPDATE reviews SET mut_tried = 0, mut_caught = 0, mut_survived = 0 WHERE mut_tried IS NOT NULL;"
-out="$(report --db "$TMP/out/mut0.db" --out "$TMP/out/mut0.html")"; rc=$?
+out="$(report --db "$TMP/out/mut0.db" --out "$TMP/o/mut0.html")"; rc=$?
 assert "fair A11: 5 reviews with counts, 0 mutants tried: exits 0" test "$rc" -eq 0
 assert_contains "fair A11: and says no mutants tried, with the n" "$(surv "$TMP/out/mut0.db")" \
   "Surviving mutations, of those the test review tried no mutants tried (n=5) not enough data (n=0)"
@@ -779,14 +811,14 @@ sql "$TMP/out/mut0.db" "UPDATE reviews SET mut_tried = 0 WHERE id = 'm1'; DELETE
 assert_contains "fair A10, A11: 4 reviews, none tried: not enough data comes first" "$(surv "$TMP/out/mut0.db")" \
   "Surviving mutations, of those the test review tried not enough data (n=4) not enough data (n=0)"
 echo "-- before and after: no milestones, an old db"
-out="$(report --db "$EMPTY" --out "$TMP/out/nomil.html")"; rc=$?
+out="$(report --db "$EMPTY" --out "$TMP/o/nomil.html")"; rc=$?
 assert "A9: no milestones: exits 0" test "$rc" -eq 0
-assert "A9: no milestones: says where to add one, in one line" test "$(msec "$TMP/out/nomil.html")" \
+assert "A9: no milestones: says where to add one, in one line" test "$(msec "$(qs "$TMP/o/nomil.html")")" \
   = "Before and after No milestones yet: add one to apps/stats/milestones.json."
 cp "$EMPTY" "$TMP/out/nomt.db"; sql "$TMP/out/nomt.db" "DROP TABLE milestones;"
-out="$(report --db "$TMP/out/nomt.db" --out "$TMP/out/nomt.html")"; rc=$?
+out="$(report --db "$TMP/out/nomt.db" --out "$TMP/o/nomt.html")"; rc=$?
 assert "A9: a db without the milestones table: exits 0" test "$rc" -eq 0
-assert "A9: and says no data yet, in one line" test "$(msec "$TMP/out/nomt.html")" = "Before and after no data yet"
+assert "A9: and says no data yet, in one line" test "$(msec "$(qs "$TMP/o/nomt.html")")" = "Before and after no data yet"
 
 echo "-- file URLs"
 py() { python3 -I -B -c 'import importlib.util, sys
@@ -798,7 +830,7 @@ assert_contains "a UNC path: host, escaped parts" "$(py 'print(r.file_url("\\\\w
 assert_contains "a drive path" "$(py 'print(r.file_url("C:\\Users\\a b\\r.html"))')" "file:///C:/Users/a%20b/r.html"
 
 echo "-- a failed write"
-cp "$OUT" "$TMP/before.html"
+cp "$OUT" "$TMP/before.html"; cp "$QS" "$TMP/before-stats.html"
 out="$(FX="$FX" OUTF="$OUT" py 'import os
 def boom(*a):
     raise OSError("disk full")
@@ -808,67 +840,144 @@ assert "exits non-zero" test "$rc" -ne 0
 assert_contains "with the error" "$out" "disk full"
 assert "leaves no temp file" test -z "$(find "$TMP/out" -name '.report-*')"
 assert "leaves the old report as it was" cmp -s "$OUT" "$TMP/before.html"
+assert "and the old stats page" cmp -s "$QS" "$TMP/before-stats.html"
 
 echo "-- served_page: the page as serve.py serves it"
 N=nonceNONCEnonce1234; K=tokenTOKENtoken-_123456
-out="$(N=$N K=$K OUTF="$OUT" py 'import os
-print(r.served_page(open(os.environ["OUTF"]).read(), os.environ["N"], os.environ["K"]))')"
-assert_contains "the meta CSP gets the nonce and the server" "$out" \
-  "content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; script-src 'nonce-$N'; connect-src 'self'\">"
-assert_not_contains "and no longer the file's" "$out" "form-action 'none'\">"
-assert "one script" test "$(grep -o '<script' <<<"$out" | wc -l)" -eq 1
-assert_contains "with the nonce, at the end of the body" "$out" "<script nonce=\"$N\">"
-assert_contains "the token in it" "$out" "var T = \"$K\""
-assert_contains "the script is last in the body" "$out" "})();</script></body></html>"
+# served <html file>: the file as served_page serves it, with $N and $K
+served() { N=$N K=$K OUTF="$1" py 'import os
+print(r.served_page(open(os.environ["OUTF"]).read(), os.environ["N"], os.environ["K"]))'; }
+out="$(served "$QS")"; SERVEDN="$(served "$OUT")"
+for page in "$out" "$SERVEDN"; do
+  assert_contains "the meta CSP gets the nonce and the server" "$page" \
+    "content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; script-src 'nonce-$N'; connect-src 'self'\">"
+  assert_not_contains "and no longer the file's" "$page" "form-action 'none'\">"
+  assert "one script" test "$(grep -o '<script' <<<"$page" | wc -l)" -eq 1
+  assert_contains "with the nonce, at the end of the body" "$page" "<script nonce=\"$N\">"
+  assert_contains "the token in it" "$page" "var T = \"$K\""
+  assert_contains "the script is last in the body" "$page" "})();</script></body></html>"
+done
 assert_contains "still escaped" "$out" "&lt;script&gt;alert(1)&lt;/script&gt;"
-for bad in "x\"y-1234567890123456" "short"; do
-  assert_contains "refuses a nonce like $bad" "$(B="$bad" OUTF="$OUT" py 'import os
+assert_contains "pages A10: Queue stats: its own link to the server" "$out" \
+  "<a href=\"/queue-stats.html?t=$K\" data-page=\"queue-stats\" aria-current=\"page\">Queue stats</a>"
+assert_contains "pages A10: Queue stats: Queue now's link to /" "$out" "<a href=\"/?t=$K\" data-page=\"queue-now\">Queue now</a>"
+assert_contains "pages A10: Queue stats: its own sections stay #<id>" "$out" '<li><a href="#rework">Rework</a></li>'
+assert "pages A10: Queue stats: no other href" test -z "$(grep -o 'href="[^"]*"' <<<"$out" | grep -v '^href="data:' | \
+  grep -vxE "href=\"(#[a-z-]+|/\?t=$K|/queue-stats\.html\?t=$K)\"")"
+assert "pages A10: Queue stats: its 9 #<id> links kept" test "$(grep -o 'href="#[a-z-]*"' <<<"$out" | wc -l)" -eq 9
+assert_contains "pages A10: Queue now: its own link to /" "$SERVEDN" \
+  "<a href=\"/?t=$K\" data-page=\"queue-now\" aria-current=\"page\">Queue now</a>"
+assert_contains "pages A10: Queue now: a Queue stats section, at the server, the #<id> kept" "$SERVEDN" \
+  "<a href=\"/queue-stats.html?t=$K#rework\" data-page=\"queue-stats\">Rework</a>"
+assert_contains "pages A10: Queue now: the Queue stats page" "$SERVEDN" \
+  "<a href=\"/queue-stats.html?t=$K\" data-page=\"queue-stats\">Queue stats</a>"
+assert "pages A10: Queue now: no link left to a file" test -z "$(grep -o 'href="[^"/#][^"]*"' <<<"$SERVEDN" | grep -v '^href="data:')"
+assert "pages A10: Queue now: 11 links, each with the token" test "$(grep -o "href=\"/[^\"]*?t=${K}[#a-z-]*\"" <<<"$SERVEDN" | wc -l)" -eq 11
+assert_contains "pages A10: a link to a page not in PAGES is left as it is" "$(py 'print(r.served_page(r.CSP_META + "<a href=\"x.html#y\" data-page=\"nope\">x</a></body>", "nonceNONCEnonce1234", "tokenTOKENtoken-_123456"))')" \
+  '<a href="x.html#y" data-page="nope">x</a>'
+for f in "$QS" "$OUT"; do
+  for bad in "x\"y-1234567890123456" "short"; do
+    assert_contains "refuses a nonce like $bad ($(basename "$f"))" "$(B="$bad" OUTF="$f" py 'import os
 try:
     r.served_page(open(os.environ["OUTF"]).read(), os.environ["B"], "tokenTOKENtoken-_123456")
 except ValueError as ex:
     print("ValueError", ex)')" "ValueError"
-done
-for bad in 'tok"en</script><script>alert(1)//' "short"; do
-  assert_contains "refuses a token like $bad" "$(B="$bad" OUTF="$OUT" py 'import os
+  done
+  for bad in 'tok"en</script><script>alert(1)//' "short"; do
+    assert_contains "refuses a token like $bad ($(basename "$f"))" "$(B="$bad" OUTF="$f" py 'import os
 try:
     print(r.served_page(open(os.environ["OUTF"]).read(), "nonceNONCEnonce1234", os.environ["B"])[-200:])
 except ValueError as ex:
     print("ValueError", ex)')" "ValueError a nonce and a token are token_urlsafe strings"
+  done
 done
 assert_contains "refuses a page that is not a report" "$(py 'try:
     r.served_page("<html><body></body></html>", "nonceNONCEnonce1234", "tokenTOKENtoken-_123456")
 except ValueError as ex:
     print("ValueError", ex)')" "ValueError not a report page"
+# An --out name that needs URL quoting, with characters outside [a-z.-]: the link to it is quoted in both files,
+# and served_page still points it at /?t=<token>.
+WO="$TMP/o/weird/My_report #1.html"; WQ="$(qs "$WO")"
+report --db "$FX" --out "$WO" >/dev/null; rc=$?
+assert "pages A10: --out My_report #1.html: exit 0" test "$rc" -eq 0
+assert_contains "pages A10: its own link is quoted (Queue now)" "$(cat "$WO")" \
+  '<a href="My_report%20%231.html" data-page="queue-now" aria-current="page">Queue now</a>'
+assert_contains "pages A10: and quoted on Queue stats" "$(cat "$WQ")" '<a href="My_report%20%231.html" data-page="queue-now">Queue now</a>'
+for f in "$WO" "$WQ"; do
+  page="$(served "$f")"; b="$(basename "$f")"
+  assert_contains "pages A10: served, the quoted name's link goes to /?t=<token> ($b)" "$page" \
+    "<a href=\"/?t=$K\" data-page=\"queue-now\""
+  assert_not_contains "pages A10: served, no link left to the file ($b)" "$page" 'href="My_report'
+done
 
-echo "-- quick links, collapsible sections, the layout and the themes"
-SERVED="$out"; SEC_IDS="queue-now headline rework review-value milestones tokens timeline repos hints data"
+echo "-- the top bar, the sidebar, collapsible sections, the layout and the themes"
+SERVED="$out"; SEC_IDS="headline rework review-value milestones tokens timeline repos hints data"
 # ids <html> <grep -o pattern> <prefix to cut>: the matches' ids, in order, space-separated
 ids_of() { grep -o "$2" <<<"$1" | sed -E "s/^$3//; s/\".*//" | tr '\n' ' ' | sed 's/ $//'; }
-NAV="$(grep -o '<nav>.*</nav>' "$OUT")"
-assert "A1: one nav" test "$(grep -o '<nav>' "$OUT" | wc -l)" -eq 1
-assert "A1: the nav is before the first section" test "$(grep -bo '<nav>' "$OUT" | cut -d: -f1)" -lt "$(grep -bo '<section ' "$OUT" | head -1 | cut -d: -f1)"
-assert "A1: 10 links in the nav" test "$(grep -o '<a href=' <<<"$NAV" | wc -l)" -eq 10
-assert "A1: the links' targets are the sections' ids, in order" test "$(ids_of "$NAV" 'href="#[a-z-]*"' 'href="#')" = "$(ids_of "$H" '<section id="[a-z-]*"' '<section id="')"
-assert "A1: the sections are the 10, in order" test "$(ids_of "$H" '<section id="[a-z-]*"' '<section id="')" = "$SEC_IDS"
-NAVT="$(python3 -I -B -c 'import html, re, sys
-n = re.search(r"<nav>(.*?)</nav>", open(sys.argv[1]).read()).group(1)
-n = re.sub(r"<label class=\"palette\"[^>]*>.*?</label>", "", n)  # the theme picker, hidden in the file
-print(html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", n))).strip())' "$OUT")"
-assert_contains "A1: the nav's text (without the hidden theme picker)" "[$NAVT]" \
-  "[Queue now Headline Rework Review value Before and after Cost and tokens Timeline By repo What to change Data]"
+# navpairs <html file>: the sidebar's links as href|text, one per line
+navpairs() { python3 -I -B -c 'import html, re, sys
+n = re.findall(r"<nav[ >].*?</nav>", open(sys.argv[1]).read())
+for h, t in re.findall(r"<a href=\"([^\"]*)\"[^>]*>([^<]*)</a>", n[0] if len(n) == 1 else ""):
+    print("%s|%s" % (h, html.unescape(t)))' "$1"; }
+TITLES="Headline|Rework|Review value|Before and after|Cost and tokens|Timeline|By repo|What to change|Data"
+# want_pairs <section link prefix>: the sidebar's expected links, with that before each section's #<id>
+want_pairs() { local ids titles i
+  read -ra ids <<<"$SEC_IDS"; IFS='|' read -ra titles <<<"$TITLES"
+  printf 'fx.html|Queue now\nqueue-stats.html|Queue stats\n'
+  for i in "${!ids[@]}"; do printf '%s#%s|%s\n' "$1" "${ids[$i]}" "${titles[$i]}"; done; }
+for f in "$OUT" "$QS"; do
+  b="$(basename "$f")"; h="$(cat "$f")"
+  assert "pages A5: one <nav ($b)" test "$(grep -o '<nav' "$f" | wc -l)" -eq 1
+  assert "pages A5: no other links row: no <nav> without attributes ($b)" test "$(grep -c '<nav>' "$f")" -eq 0
+  HD="$(grep -o '<header>.*</header>' "$f")"
+  assert_contains "pages A5: the header has the logo ($b)" "$HD" '<header><img class="logo" src="data:image/png;base64,'
+  assert_contains "pages A5: the app's name ($b)" "$HD" '<p class="brand">clauderaptor stats</p>'
+  assert_contains "pages A5: the hidden Refresh button ($b)" "$HD" '<button id="refresh" type="button" hidden>Refresh</button>'
+  assert_contains "pages A5: the file note ($b)" "$HD" '<span class="sub" id="refresh-note">Opened as a file: run raptor-stats to refresh.</span>'
+  assert_contains "pages A5: Last ingested ($b)" "$HD" '<span class="sub">Last ingested: '
+  assert_contains "pages A5: and the hidden theme picker, at its end ($b)" "$HD" \
+    '</p></div><label class="palette" id="palette-picker" hidden>Theme <select id="palette"><option value="">Default</option><option value="iris">Iris</option></select></label></header>'
+  assert "pages A5: the header comes before the sidebar ($b)" grep -q '</header><div class="shell"><nav aria-label="Pages">' "$f"
+  NV="$(grep -o '<nav.*</nav>' "$f")"
+  assert_contains "pages A3: the category PR queue, a <details open> ($b)" "$NV" '<nav aria-label="Pages"><details open data-nav="cat-pr-queue"><summary>PR queue</summary><ul><li><details open data-nav="page-queue-now"><summary>'
+  assert "pages A3: Queue now lists no sections ($b)" grep -qE '<details open data-nav="page-queue-now"><summary><a [^>]*>Queue now</a></summary></details></li><li><details open data-nav="page-queue-stats"><summary><a [^>]*>Queue stats</a></summary><ul><li>' <<<"$NV"
+  assert "pages A3: the sidebar's details are the category and the two pages, all open ($b)" test \
+    "$(grep -o '<details[^>]*>' <<<"$NV" | tr '\n' ' ')" = '<details open data-nav="cat-pr-queue"> <details open data-nav="page-queue-now"> <details open data-nav="page-queue-stats"> '
+  assert "pages A4: aria-current once ($b)" test "$(grep -o '<a [^>]*aria-current="page"' "$f" | wc -l)" -eq 1
+done
+assert "pages A3: Queue stats' sidebar: the pages, then its sections as #<id>" test "$(navpairs "$QS")" = "$(want_pairs "")"
+assert "pages A3: Queue now's sidebar: the same, its sections as queue-stats.html#<id>" test "$(navpairs "$OUT")" = "$(want_pairs queue-stats.html)"
+assert "pages A3: 11 links in the sidebar" test "$(navpairs "$OUT" | wc -l)" -eq 11
+assert_contains "pages A4: on Queue now, its own link" "$HN" '<a href="fx.html" data-page="queue-now" aria-current="page">Queue now</a>'
+assert_contains "pages A4: on Queue stats, its own link" "$H" '<a href="queue-stats.html" data-page="queue-stats" aria-current="page">Queue stats</a>'
+assert_contains "pages A5: Queue now's title" "$HN" "<title>Queue now · clauderaptor stats</title>"
+assert_contains "pages A5: Queue stats' title" "$H" "<title>Queue stats · clauderaptor stats</title>"
+assert_contains "pages A5: Queue stats starts with today's h1 and its line about n" "$H" \
+  '</nav><main><h1>clauderaptor: how the PR queue is doing</h1><p class="sub">A round is one run of a branch through the queue. Shares show their n; below 5 they say "not enough data".</p><div class="sections"><section id="headline"'
+assert_not_contains "pages A5: Queue now has no h1" "$HN" "<h1>"
+assert "pages A1: the sections are the 9, in order" test "$(ids_of "$H" '<section id="[a-z-]*"' '<section id="')" = "$SEC_IDS"
 pairs="$(python3 -I -B -c 'import re, sys
 h = open(sys.argv[1]).read()
-links = re.findall(r"<a href=\"#([a-z-]+)\">([^<]*)</a>", re.search(r"<nav>.*?</nav>", h).group(0))
+links = re.findall(r"<a href=\"#([a-z-]+)\">([^<]*)</a>", re.search(r"<nav[ >].*?</nav>", h).group(0))
 secs = re.findall(r"<section id=\"([a-z-]+)\"[^>]*><details open><summary><h2>([^<]*)</h2>", h)
-print("same" if links == secs and len(links) == 10 else "differ: %r %r" % (links, secs))' "$OUT")"
-assert_contains "A1: each link's text is its section's title" "$pairs" "same"
-for f in "$OUT" "$QOUT"; do
+print("same" if links == secs and len(links) == 9 else "differ: %r %r" % (links, secs))' "$QS")"
+assert_contains "pages A3: each link's text is its section's title" "$pairs" "same"
+# No link dangles: on each page (the fixture's and Queue now's), ids are unique, a #<id> is a section of that page
+# and a queue-stats.html#<id> a section of queue-stats.html next to it.
+for f in "$OUT" "$QS" "$QOUT" "$(qs "$QOUT")"; do
+  b="$(basename "$f")"; s="$(qs "$f")"
+  assert "pages A7: ids are unique ($b)" test -z "$(grep -o ' id="[^"]*"' "$f" | sort | uniq -d)"
   while read -r id; do
-    assert "A2: #$id is an id once ($(basename "$f"))" test "$(grep -o "id=\"$id\"" "$f" | wc -l)" -eq 1
-    assert "A2: on a <section> ($(basename "$f"))" test "$(grep -o "<[a-z]* id=\"$id\"" "$f")" = "<section id=\"$id\""
+    assert "pages A7: #$id is an id once ($b)" test "$(grep -o "id=\"$id\"" "$f" | wc -l)" -eq 1
+    assert "pages A7: on a <section> ($b)" test "$(grep -o "<[a-z]* id=\"$id\"" "$f")" = "<section id=\"$id\""
   done < <(grep -o 'href="#[a-z-]*"' "$f" | sed -E 's/href="#//; s/"//')
+  while read -r id; do
+    assert "pages A7: queue-stats.html#$id is a section there ($b)" test "$(grep -o "<[a-z]* id=\"$id\"" "$s")" = "<section id=\"$id\""
+  done < <(grep -o 'href="queue-stats.html#[a-z-]*"' "$f" | sed -E 's/href="queue-stats.html#//; s/"//')
 done
-assert "A2: the Queue now page has the 10 links too" test "$(grep -o 'href="#' "$QOUT" | wc -l)" -eq 10
+assert "pages A7: Queue stats has its 9 own links" test "$(grep -o 'href="#' "$QS" | wc -l)" -eq 9
+assert "pages A7: Queue now has 9 links to them" test "$(grep -o 'href="queue-stats.html#' "$OUT" | wc -l)" -eq 9
+assert "pages A7: Queue now's page link is its own file" test "$(grep -o 'href="[a-z.-]*html" data-page="queue-now"' "$QOUT")" = 'href="queue.html" data-page="queue-now"'
 CSSX="$(py 'print(r.CSS)')"
 # rule <selector> [css]: the declarations of the rules with exactly this selector (media blocks flattened)
 rule() { python3 -I -B -c 'import re, sys
@@ -877,15 +986,10 @@ css = re.sub(r"@media[^{]*\{((?:[^{}]*\{[^}]*\})*)\s*\}", r"\1", css)
 print(";".join(b for s, b in re.findall(r"([^{}]+)\{([^}]*)\}", css) if s.strip() == sys.argv[1]))' "$1" "${2:-$CSSX}"; }
 # decl <selector> <property>: that property's values in those rules
 decl() { rule "$1" | tr ';' '\n' | sed -n "s/^$2://p" | tr '\n' ' ' | sed 's/ $//'; }
-assert "A4: nav is sticky" test "$(decl nav position)" = sticky
-assert "A4: at top:0" test "$(decl nav top)" = 0
-assert "A4: over the sections, opaque" test "$(decl nav background)" = "var(--page)"
-# shellcheck disable=SC2329 # called through assert
-above() { [[ "$(decl nav z-index)" =~ ^[1-9][0-9]*$ ]]; }
-assert "A4: a positive z-index, above the sections" above
-# shellcheck disable=SC2329 # called through assert
-clears() { local m; m="$(decl section scroll-margin-top)"; [[ "$m" =~ ^([0-9]+)px$ ]] && [ "${BASH_REMATCH[1]}" -ge 48 ]; }
-assert "A4: sections clear the nav (scroll-margin-top at least 48px, its height)" clears
+assert "pages: the sidebar stays in view (sticky)" test "$(decl nav position)" = sticky
+assert "pages: at top:0" test "$(decl nav top)" = 0
+assert "pages A8: its declared width is all of it (border-box)" test "$(decl nav box-sizing)" = border-box
+assert "pages A8: and doesn't shrink" test "$(decl nav flex)" = none
 assert "A15: the section heading is inline, the marker on its line" test "$(decl 'section>details>summary h2' display)" = inline
 assert "A15: with no margin of its own" test "$(decl 'section>details>summary h2' margin)" = 0
 assert "A4: forced colors: the links are LinkText" grep -q '@media (forced-colors:active){[^@]*nav a{color:LinkText}' <<<"$CSSX"
@@ -893,25 +997,30 @@ sec5="$(python3 -I -B -c 'import re, sys
 h = open(sys.argv[1]).read()
 heads = re.findall(r"<section id=\"([a-z-]+)\"(?: class=\"wide\")?><details open><summary><h2>([^<]*)</h2></summary>", h)
 bodies = re.findall(r"<section id=\"[a-z-]+\"[^>]*>(.*?)</section>", h)
-ok = len(bodies) == 10 and all(b.startswith("<details open>") and b.endswith("</details>") and b.count("<details open>") == 1 for b in bodies)
-print(" ".join(i for i, _ in heads), "|", "bodies inside" if ok else "bodies not inside")' "$OUT")"
-assert_contains "A5: 10 sections, each <details open><summary><h2>, in order" "$sec5" "$SEC_IDS | bodies inside"
-assert "A6: only the 10 section details are open" test "$(grep -o '<details[^>]*>' "$OUT" | grep -vx '<details>' | uniq -c | tr -s ' ')" = " 10 <details open>"
+ok = len(bodies) == 9 and all(b.startswith("<details open>") and b.endswith("</details>") and b.count("<details open>") == 1 for b in bodies)
+print(" ".join(i for i, _ in heads), "|", "bodies inside" if ok else "bodies not inside")' "$QS")"
+assert_contains "A5: 9 sections, each <details open><summary><h2>, in order" "$sec5" "$SEC_IDS | bodies inside"
+assert "A6: only the 9 section details and the sidebar's 3 are open" test "$(grep -o '<details[^>]*>' "$QS" | grep -vx '<details>' | sed 's/ data-nav="[a-z-]*"/ data-nav/' | LC_ALL=C sort | uniq -c | tr -s ' ' | tr '\n' '|')" = " 3 <details open data-nav>| 9 <details open>|"
 assert_contains "A6: the Table details are still there, closed" "$H" "<details><summary>Table</summary>"
 assert "A8: main is 1536px" test "$(decl main max-width)" = 1536px
 assert_not_contains "A8: and nothing is 760px any more" "$CSSX" "max-width:760px"
-MQ="$(py 'import re; m = re.findall(r"@media \(min-width:1200px\)\{[^@]*?\}\}", r.CSS); print(m[0] if len(m) == 1 else "")')"
-assert "A8: one @media (min-width:1200px) rule" test -n "$MQ"
-assert "A8: from 1200px, the sections are two columns" test "$(decl .sections grid-template-columns)" = "1fr 1fr"
-assert_contains "A8: in the 1200px media rule" "$(rule .sections "$MQ")" "display:grid;grid-template-columns:1fr 1fr"
+SW="$(decl nav width)"; NBP="$((1200 + ${SW%px}))"
+assert "pages A8: the sidebar declares its width in px" grep -qxE '[0-9]+px' <<<"$SW"
+assert "pages A8: the breakpoint is 1200px plus the sidebar: 1420px" test "$NBP" -eq 1420
+MQ="$(NBP=$NBP py 'import os, re; m = re.findall(r"@media \(min-width:%spx\)\{[^@]*?\}\}" % os.environ["NBP"], r.CSS); print(m[0] if len(m) == 1 else "")')"
+assert "A8: one @media (min-width:${NBP}px) rule" test -n "$MQ"
+assert "pages A8: the only min-width media rule" test "$(grep -o '@media (min-width:' <<<"$CSSX" | wc -l)" -eq 1
+assert_contains "pages A8: README Layout names it" "$(cat "$ROOT/apps/stats/README.md")" "From a ${NBP}px window (1200px plus the ${SW} sidebar)"
+assert "A8: from ${NBP}px, the sections are two columns" test "$(decl .sections grid-template-columns)" = "1fr 1fr"
+assert_contains "A8: in the ${NBP}px media rule" "$(rule .sections "$MQ")" "display:grid;grid-template-columns:1fr 1fr"
 assert_contains "A8: column gap 16px" "$(rule .sections "$MQ")" "column-gap:16px"
 assert_contains "A8: rows aligned at the top" "$(rule .sections "$MQ")" "align-items:start"
 assert_contains "A8: a 16px row gap" "$(rule .sections "$MQ")" "row-gap:16px"
 assert "A8: no section margins in the grid" test "$(rule '.sections>section' "$MQ")" = "margin:0;min-width:0"
 assert "A8: wide sections span both columns, in the grid" test "$(rule .wide "$MQ")" = "grid-column:1/-1"
 assert "A8: outside it, the wrapper is no grid" test -z "$(rule .sections "${CSSX/"$MQ"/}")$(rule .wide "${CSSX/"$MQ"/}")"
-assert "A8: the wide sections" test "$(ids_of "$H" '<section id="[a-z-]*" class="wide"' '<section id="')" = "queue-now headline tokens timeline repos"
-assert "A8: the nav is outside the wrapper" grep -q '</nav><div class="sections"><section id="queue-now"' "$OUT"
+assert "A8: the wide sections" test "$(ids_of "$HN$H" '<section id="[a-z-]*" class="wide"' '<section id="')" = "queue-now headline tokens timeline repos"
+assert "A8: the sidebar is outside the wrapper" grep -q '</nav><main><div class="sections"><section id="queue-now"' "$OUT"
 assert "A9: .chart is capped at 722px" test "$(decl .chart max-width)" = 722px
 assert "A9: .pair is capped at 722px" test "$(decl .pair max-width)" = 722px
 widths="$(python3 -I -B -c 'import re, sys
@@ -935,13 +1044,61 @@ for bad in zoom "vw" "vh" "clamp(" "scale("; do assert_not_contains "A10: no $ba
 assert_contains "A11: the script keeps collapsed sections in sessionStorage" "$SERVED" 'sessionStorage.getItem(CK)'
 assert_contains "A11: and saves them" "$SERVED" 'sessionStorage.setItem(CK, JSON.stringify(c))'
 assert_contains "A11: the collapsed ones (not the open ones)" "$SERVED" \
-  'for (var j = 0; j < ds.length; j++) if (!ds[j].open) c.push(ds[j].parentNode.id);'
+  '      if (!ds[j].open) c.push(ds[j].parentNode.id);'
+# The whole section block, as one string: the restore loop, and a save that replaces only this page's ids and
+# keeps the stored ids of the other page's sections (Queue now and Queue stats share CK).
+assert_contains "pages A9: the section memory, restore and save, keeps the other page's collapsed ids" "$SERVED" '  function save() {
+    var c = [], here = [];
+    for (var j = 0; j < ds.length; j++) {
+      here.push(ds[j].parentNode.id);
+      if (!ds[j].open) c.push(ds[j].parentNode.id);
+    }
+    for (j = 0; j < shut.length; j++) if (typeof shut[j] === "string" && here.indexOf(shut[j]) < 0) c.push(shut[j]);
+    try { sessionStorage.setItem(CK, JSON.stringify(c)); } catch (x) {}
+  }
+  for (i = 0; i < ds.length; i++) {
+    if (shut.indexOf(ds[i].parentNode.id) >= 0) ds[i].open = false;
+    ds[i].addEventListener("toggle", save);
+  }
+  var SK = '
 assert_contains "A11: on each section's toggle" "$SERVED" 'ds[i].addEventListener("toggle", save)'
 assert_contains "A11: of the sections' details" "$SERVED" 'document.querySelectorAll("section > details")'
 assert_contains "A11: closes only the stored sections' ids" "$SERVED" 'if (shut.indexOf(ds[i].parentNode.id) >= 0) ds[i].open = false;'
 pos() { local x="${SERVED%%"$1"*}"; echo "${#x}"; }
 assert "A11/A19: storage code runs before the Refresh check" test "$(pos 'if (!b || !n) return;')" -gt "$(pos 'addEventListener("toggle"')" -a \
   "$(pos 'if (!b || !n) return;')" -gt "$(pos 'document.cookie.split')"
+assert "pages A9: the sidebar's storage runs before the Refresh check too" test "$(pos 'if (!b || !n) return;')" -gt "$(pos 'nd[i].addEventListener("toggle", saveNav)')" -a \
+  "$(pos 'nd[i].addEventListener("toggle", saveNav)')" -gt "$(pos 'sessionStorage.setItem(SK')"
+assert_contains "pages A9: the sidebar's key" "$SERVED" 'var SK = "clauderaptor-stats-sidebar", nd = document.querySelectorAll("nav details[data-nav]"), fold = [];'
+assert_contains "pages A9: read on load, only an array kept" "$SERVED" '    fold = JSON.parse(sessionStorage.getItem(SK) || "[]");
+    if (!Array.isArray(fold)) fold = [];
+  } catch (x) { fold = []; }'
+assert_contains "pages A9: saves the folded ones (not the open ones), by key" "$SERVED" \
+  'for (var j = 0; j < nd.length; j++) if (!nd[j].open) c.push(nd[j].getAttribute("data-nav"));
+    try { sessionStorage.setItem(SK, JSON.stringify(c)); } catch (x) {}'
+assert_contains "pages A9: folds only the stored keys, compared with the page's own" "$SERVED" \
+  'if (fold.indexOf(nd[i].getAttribute("data-nav")) >= 0) nd[i].open = false;'
+assert_contains "pages A9: on each sidebar details' toggle" "$SERVED" 'nd[i].addEventListener("toggle", saveNav);'
+# The whole sidebar block, as one string: the restore loop runs over every sidebar <details>, folds only the
+# stored keys, and opens none.
+assert_contains "pages A9: the sidebar block, read, save and the restore loop, as one" "$SERVED" '  var SK = "clauderaptor-stats-sidebar", nd = document.querySelectorAll("nav details[data-nav]"), fold = [];
+  try {
+    fold = JSON.parse(sessionStorage.getItem(SK) || "[]");
+    if (!Array.isArray(fold)) fold = [];
+  } catch (x) { fold = []; }
+  function saveNav() {
+    var c = [];
+    for (var j = 0; j < nd.length; j++) if (!nd[j].open) c.push(nd[j].getAttribute("data-nav"));
+    try { sessionStorage.setItem(SK, JSON.stringify(c)); } catch (x) {}
+  }
+  for (i = 0; i < nd.length; i++) {
+    if (fold.indexOf(nd[i].getAttribute("data-nav")) >= 0) nd[i].open = false;
+    nd[i].addEventListener("toggle", saveNav);
+  }
+  function palette(v) {'
+assert_contains "pages A9: the section memory is as it was" "$SERVED" 'var CK = "clauderaptor-stats-collapsed"'
+assert "pages A9: the sidebar's details have the keys the script reads" test "$(grep -o 'data-nav="[a-z-]*"' "$QS" | tr '\n' ' ')" = \
+  'data-nav="cat-pr-queue" data-nav="page-queue-now" data-nav="page-queue-stats" '
 untried="$(python3 -I -B -c 'import sys
 ls = sys.stdin.read().split("\n")
 for k, l in enumerate(ls):
@@ -950,14 +1107,15 @@ for k, l in enumerate(ls):
         print(l)' <<<"$SERVED")"
 assert "A11/A19: every storage call is inside a try" test -z "$untried"
 assert "A11/A19: each try has a catch" test "$(grep -o 'try {' <<<"$SERVED" | wc -l)" -eq "$(grep -o 'catch (x)' <<<"$SERVED" | wc -l)"
-assert "A11/A19: storage calls (2 sessionStorage, 2 cookie)" test "$(grep -oE 'sessionStorage\.|document\.cookie' <<<"$SERVED" | wc -l)" -eq 4
+assert "A11/A19: storage calls (4 sessionStorage, 2 cookie)" test "$(grep -oE 'sessionStorage\.|document\.cookie' <<<"$SERVED" | wc -l)" -eq 6
 assert_not_contains "A11: no innerHTML" "$SERVED" "innerHTML"
 assert_not_contains "A11: no insertAdjacentHTML or document.write" "$SERVED" "HTML("
 assert_contains "A11: the script starts as before" "$SERVED" "<script nonce=\"$N\">(function () {"
 assert_contains "A11: and the page ends as before" "$SERVED" "})();</script></body></html>"
 assert_not_contains "A11: the file has no sessionStorage" "$H" "sessionStorage"
-assert_contains "A12: the served page has the nav" "$SERVED" "<nav><a href=\"#queue-now\">Queue now</a>"
-assert "A12: and the 10 open sections" test "$(grep -o '<details open><summary><h2>' <<<"$SERVED" | wc -l)" -eq 10
+assert_not_contains "pages A9: nor the Queue now file" "$HN" "sessionStorage"
+assert_contains "A12: the served page has the sidebar" "$SERVED" '<nav aria-label="Pages"><details open data-nav="cat-pr-queue"><summary>PR queue</summary>'
+assert "A12: and the 9 open sections" test "$(grep -o '<details open><summary><h2>' <<<"$SERVED" | wc -l)" -eq 9
 DEF='.viz-root{color-scheme:light;--surface-1:#fcfcfb;--page:#f9f9f7;--text-primary:#0b0b0b;--text-secondary:#52514e;
 --muted:#898781;--grid:#e1e0d9;--axis:#c3c2b7;--border:rgba(11,11,11,.10);--series-1:#2a78d6;--series-2:#eb6834;
 --series-3:#1baf7a;--track:#cde2fb}
@@ -970,7 +1128,7 @@ DEF='.viz-root{color-scheme:light;--surface-1:#fcfcfb;--page:#f9f9f7;--text-prim
 assert_contains "A16: Default's light and dark values, as today, without data-palette" "$CSSX" "$DEF"
 assert "A16: they come first, before any Iris rule" test "${CSSX%%"$DEF"*}" = $'\n'
 assert_contains "A16: the page has no data-palette (Default)" "$H" '<html lang="en"><head>'
-assert "A16: data-palette only in the Iris rules" test "$(grep -o 'data-palette' <<<"$CSSX" | wc -l)" -eq "$(grep -o 'data-palette' "$OUT" | wc -l)"
+assert "A16: data-palette only in the Iris rules" test "$(grep -o 'data-palette' <<<"$CSSX" | wc -l)" -eq "$(grep -o 'data-palette' "$QS" | wc -l)"
 iris="$(python3 -I -B -c 'import re, sys
 css = sys.argv[1]
 L = {"--page": "#ede6fa", "--surface-1": "#fcfaff", "--text-primary": "#241523", "--text-secondary": "#5c4b78",
@@ -1000,8 +1158,8 @@ for m in "light" "system dark" "data-theme dark"; do
   assert_contains "A18: Iris $m: text contrast AA (4.5, muted 3)" "$iris" "$m contrast: AA"
 done
 assert_contains "A17: the source and its licence named" "$CSSX" "skydeck's Iris palette (skydeck, web/style.css, MIT licence)"
-assert_contains "A19: the picker is in the nav, at its end, hidden in the file" "$H" \
-  '<a href="#data">Data</a><label class="palette" id="palette-picker" hidden>Theme <select id="palette"><option value="">Default</option><option value="iris">Iris</option></select></label></nav>'
+assert_contains "A19: the picker is in the top bar, at its end, hidden in the file" "$H" \
+  '<label class="palette" id="palette-picker" hidden>Theme <select id="palette"><option value="">Default</option><option value="iris">Iris</option></select></label></header>'
 assert_contains "A19: one cookie name" "$SERVED" 'PK = "clauderaptor-stats-palette"'
 assert "A19: named once" test "$(grep -o 'clauderaptor-stats-palette' <<<"$SERVED" | wc -l)" -eq 1
 assert_contains "A19: read on load from the cookie, only iris kept" "$SERVED" \

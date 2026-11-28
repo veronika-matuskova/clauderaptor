@@ -976,7 +976,9 @@ CSS = """
    <html data-palette="iris">; no attribute is Default (above). */
 :root[data-palette="iris"] .viz-root{color-scheme:dark;--page:#16131f;--surface-1:#241f32;--text-primary:#ece6f2;
 --text-secondary:#aaa1b9;--muted:#7a7090;--grid:#332c45;--axis:#41395a;--border:#4b4364;--accent:#9d7df2;
---series-1:#3987e5;--series-2:#d95926;--series-3:#199e70;--track:#184f95;--shadow:none}
+--series-1:#3987e5;--series-2:#d95926;--series-3:#199e70;--track:#184f95;--shadow:none;
+--hover:color-mix(in srgb,var(--text-primary) 5%,transparent);--active:color-mix(in srgb,var(--text-primary) 8%,transparent);
+--tint:color-mix(in srgb,var(--text-primary) 3%,transparent);--warn:color-mix(in srgb,var(--series-2) 72%,var(--text-primary))}
 body{margin:0;background:var(--page);color:var(--text-primary);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 button,select{font:inherit;color:inherit}
 .shell{display:flex;align-items:flex-start}

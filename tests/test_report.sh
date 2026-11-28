@@ -1169,11 +1169,13 @@ if mode == "iris":
     want = {"color-scheme": "dark", "--page": "#16131f", "--surface-1": "#241f32", "--text-primary": "#ece6f2",
             "--text-secondary": "#aaa1b9", "--muted": "#7a7090", "--grid": "#332c45", "--axis": "#41395a", "--border": "#4b4364",
             "--accent": "#9d7df2", "--series-1": "#3987e5", "--series-2": "#d95926", "--series-3": "#199e70",
-            "--track": "#184f95", "--shadow": "none"}
+            "--track": "#184f95", "--shadow": "none",
+            "--hover": "color-mix(in srgb,var(--text-primary) 5%,transparent)", "--active": "color-mix(in srgb,var(--text-primary) 8%,transparent)",
+            "--tint": "color-mix(in srgb,var(--text-primary) 3%,transparent)", "--warn": "color-mix(in srgb,var(--series-2) 72%,var(--text-primary))"}
     print("values:", "ok" if got == want else "differs: %r" % got)
-    # every custom property a Default rule sets with a value of its own (the tokens that are mixed from other
-    # properties with var() follow the theme by themselves)
-    named = {k for s, d in rules if ".viz-root" in s and "data-palette" not in s for k, v in d.items() if k.startswith("--") and "var(" not in v}
+    # every custom property any Default rule sets (the three colour rules and the token rule), so no Default value
+    # can reach Iris
+    named = {k for s, d in rules if ".viz-root" in s and "data-palette" not in s for k in d if k.startswith("--")}
     print("every Default property is set:", "ok" if named <= set(got) else "missing %r" % sorted(named - set(got)))
     old = "#ede6fa #fcfaff #241523 #5c4b78 #8b7ba8 #e3daf4 #d3c6ec #d5c8ee #6c47c9".split()
     print("no Iris light value left:", "ok" if not [h for h in old if h in css] else [h for h in old if h in css])
@@ -1272,6 +1274,8 @@ assert "A6: not in WebKit either" test "$(decl 'nav summary::-webkit-details-mar
 assert "A6: the current page has a background" test -n "$(decl 'nav a[aria-current="page"]' background)"
 assert "A6: and medium weight" test "$(decl 'nav a[aria-current="page"]' font-weight)" = 500
 assert "A6: the section links sit on a guide line" grep -q '^1px solid' <<<"$(decl 'nav details details>ul' border-left)"
+assert "A6: the picker's chevron lets clicks through to the select" test "$(decl '.select svg' pointer-events)" = none
+assert "A6: and so do the page icons, to the link under them" test "$(decl 'nav .ico' pointer-events)" = none
 # A10: sections are cards, Headline is not
 assert "A10: a section is a 12px card" test "$(decl section border-radius)" = 12px
 assert "A10: with a 1px border" grep -q '^1px solid' <<<"$(decl section border)"
@@ -1301,10 +1305,13 @@ assert "A12: and 12px text" test "$(decl 'section>details details>summary' font-
 leak="$(python3 -I -B -c 'import re, sys
 css = re.sub(r"/\*.*?\*/", "", sys.argv[1], flags=re.S)
 css = re.sub(r"@media[^{]*\{((?:[^{}]*\{[^}]*\})*)\s*\}", r"\1", css)
-for s, b in re.findall(r"([^{}]+)\{([^}]*)\}", css):
-    if "details>summary" in s and "section" not in s and re.search(r"(^|;)\s*border:|display:inline-flex", b):
-        print(s.strip())' "$CSSX")"
-assert "A12: no rule outside section that reaches the sidebar's summaries sets a border or inline-flex" test -z "$leak"
+for sel, b in re.findall(r"([^{}]+)\{([^}]*)\}", css):
+    for part in sel.split(","):
+        part = part.strip()
+        last = re.split(r"[\s>+~]+", part)[-1]  # the last compound: what the rule styles
+        if re.match(r"summary(:[a-z-]+(\([^)]*\))?)*$", last) and "section" not in part and re.search(r"(^|;)\s*border:|display:inline-flex", b):
+            print(part)' "$CSSX")"
+assert "A12: no selector (each comma part) that can match a sidebar summary and is not under section sets a border or inline-flex" test -z "$leak"
 # A13: what stays
 assert_contains "A13: from 1420px: the single min-width rule" "$CSSX" "@media (min-width:1420px){.sections{display:grid;"
 assert_not_contains "A13: no outline of its own: the focus outline stays the browser's" "$CSSX" "outline"

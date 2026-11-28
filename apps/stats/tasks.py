@@ -360,6 +360,9 @@ def main(argv=None):
     except Die as e:
         print("tasks: %s" % e, file=sys.stderr)
         return 2
+    except OSError as e:
+        print("tasks: %s" % ("%s: %s" % (e.filename, e.strerror) if e.filename and e.strerror else e), file=sys.stderr)
+        return 2
     except sqlite3.Error as e:
         print("tasks: db error: %s; nothing changed" % e, file=sys.stderr)
         return 2

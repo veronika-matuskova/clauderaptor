@@ -260,6 +260,27 @@ CLAUDERAPTOR_TASKS_STATE_DIR="$HASHSTATE" t status @1 "done"
 assert "status @id with a # in the state dir" test "$OUT" = "@1 e1/1: idea -> done"
 fresh
 
+echo "-- third review round"
+fresh; mkdir -p "$DB"
+t add-epic e1; fails "tasks.db is a directory" "tasks: $DB: Is a directory"
+if [ "$(id -u)" -ne 0 ]; then
+  fresh; mkdir "$TMP/ro"; chmod 555 "$TMP/ro"
+  CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/ro/s" t add-epic e1
+  fails "state dir under a read-only folder" "tasks: $TMP/ro/s: Permission denied"
+  chmod 755 "$TMP/ro"
+fi
+fresh; mkdir "$TMP/nogit"; cp "$ROOT/apps/stats/tasks.py" "$ROOT/apps/stats/stats.py" "$TMP/nogit/"
+OUT="$(env -u CLAUDERAPTOR_TASKS_DIR PATH="$TMP/nobin" /usr/bin/python3 -I -B "$TMP/nogit/tasks.py" add-epic e1 2>&1)"; RC=$?
+fails "git missing" "tasks: git: No such file or directory"
+fresh; t add-epic e1 >/dev/null; t add-epic e2 >/dev/null
+t add e1 A >/dev/null; t add e1 B >/dev/null; t add e1 C --parent @1 >/dev/null; t add e2 D >/dev/null; t add e1 E --parent @1 >/dev/null
+assert "epic pos 1, 2" test "$(python3 -I -B -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('SELECT name, pos FROM epics ORDER BY id').fetchall())" "$DB")" = "[('e1', 1), ('e2', 2)]"
+assert "story pos per sibling group" test "$(python3 -I -B -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('SELECT title, pos FROM stories ORDER BY id').fetchall())" "$DB")" = "[('A', 1), ('B', 2), ('C', 1), ('D', 1), ('E', 2)]"
+fresh; t add-epic e1 >/dev/null; t add e1 "Přidat" --number 1 --file a.md --file "b.md#h" >/dev/null
+printf '%s\n' '{' '  "version": 1,' '  "epics": [' '    {' '      "name": "e1",' '      "stories": [' '        {' '          "id": 1,' '          "number": "1",' '          "title": "Přidat",' '          "description": "",' '          "status": "idea",' '          "files": [' '            "a.md",' '            "b.md#h"' '          ],' '          "stories": []' '        }' '      ]' '    }' '  ]' '}' > "$TMP/expected.json"
+assert "tasks.json raw text, indent 2" cmp "$TJ" "$TMP/expected.json"
+fresh
+
 echo "-- help and docs (A20)"
 t -h; assert "-h exits 0" test "$RC" -eq 0
 for c in add-epic add status list; do assert_contains "-h names $c" "$OUT" "$c"; done

@@ -312,8 +312,8 @@ echo 'function many() {}' > "$BR/m0.js"; for i in $(seq 12); do echo 'many();' >
 git -C "$BR" add -A; git -C "$BR" commit -q -m two; BSHA="$(git -C "$BR" rev-parse HEAD)"
 # bs <text> [args...]: sniffs the text in brief mode at the brief fixture's HEAD (or --commit); out, rc.
 bs() { local t="$1"; shift; printf '%s\n' "$t" > "$TMP/brief.md"; out="$(bash "$S" "$TMP/brief.md" --brief --repo "$BR" "$@" 2>&1)"; rc=$?; }
-# brief <requirements> <criteria> [out of scope]: a brief with those sections (from lines 7, 10, 13 of it)
-brief() { printf '# Brief: x\n\n## Request\nDo x.\n\n## Requirements\n%s\n\n## Acceptance criteria\n%s\n\n## Out of scope\n%s\n' "$1" "$2" "${3:-- nothing}"; }
+# brief <requirements> <criteria> [out of scope]: a brief with those sections (from lines 7, 10, 15 of it)
+brief() { printf '# Brief: x\n\n## Request\nDo x.\n\n## Requirements\n%s\n\n## Acceptance criteria\n%s\n\nReview focus: none found\n\n## Out of scope\n%s\n' "$1" "$2" "${3:-- nothing}"; }
 OK_CRIT='- A1: it runs. Check: `tests/test_a.sh`'
 
 T="$(brief '- Add `tests/test_new.sh`.' '- A1: it runs. Check: `tests/test_new.sh`')"
@@ -509,6 +509,75 @@ bs "$(brief '- `a.js:9` says `return 2`.' "$C1_CRIT")" --commit "$C1"
 assert_not_contains "a file:line past the end: a missing reference, not a quoted line" "$out" "quoted line"
 assert_contains "a file:line past the end: missing reference" "$out" "hard missing reference (line 7): a.js:9"
 assert "brief mode: the stub claude was never called" test ! -e "$TMP/claude-calls"
+
+# The Size line in Risk and the Review focus line in Acceptance criteria (hard flags, at the section's heading)
+# full <criteria lines> <risk lines>: a brief with a Risk section; the headings' lines are read back from the file.
+full() { printf '# Brief: x\n\n## Request\nDo x.\n\n## Requirements\n- Nothing.\n\n## Acceptance criteria\n%s\n\n## Out of scope\n- nothing\n\n## Risk\n%s\n' "$1" "$2"; }
+FOCUS_OK="$OK_CRIT"$'\n\nReview focus: A1'
+SIZE_OK='Size: about 120 changed lines, 60 of them tests'
+bs "$(full "$FOCUS_OK" $'Normal.\n'"$SIZE_OK"$'\nQueue: none')"
+assert "A6: a brief with both lines: no flag" test "$out" = "Flags: 0 hard, 0 soft"
+bs "$(full "$FOCUS_OK" $'Normal.\nQueue: none')"; rl="$(grep -n '^## Risk$' "$TMP/brief.md" | cut -d: -f1)"
+assert_contains "A6: no Size line: the hard flag, at the Risk heading" "$out" "hard no size estimate (line $rl): ## Risk — Risk has no \"Size: about <n> changed lines, <m> of them tests\" line"
+assert "A6: no Size line: exit 2" test "$rc" = 2
+assert_contains "A6: only that flag" "$out" "Flags: 1 hard, 0 soft"
+bs "$(full "$FOCUS_OK" $'Normal.\n- **Size:** about 120 changed lines, 60 of them tests')"
+assert "A7: a list marker and bold are allowed: no flag" test "$out" = "Flags: 0 hard, 0 soft"
+bs "$(full "$FOCUS_OK" $'Size: about 700 changed lines, 300 of them tests; can\'t be split: one rename')"
+assert "A7: an unsplittable task's Size line: no flag" test "$out" = "Flags: 0 hard, 0 soft"
+bs "$(full "$FOCUS_OK" 'Size: unknown')"
+assert_contains "A7: Size: with no number is flagged" "$out" "hard no size estimate (line $rl)"
+bs "$(full "$FOCUS_OK" 'The size: about 120 lines.')"
+assert_contains "A7: a sentence that holds 'size:' isn't a Size line" "$out" "hard no size estimate (line $rl)"
+printf '%s\n' "$(full "$FOCUS_OK" 'Normal.' | sed 's/^- Nothing\.$/Size: about 120 changed lines, 60 of them tests/')" > "$TMP/brief.md"
+out="$(bash "$S" "$TMP/brief.md" --brief --repo "$BR" 2>&1)"
+assert_contains "A7: a Size line in Requirements instead of Risk is flagged" "$out" "hard no size estimate (line $rl)"
+bs "$(full "$OK_CRIT" $'Normal.\n'"$SIZE_OK")"; al="$(grep -n '^## Acceptance criteria$' "$TMP/brief.md" | cut -d: -f1)"
+assert_contains "A8: no Review focus line: the hard flag, at the heading" "$out" "hard no review focus (line $al): ## Acceptance criteria — Acceptance criteria ends with no \"Review focus: A<n>, ...\" line"
+assert "A8: no Review focus line: exit 2" test "$rc" = 2
+assert_contains "A8: only that flag" "$out" "Flags: 1 hard, 0 soft"
+bs "$(full "$OK_CRIT"$'\n\nReview focus: none found' $'Normal.\n'"$SIZE_OK")"
+assert "A8: 'Review focus: none found': no flag" test "$out" = "Flags: 0 hard, 0 soft"
+bs "$(full "$OK_CRIT"$'\n\n- Review focus: A3, A4' $'Normal.\n'"$SIZE_OK")"
+assert "A8: '- Review focus: A3, A4': no flag" test "$out" = "Flags: 0 hard, 0 soft"
+bs "$(full "$OK_CRIT"$'\n\n**Review focus:** A1' $'Normal.\n'"$SIZE_OK")"
+assert "A8: bold Review focus: no flag" test "$out" = "Flags: 0 hard, 0 soft"
+bs "$(full "$OK_CRIT"$'\n\nReview focus A1' $'Normal.\n'"$SIZE_OK")"
+assert_contains "A8: 'Review focus' with no colon is no Review focus line" "$out" "hard no review focus (line $al)"
+bs "$(full "$OK_CRIT"$'\n\nReview focus:A1' $'Normal.\n'"$SIZE_OK")"
+assert "A8: 'Review focus:' with no space after it counts" test "$out" = "Flags: 0 hard, 0 soft"
+bs "$(full "$FOCUS_OK" 'Size: 7 changed lines')"
+assert "A7: 'Size: 120' without 'about' counts" test "$out" = "Flags: 0 hard, 0 soft"
+bs "$(full "$OK_CRIT"$'\n\nSee the Review focus: A1' $'Normal.\n'"$SIZE_OK")"
+assert_contains "fix 2: Review focus: only mid-line is no Review focus line" "$out" "hard no review focus (line $al)"
+bs "$(full "$OK_CRIT"$'\n\n**Review focus**: A1' $'Normal.\n**Size**: about 120 changed lines, 60 of them tests')"
+assert "fix 4: bold closing before the colon: no flag" test "$out" = "Flags: 0 hard, 0 soft"
+bs "$(full "$OK_CRIT"$'\n\nreview focus: A1' $'Normal.\nsize: about 120 changed lines, 60 of them tests')"
+assert "fix 5: lowercase size: and review focus: no flag" test "$out" = "Flags: 0 hard, 0 soft"
+bs "$(full "$OK_CRIT"$'\n\n2. Review focus: A1' $'Normal.\n1. '"$SIZE_OK")"
+assert "fix 3: numbered Size and Review focus lines: no flag" test "$out" = "Flags: 0 hard, 0 soft"
+bs "$(full "$FOCUS_OK" $'Normal.\nSee Size: about 120 changed lines')"
+assert_contains "fix 2: Size: only mid-line is no Size line" "$out" "hard no size estimate (line $rl)"
+bs "$(full "$OK_CRIT" $'Review focus: A1\n'"$SIZE_OK")"
+assert_contains "A8: a Review focus line in Risk instead is flagged" "$out" "hard no review focus (line $al)"
+bs "$(full "$OK_CRIT" "$SIZE_OK")"
+assert_contains "both missing: both flags" "$out" "Flags: 1 hard, 0 soft"
+printf '%s\n' "$(full "$OK_CRIT" 'Normal.')" > "$TMP/brief.md"; out="$(bash "$S" "$TMP/brief.md" --brief --repo "$BR" 2>&1)"
+rl="$(grep -n '^## Risk$' "$TMP/brief.md" | cut -d: -f1)"
+assert_contains "both missing: no size estimate" "$out" "hard no size estimate (line $rl)"
+assert_contains "both missing: no review focus" "$out" "hard no review focus (line $al)"
+assert_contains "both missing: two flags" "$out" "Flags: 2 hard, 0 soft"
+# The guard: a section that isn't there gets no flag (review.sh stops such a brief with exit 2)
+bs "$(brief '- Nothing.' "$OK_CRIT")"
+assert_not_contains "A9: no Risk section: no 'no size estimate'" "$out" "no size estimate"
+assert "A9: the short brief fixture: still no flag" test "$out" = "Flags: 0 hard, 0 soft"
+printf '# Brief: x\n\n## Request\nDo x.\n\n## Requirements\n- Nothing.\n\n## Out of scope\n- nothing\n\n## Risk\nSize: about 120 changed lines, 60 of them tests\n' > "$TMP/brief.md"
+out="$(bash "$S" "$TMP/brief.md" --brief --repo "$BR" 2>&1)"
+assert_not_contains "A9: no Acceptance criteria section: no 'no review focus'" "$out" "no review focus"
+assert_contains "A9: no Acceptance criteria section: no flags" "$out" "Flags: 0 hard, 0 soft"
+# Without --brief the two flags don't exist
+printf '%s\n' "$(full "$OK_CRIT" 'Normal.')" > "$TMP/brief.md"; out="$(bash "$S" "$TMP/brief.md" --repo "$BR" 2>&1)"
+assert_not_contains "the flags are brief-mode only" "$out" "no size estimate"
 
 echo "-- the rule and the README"
 assert_contains "A15: the rule in claude/rules/pr-queue.md: a set of claims" "$(grep -n "set of claims" "$ROOT/claude/rules/pr-queue.md")" "main session that runs the queue: an agent's report is a set of claims"

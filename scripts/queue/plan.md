@@ -30,8 +30,28 @@ The task above gives the repo, the commit to plan at and the file with the reque
    on purpose.
 5. Where the request leaves a choice open that changes the work (two ways to build it, a behaviour nobody
    specified), don't choose: ask it under Open questions, with the options and the one you'd pick.
-6. If the request is really two or more changes that could merge on their own, say so under Open questions,
-   and plan only the first.
+6. If the request is really two or more changes that could merge on their own, say so in `## Later parts` (step 8), and plan
+   only the first.
+7. Size. Estimate the change's size in changed lines, tests included. The line is about 500: over it, split the
+   task (step 8). A task you can't split is planned whole, and its Size line says why (below).
+8. Split. A task over about 500 changed lines, or one that is really several changes that could merge on their
+   own (step 6), is split into parts that merge one after another. The brief plans only part 1: its criteria
+   A1… are the only criteria in it. The later parts go in the `## Later parts` section: they are not part of this
+   change, and each is planned later, from its own request, after the part before it merges. Each later part
+   has a title, its size estimate, its scope in one or two sentences, a `Uses:` line and a `Leaves:` line, and no
+   `A<n>:` lines. A file, function or flag a later part will add is named on a line with "add" or "new"
+   (e.g. "Leaves: new `render_page()`"). Interfaces: part 1's Requirements
+   end with a `Leaves for later parts:` bullet, and each later part's `Uses:` and `Leaves:` lines, give exact
+   names: functions, files, flags, env vars and output formats.
+9. Review focus. Before you finish, list the failure modes the request implies that no criterion checks yet (an
+   input, a state, a race). The ~5 most likely to bite a user each become a criterion A<n>, with its test. The
+   last line of `## Acceptance criteria`, after a blank line, is `Review focus: A<n>, ...` naming them, or
+   `Review focus: none found` when there are none.
+10. Proportion. The brief says what to build and how to check it, not the code. A brief with function bodies,
+    or one longer than the change it describes, is cut back to names, criteria and checks.
+
+Review focus, Interfaces and Proportion are adapted from the `writing-plans` skill of
+obra/superpowers @ 22f0b46, MIT, Copyright (c) 2025 Jesse Vincent.
 
 ## The brief
 Write it in English, plain and short, in exactly these sections, in this order:
@@ -48,12 +68,20 @@ Write it in English, plain and short, in exactly these sections, in this order:
     - A1: <one behaviour>. Check: <the test, the command and its expected output, or the manual check>
     - A2: ...
 
+    Review focus: A<n>, ...   (or: Review focus: none found)
+
     ## Out of scope
     - <what the agent must not change>
+
+    ## Later parts      (optional: only for a split task; they are not part of this change)
+    - <title>: size about <n> changed lines. <its scope in one or two sentences>
+      Uses: <exact names from part 1>
+      Leaves: <exact names it leaves for the part after it>
 
     ## Risk
     <low, normal or high, and why. High for migrations, auth, RLS, deleting data or anything shared by other
     repos or users.>
+    Size: about <n> changed lines, <m> of them tests   (add "; can't be split: <why>" for an unsplittable task over about 500)
     Queue: <the pr-queue.sh add flags: --review high for high risk, else none>
 
     ## Open questions

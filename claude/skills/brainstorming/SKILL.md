@@ -30,13 +30,14 @@ Before you start implementing, you must, in order:
 
 1. Lay out the approaches in a message of their own, and have the user
    pick one (see Lay out the approaches).
-2. Write the request file, short or full (see Size the Work and The
-   Request File).
-3. Get the user's approval of the design in it.
+2. Show the design in the chat, short or full (see Size the Work), and
+   get the user's approval of it.
+3. Write it as the request file (see The Request File) and say where you
+   wrote it.
 4. Run `review.sh --plan` on it.
 
 If nothing is open when you write your first message and there's one
-sensible way, steps 1 to 3 happen in that message (see Your First
+sensible way, steps 1 and 2 happen in that message (see Your First
 Message).
 
 Doing what the user asked once they've opted out of the questions isn't
@@ -288,4 +289,4 @@ After the design is approved, the next step is the request file and
 | "I'll fill in sensible defaults" | Good. Say them out loud. A default they never heard is one they couldn't reject. |
 | "I've answered their questions, so I'll write the request file" | Lay out the approaches first, in a message of their own (or, when nothing was open from the start, in your first message's short design). |
 | "I should explain the process first" | Ask your question. The process shows itself. |
-| "They said 'sounds good' to the idea" | Approval covers what you showed them. A request file you haven't written isn't approved. |
+| "They said 'sounds good' to the idea" | Approval covers what you showed them. A design you haven't shown them in the chat isn't approved. |

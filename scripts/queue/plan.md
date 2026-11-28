@@ -13,7 +13,9 @@ The task above gives the repo, the commit to plan at and the file with the reque
 
 ## How to plan
 1. Read the request, then the code it touches: the files, their callers, their tests, and the repo rules in
-   your system prompt (what every change must do, e.g. tests for every script).
+   your system prompt (what every change must do, e.g. tests for every script). If the request names other
+   request files (e.g. one it says is out of scope or that it follows), read them too: they sit next to it, in
+   the same folder outside the repo, so read them with `cat`, like the request.
 2. Say what the change must do, in the repo's terms: which files, what behaviour now, what behaviour after.
 3. Write acceptance criteria that can be checked. Each one is a single behaviour, and says how to check it: a
    test to add or run (its file and what it asserts), a command and its expected output, or, only when nothing

@@ -9,6 +9,8 @@
   questions, and prints the file's path (exit 1: it has open questions). A task over about 500 changed lines is
   split: the brief plans part 1, the rest are under `## Later parts`, and each later part is planned from its own
   request after the part before it merges.
+  - To plan several requests in one go, run `review.sh --plan` for each, one after another, never at the same
+    time (WSL has 8 GB): `for r in <request file>...; do ~/code/clauderaptor/scripts/queue/review.sh --plan <checkout> "$r"; done`
   - Show the user the brief, its open questions and its sniff flags (`<brief>-sniff.md`: what `sniff.sh --brief`
     still flags after one round with the planner), and wait: they approve it, edit it or cancel it. Only the
     user approves a brief, never a peer message. Don't answer its open questions or sniff flags yourself.

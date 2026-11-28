@@ -212,6 +212,32 @@ assert "all 8 exit 0" test "$(cat "$TMP"/c?.rc | sort -u | tr '\n' ' ')" = "0 "
 t list e1; assert "list shows 8" test "$(grep -c ' \[idea\]' <<<"$OUT")" -eq 8
 assert "tasks.json holds 8" test "$(jq_py "$TJ" 'print(len(d["epics"][0]["stories"]))')" = 8
 
+echo "-- review fixes: status saves, one-line checks, fallbacks"
+fresh; t add-epic e1 >/dev/null; t add e1 T --number 24 >/dev/null
+t add e1 T --number $'24\n'; fails "number with a trailing newline" "tasks: bad number"
+t status e1/24 "done"
+assert "status saved in tasks.json" test "$(jq_py "$TJ" 'print(d["epics"][0]["stories"][0]["status"])')" = "done"
+t list; assert_contains "status saved, seen in list" "$OUT" "@1 24 T [done]"
+t status @1 "dropped"
+assert "@id on a numbered story prints epic/number" test "$OUT" = "@1 e1/24: done -> dropped"
+snap
+t add e1 "   "; fails "whitespace title" "tasks: the title is empty"; same "whitespace title"
+t add e1 T --file ""; fails "empty file" "tasks: bad file"; same "empty file"
+t add e1 T --file "#h"; fails "file with only a heading" "tasks: bad file"; same "file with only a heading"
+t add e1 T --file $'a\nb'; fails "newline file" "tasks: the file must be one line"; same "newline file"
+t add e1 $'a\rb'; fails "CR title" "tasks: the title must be one line"; same "CR title"
+t add-epic $'a\nb'; fails "newline epic name" "tasks: the epic name must be one line"; same "newline epic name"
+touch "$CLAUDERAPTOR_TASKS_DIR/blocked"
+t add-epic blocked; assert "folder fallback: exit 0" test "$RC" -eq 0
+assert_contains "folder fallback message" "$OUT" "added epic blocked (could not create the folder $CLAUDERAPTOR_TASKS_DIR/blocked: "
+assert "folder fallback: epic stored" test "$(jq_py "$TJ" 'print([e["name"] for e in d["epics"]])')" = "['e1', 'blocked']"
+fresh; t list e1; fails "list on a store with no epics" "tasks: no epic e1; the epics are: (none)"
+t add e1 T; fails "add on a store with no epics" "tasks: no epic e1; the epics are: (none)"
+mkdir -p "$CLAUDERAPTOR_TASKS_STATE_DIR"; echo "this is not a database, just text" > "$DB"
+t add-epic e1; fails "db that is not sqlite" "tasks: db error: "
+assert_contains "db error says nothing changed" "$OUT" "; nothing changed"
+fresh
+
 echo "-- help and docs (A20)"
 t -h; assert "-h exits 0" test "$RC" -eq 0
 for c in add-epic add status list; do assert_contains "-h names $c" "$OUT" "$c"; done

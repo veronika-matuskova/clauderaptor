@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS stories (
   pos INTEGER NOT NULL,
   UNIQUE (epic_id, number));
 """
-NUMBER_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+NUMBER_RE = re.compile(r"[A-Za-z0-9._-]+")
 
 
 class Die(Exception):
@@ -252,7 +252,7 @@ def cmd_add(args):
     if not title.strip():
         die("the title is empty")
     check_one_line("description", args.desc)
-    if args.number is not None and not NUMBER_RE.match(args.number):
+    if args.number is not None and not NUMBER_RE.fullmatch(args.number):
         die("bad number %r: use letters, digits, . - and _" % args.number)
     for f in args.file:
         check_file(f)

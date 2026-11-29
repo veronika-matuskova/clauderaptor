@@ -78,7 +78,8 @@
 # proves nothing yet, so it skips the missing proof, "Not proven: none", run and weasel checks, and checks:
 # - missing reference (hard), as above, except that the names the brief adds or calls fixtures count as known on
 #   every line: the references on a line whose prose has a marker word above ("add", "new", ...), or "fixture",
-#   "stub", "example", "for example" or "e.g.". In a criterion, its text before "Check:" and its Check count
+#   "stub", "example", "for example" or "e.g." (on the Requirements' Changes: line only the name written right before
+#   "(new)" counts as added, not every name on it). In a criterion, its text before "Check:" and its Check count
 #   apart ("Check: add tests/test_x.sh, asserting ..." adds that file), and a fixture marker only before the
 #   Check. A criterion (its line and the lines under it, also
 #   indented ones after a blank line, up to the next criterion or heading; a "# line" in a ``` or ~~~ fenced code
@@ -496,6 +497,7 @@ CONNECT_RE = re.compile(rf"^{CONNECT}$")
 LOC_TAIL_RE = re.compile(rf"(?:^|[\s(\[])([\w./@+\-]+:\d+(?:-\d+)?){CONNECT}$")
 LOC_RE = re.compile(r"^(.+?):(\d+)(?:-(\d+))?$")
 LEFT_OUT_CAP = 10
+NEW_MARK_RE = re.compile(r"(`[^`]*`|[^\s`]+)\s*\(new\)", re.I)
 CHANGES_RE = re.compile(_MARK + r"Changes[*_]*:", re.I)
 BARE_FN_RE = re.compile(r"(?<![\w$.:])(?:[A-Za-z_][\w$]*(?:\.|::))*[A-Za-z_][\w$]*\(\)")
 DOC_DATA_EXTS = {".md", ".txt", ".json", ".yml", ".yaml", ".toml"}
@@ -636,7 +638,13 @@ def brief_sniff():
         fx = is_fixture_line(line)
         if fx:
             fixture_lines.add(i)
-        if fx or NEW_RE.search(prose_of(line)):
+        if section[i] == "requirements" and not heading[i] and CHANGES_RE.match(line):
+            # a Changes line: only a name written right before "(new)" is known, not every name on the line
+            if fx:
+                known.update(names_on(line))
+            for nm in NEW_MARK_RE.findall(line):
+                known.update(names_on(nm))
+        elif fx or NEW_RE.search(prose_of(line)):
             known.update(names_on(line))
 
     def can_run(text):

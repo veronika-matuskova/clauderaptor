@@ -449,6 +449,7 @@ cases = [
     ("substr", f(e(st(1, stories="x"))), P + ".stories: a string, not a list"),
     ("numint", f(e(st(1, number=24))), P + ".number: bad number 24: use letters, digits, . - and _"),
     ("titleint", f(e(st(1, title=5))), P + ".title: a number, not a string"),
+    ("titlefloat", f(e(st(1, title=1.5))), P + ".title: a number, not a string"),
     ("epicsobj", {"version": 1, "epics": {}}, "epics: an object, not a list"),
     ("storyobj", f(e({})), P + ": missing key id, number, title, description, status, files, stories"),
 ]
@@ -471,6 +472,15 @@ for name in slash missing; do
   fresh; t import "$TMP/bad/$name.json"; fails "fresh store, $name" "tasks: can't import $TMP/bad/$name.json: "
   assert "fresh store, $name: no db" test ! -e "$DB" -a ! -e "$CLAUDERAPTOR_TASKS_STATE_DIR"
 done
+printf '%s\n' '{"version": 1, "epics": [{"name": "e1", "stories": [{"id": 1, "number": null, "title": "a\ud800", "description": "", "status": "idea", "files": [], "stories": []}]}]}' > "$TMP/surrogate.json"
+fresh; t import "$TMP/surrogate.json"
+fails "lone surrogate" "tasks: can't import $TMP/surrogate.json: epics[0].stories[0].title: not valid UTF-8 (surrogates not allowed); nothing changed"
+assert "lone surrogate: no db" test ! -e "$DB"
+python3 -I -B -c 'print("[" * 100000)' > "$TMP/deep.json"
+fresh; t import "$TMP/deep.json"
+fails "deep nesting" "tasks: can't import $TMP/deep.json: not JSON (maximum recursion depth exceeded"
+assert_contains "deep nesting: nothing changed" "$OUT" "); nothing changed"
+assert "deep nesting: no db" test ! -e "$DB"
 
 echo "-- import: id and version boundaries (A11)"
 idfile() { printf '{"version": %s, "epics": [{"name": "e1", "stories": [{"id": %s, "number": null, "title": "T", "description": "", "status": "idea", "files": [], "stories": []}%s]}]}\n' "$1" "$2" "$3" > "$TMP/id.json"; }
@@ -506,6 +516,11 @@ assert "--replace into a fresh store: no replaced suffix; same number in two epi
 t status e2/1 "done"; assert "e2/1 imported" test "$OUT" = "@2 e2/1: idea -> done"
 fresh; ln -s "$TMP/nowhere.json" "$TJ"; t import "$TMP/a7.json"
 fails "dangling tasks.json link: not the same file, guard refuses" "$(guard)"; assert "link kept" test -L "$TJ"
+fresh; printf '%s\n' '{"version": 1, "epics": [{"name": "old", "stories": []}]}' > "$TJ"; cd "$CLAUDERAPTOR_TASKS_DIR" || exit 1
+t import tasks.json; cd - >/dev/null || exit 1
+assert "restore by a relative path from the tasks folder" test "$OUT" = "imported 1 epics, 0 stories from tasks.json"
+rm -rf "$CLAUDERAPTOR_TASKS_STATE_DIR"; ln -sf "$TJ" "$TMP/link.json"; t import "$TMP/link.json"
+assert "restore through a symlink to the backup" test "$OUT" = "imported 1 epics, 0 stories from $TMP/link.json"
 
 echo "-- import, move and edit: options and paths (A13)"
 fresh; mkdir -p "$TMP/A13a" "$TMP/A13b"; cp "$TMP/a7.json" "$TMP/A13a/tasks.json"

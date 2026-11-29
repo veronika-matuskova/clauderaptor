@@ -408,6 +408,11 @@ def check_import(data):
     def need(p, v, t, what):
         if not isinstance(v, t) or isinstance(v, bool):
             die("%s: %s, not %s" % (p, kind(v), what))
+        if isinstance(v, str):
+            try:
+                v.encode("utf-8")
+            except UnicodeEncodeError as e:
+                die("%s: not valid UTF-8 (%s)" % (p, e.reason))
 
     def keys(p, d, want):
         need(p, d, dict, "an object")
@@ -480,7 +485,7 @@ def cmd_import(args):
             die(e.strerror or str(e))
         try:
             data = json.loads(raw.decode("utf-8"))
-        except ValueError as e:
+        except (ValueError, RecursionError) as e:
             die("not JSON (%s)" % e)
         ne, ns = check_import(data)
     except Die as e:

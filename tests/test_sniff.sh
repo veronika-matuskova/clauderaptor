@@ -461,13 +461,81 @@ bs "$LO"
 assert_contains "A10: a caller"    "$out" "hard left out (line 7): \`export()\` — \`export()\` is also called from \`b.js:12\`: in scope or out?"
 assert_contains "A10: a test, under tests/" "$out" "hard left out (line 7): \`a.js\` — \`a.js\` is also used by the test \`tests/test_a.sh:2\`: in scope or out?"
 assert_contains "A10: a test, named test_*" "$out" "\`export()\` is also used by the test \`spec/test_e.js:1\`"
-assert_contains "A10: a doc"       "$out" "hard left out (line 7): \`export()\` — \`export()\` is also named in the doc \`README.md:2\`: in scope or out?"
+assert_not_contains "A10: a name() in a doc isn't a hit (code files only)" "$out" "README.md:2"
 assert_contains "A10: a migration" "$out" "hard left out (line 7): \`export()\` — \`export()\` is also used by the migration \`db/migrations/001.sql:1\`: in scope or out?"
 assert_contains "a migration under tests/ is a migration (the first kind that fits)" "$out" "is also used by the migration \`tests/migrations/002.sql:1\`"
-assert_contains "a .md under tests/ is a test" "$out" "is also used by the test \`tests/notes.md:2\`"
-assert_contains "A10: seven left-out flags" "$out" "Flags: 7 hard, 0 soft"
+assert_not_contains "a name() in a .md under tests/ isn't a hit either" "$out" "tests/notes.md:2"
+assert_contains "A10: five left-out flags" "$out" "Flags: 5 hard, 0 soft"
 bs "$(brief '- Change `a.js` and `a.js:1`.' '- A1: ok. Check: `git grep -n export`')"
 assert "two spellings of a file are one changed name" test "$(grep -c 'tests/test_a.sh:2' <<<"$out")" = 1
+
+# Request 30 part 2: the Requirements' Changes: line, and a name() matches only in code files.
+CH_CRIT='- A1: ok. Check: `git grep -n export`'
+bs "$(brief $'- Changes: `export()`\n- `a.js:3` is evidence.' "$CH_CRIT")" --commit "$C1"
+assert_contains "A1 (30b): with a Changes line, the name on it is changed" "$out" "hard left out (line 7): \`export()\` — \`export()\` is also called from \`b.js:12\`: in scope or out?"
+assert_not_contains "A1 (30b): a file cited on another line isn't changed" "$out" "\`a.js\` is also used by the test"
+bs "$(brief $'- Changes: `a.js`, export(), `c.js` (new)' "$CH_CRIT")"
+assert_contains "A2 (30b): a file on the Changes line is changed" "$out" "\`a.js\` is also used by the test \`tests/test_a.sh:2\`"
+assert_contains "A2 (30b): a bare f() on the Changes line, shown in backticks" "$out" "hard left out (line 7): \`export()\` — \`export()\` is also called from \`b.js:12\`"
+assert_not_contains "A2 (30b): an added file on it is no missing reference" "$out" "missing reference"
+# Request 30 part 2, fix round 3: on a Changes line only the name right before "(new)" is known.
+bs "$(brief $'- Changes: `scripts/queue/revew.sh`, `b.sh` (new)' "$OK_CRIT")" --commit "$C1"
+assert_contains "fix 3: a typo on a Changes line with a (new) name is a missing reference" "$out" "hard missing reference (line 7): scripts/queue/revew.sh — scripts/queue/revew.sh isn't in the tree at"
+assert_not_contains "fix 3: the name before (new) is no missing reference" "$out" "b.sh"
+bs "$(brief $'- Changes: `scripts/queue/revew.sh` (edited), `b.sh` (new)' "$OK_CRIT")" --commit "$C1"
+assert_contains "fix 3: a name before another parenthesis isn't known" "$out" "hard missing reference (line 7): scripts/queue/revew.sh"
+bs "$(brief $'- Changes: `a.js`, `newfn()` (new)' "$CH_CRIT")" --commit "$C1"
+assert_not_contains "fix 3: a function marked (new) on a Changes line is no missing reference" "$out" "missing reference"
+for f in 'Changes:' '- Changes:' '- **Changes:**' '- changes:'; do
+  bs "$(brief "$f \`export()\`"$'\n- Leave `a.js`' "$CH_CRIT")"
+  assert_not_contains "A3 (30b): the form \"$f\" is read: no a.js flag" "$out" "\`a.js\` is also used by the test"
+  assert_contains "A3 (30b): the form \"$f\": export() is changed" "$out" "\`export()\` is also called from \`b.js:12\`"
+done
+bs "$(brief '- It changes: `export()` in `a.js`.' "$CH_CRIT")"
+assert_contains "A3 (30b): the word not at the line start: today's rule" "$out" "\`a.js\` is also used by the test \`tests/test_a.sh:2\`"
+bs "$(brief '- Change `export()` in `a.js`.' "$CH_CRIT" $'- Changes: `b.js`')"
+assert_contains "A4 (30b): a Changes line in Out of scope keeps the fallback" "$out" "\`a.js\` is also used by the test \`tests/test_a.sh:2\`"
+bs "$(brief $'- Changes: none\n- Change `export()` in `a.js`.' "$CH_CRIT")"
+assert "A5 (30b): Changes: none gives no changed names" test "$out" = "Flags: 0 hard, 0 soft"
+bs "$(brief $'- Changes: the docs\n- Change `export()` in `a.js`.' "$CH_CRIT")"
+assert "A5 (30b): a Changes line with no names gives none" test "$out" = "Flags: 0 hard, 0 soft"
+bs "$(brief $'- Changes: the docs (not `x = export()`)' "$CH_CRIT")" --commit "$C1"
+assert "30b fix 2: a call inside a longer code span on the Changes line isn't a bare f()" test "$out" = "Flags: 0 hard, 0 soft"
+bs "$(brief $'- Changes: `export()`\n- Changes: `a.js`' "$CH_CRIT")"
+assert_contains "two Changes lines (30b fix 1): the first line's name is changed" "$out" "hard left out (line 7): \`export()\` — \`export()\` is also called from \`b.js:12\`"
+assert_contains "two Changes lines (30b fix 1): the second line's name is changed" "$out" "hard left out (line 8): \`a.js\` — \`a.js\` is also used by the test \`tests/test_a.sh:2\`"
+bs "$(brief '- Change export().' "$CH_CRIT")" --commit "$C1"
+assert "no Changes line (30b fix 1): a bare f() isn't a changed name" test "$out" = "Flags: 0 hard, 0 soft"
+bs "$(brief $'- **Changes**: `export()`\n- Leave `a.js`' "$CH_CRIT")"
+assert_contains "the form \"- **Changes**:\" (30b fix 1) is read: export() is changed" "$out" "\`export()\` is also called from \`b.js:12\`"
+assert_not_contains "the form \"- **Changes**:\" (30b fix 1) is read: no a.js flag" "$out" "\`a.js\` is also used by the test"
+bs "$(brief '- Changes: mod.export()' "$CH_CRIT")" --commit "$C1"
+assert_contains "a dotted bare call (30b fix 1): mod.export() flags the b.js caller" "$out" "is also called from \`b.js:12\`"
+bs "$(brief '- Changes: `export()`, stub `a.js`' "$CH_CRIT")" --commit "$C1"
+assert_contains "a Changes line with a fixture word (30b fix 1) still flags export()" "$out" "hard left out (line 7): \`export()\` — \`export()\` is also called from \`b.js:12\`"
+
+# A name() is dropped in .md, .txt, .json, .yml, .yaml and .toml; a file name is not; "hook" has no extension.
+GR="$TMP/grepo"; git init -q -b main "$GR"; mkdir -p "$GR/tests"
+printf 'function rules() {}\n' > "$GR/lib.js"
+for e in md txt json yml yaml toml; do printf 'the rules apply, see lib.js\n' > "$GR/n.$e"; done
+printf 'rules();\n' > "$GR/g.js"; printf 'rules()\n' > "$GR/hook"
+printf 'see lib.js\n' > "$GR/tests/n2.md"; printf 'the rules apply, see lib.js\n' > "$GR/N.MD"
+git -C "$GR" add -A; git -C "$GR" commit -q -m g
+gs() { local t="$1"; shift; printf '%s\n' "$t" > "$TMP/brief.md"; out="$(bash "$S" "$TMP/brief.md" --brief --repo "$GR" "$@" 2>&1)"; rc=$?; }
+for r in '- Changes: `rules()`' '- Change `rules()`.'; do
+  gs "$(brief "$r" "$CH_CRIT" '- `lib.js` defines it and stays.')"
+  assert_contains "A7 (30b): $r: a .js caller is flagged" "$out" "\`rules()\` is also called from \`g.js:1\`"
+  assert_contains "A7 (30b): $r: a file with no extension is flagged" "$out" "\`rules()\` is also called from \`hook:1\`"
+  for e in md txt json yml yaml toml; do
+    assert_not_contains "A7 (30b): $r: n.$e isn't a hit" "$out" "n.$e"
+  done
+  assert_not_contains "A7 (30b): $r: an upper-case N.MD isn't a hit (the extension match ignores case)" "$out" "N.MD"
+  assert_contains "A7 (30b): $r: two flags" "$out" "Flags: 2 hard, 0 soft"
+done
+gs "$(brief '- Changes: `lib.js`' "$CH_CRIT")"
+assert_contains "A8 (30b): a file name matches in a .md: a doc" "$out" "\`lib.js\` is also named in the doc \`n.md:1\`"
+assert_contains "A8 (30b): a file name matches in a .json too" "$out" "\`lib.js\` is also used by \`n.json:1\`"
+assert_contains "A8 (30b): a file hit in a .md under tests/ is a test" "$out" "\`lib.js\` is also used by the test \`tests/n2.md:1\`"
 
 bs "$(brief '- Change `load_it()` in `lib.sh`.' "$OK_CRIT")"
 assert_contains "A11: a bash call without parentheses is a caller" "$out" "hard left out (line 7): \`load_it()\` — \`load_it()\` is also called from \`run.sh:3\`: in scope or out?"

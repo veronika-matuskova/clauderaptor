@@ -64,6 +64,10 @@
 # earlier sniff files, <branch>-<sha>-sniff.md of commits HEAD descends from (HEAD's too), oldest first (by the
 # file's time, of the same second the older commit's first), found like a judge's earlier rulings; none: no such
 # line. The judge, plan and sniff prompts are told neither.
+# A code or test review also gets the branch's earlier judge files, <branch>-<sha>-judge.md, found the same way
+# (HEAD's own too; none: no such line), with the rule that a finding an earlier ruling REJECTED or DOWNGRADED is
+# not raised again unless the review has new evidence and says what it is (a CONFIRMED one is raised again if the
+# commit still has it). The judge (which reads them its own way), plan, sniff and audit prompts don't get that line.
 # A sniff session (--sniff) runs with SNIFF_IN_SESSION=1 in its environment: sniff.sh refuses to run in it, so a
 # sniff never starts another.
 # A plan (--plan) reads the request file and the checkout's HEAD, which may move meanwhile (only a note), and
@@ -252,6 +256,16 @@ sniffs() {
   local f; f="$(earlier_files -sniff.md)"
   if [ -n "$f" ]; then printf '%s' "Earlier sniff results on this branch, oldest first (read each with cat): ${f//$'\n'/ }."; fi
 }
+# rulings: the line that gives a code or test review the branch's earlier judge files (<branch>-<sha>-judge.md,
+# found like the judge's own earlier rulings); empty without one.
+rulings() {
+  local f; f="$(earlier_files -judge.md)"
+  if [ -n "$f" ]; then
+    printf '%s' "Earlier rulings on this branch (the judge's), oldest first (read each with cat): ${f//$'\n'/ }. \
+Don't raise again a finding one of them REJECTED or DOWNGRADED, unless you have evidence it didn't have: then say \
+in the finding what that evidence is. A finding one of them CONFIRMED: raise it again if this commit still has it."
+  fi
+}
 
 case "$mode" in
   code)
@@ -291,6 +305,7 @@ that names it (e.g. A2) and says what is missing."
     fi
     ask="$(asking)"; if [ -n "$ask" ]; then prompt+=" $ask"; fi
     ask="$(sniffs)"; if [ -n "$ask" ]; then prompt+=" $ask"; fi
+    ask="$(rulings)"; if [ -n "$ask" ]; then prompt+=" $ask"; fi
     title="Review of $branch at $sha (/code-review $level, "
     ;;
   tests)
@@ -311,6 +326,8 @@ that names it (e.g. A2) and says what is missing."
     ask="$(asking)"; if [ -n "$ask" ]; then task+="
 - $ask"; fi
     ask="$(sniffs)"; if [ -n "$ask" ]; then task+="
+- $ask"; fi
+    ask="$(rulings)"; if [ -n "$ask" ]; then task+="
 - $ask"; fi
     title="Test review of $branch at $sha ("
     ;;

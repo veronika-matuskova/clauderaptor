@@ -1324,6 +1324,66 @@ commit sniff3; out="$(REVIEW_SNIFF="$TMP/nope-sniff.md" rv "$W")"
 assert_contains "A13 (4a): a code review ignores REVIEW_SNIFF" "$out" "exit=0"
 assert_not_contains "A13 (4a): a code review isn't given it" "$(cat "$STUB/args")" "Sniff results on this commit"
 
+# --- earlier judge rulings go to the code and test reviews (not to the judge, --suite, --plan or --sniff) ---
+rm -f "$REVIEW_DIR"/*-judge.*; printf 'x.\nVerdict: ready\n' > "$STUB/result"
+commit rul0; j0="$sha"; commit rul1; j1="$sha"
+for j in "$j0" "$j1"; do printf 'Ruling.\nVerdict: ready\n' > "$REVIEW_DIR/feat-notes-$j-judge.md"; done
+touch -d '2 minutes ago' "$REVIEW_DIR/feat-notes-$j0-judge.md"
+rside="$REVIEW_DIR/feat-notes-$(git -C "$W" commit-tree -m side "HEAD^{tree}" | cut -c1-12)-judge.md"
+rother="$REVIEW_DIR/feat-notes-0123456789ab-judge.md"; rprefix="$REVIEW_DIR/feat-notes-x-0123456789ab-judge.md"
+echo x | tee "$rside" "$rother" > "$rprefix"
+lines="Earlier rulings on this branch (the judge's), oldest first (read each with cat): $REVIEW_DIR/feat-notes-$j0-judge.md $REVIEW_DIR/feat-notes-$j1-judge.md."
+rule="Don't raise again a finding one of them REJECTED or DOWNGRADED, unless you have evidence it didn't have: then say in the finding what that evidence is."
+conf="A finding one of them CONFIRMED: raise it again if this commit still has it."
+commit rul2
+rv "$W" >/dev/null; args="$(cat "$STUB/args")"
+assert_contains "A1 (24g): the code review gets the earlier rulings, oldest first" "$args" "$lines"
+assert_contains "A3 (24g): the code review: not raised again without new evidence" "$args" "$rule"
+assert_contains "Q1 (24g): the code review: a confirmed finding is raised again" "$args" "$conf"
+assert_not_contains "A5 (24g): the code review: not a commit off the branch" "$args" "$rside"
+assert_not_contains "A5 (24g): the code review: not another repo's" "$args" "$rother"
+assert_not_contains "A5 (24g): the code review: not another branch with the same prefix" "$args" "$rprefix"
+assert_contains "A5 (29): rulings: runs no tests either" "$args" "$norun"
+rv --tests "$W" >/dev/null; args="$(cat "$STUB/args")"
+assert_contains "A2 (24g): the test review gets them as its own task line" "$args" "- $lines"
+assert_contains "A3 (24g): the test review: not raised again without new evidence" "$args" "$rule"
+assert_contains "Q1 (24g): the test review: a confirmed finding is raised again" "$args" "$conf"
+assert_not_contains "A5 (24g): the test review: not a commit off the branch" "$args" "$rside"
+assert_not_contains "A5 (24g): the test review: not another repo's" "$args" "$rother"
+assert_not_contains "A5 (24g): the test review: not another branch with the same prefix" "$args" "$rprefix"
+commit rul3; REVIEW_SKIP_TESTS=1 rv "$W" >/dev/null
+assert_contains "A7 (24g): a code review with REVIEW_SKIP_TESTS=1 gets the line too" "$(cat "$STUB/args")" \
+  "Earlier rulings on this branch (the judge's), oldest first"
+# HEAD's own judge file too, last.
+commit rul4; printf 'Ruling.\nVerdict: ready\n' > "$REVIEW_DIR/feat-notes-$sha-judge.md"
+touch -d '1 minute ago' "$REVIEW_DIR/feat-notes-$j1-judge.md"
+rv "$W" >/dev/null
+assert_contains "A6 (24g): HEAD's own judge file is included, last" "$(cat "$STUB/args")" \
+  "$REVIEW_DIR/feat-notes-$j1-judge.md $REVIEW_DIR/feat-notes-$sha-judge.md."
+rm "$REVIEW_DIR/feat-notes-$sha-judge.md"
+# The judge keeps its own line and isn't given the reviews' rule.
+printf 'Ruling.\nVerdict: ready\n' > "$STUB/result"
+rv --judge "$W" "$TMP/code-review.md" >/dev/null; args="$(cat "$STUB/args")"
+assert_contains "A8 (24g): the judge still gets its earlier rulings" "$args" "- Earlier rulings on this branch, oldest first (read each with cat): $REVIEW_DIR/feat-notes-$j0-judge.md"
+assert_not_contains "A8 (24g): the judge isn't given the reviews' rule" "$args" "Don't raise again a finding"
+assert_not_contains "A8 (24g): the judge isn't given the reviews' line" "$args" "(the judge's)"
+rm "$REVIEW_DIR"/feat-notes-"$sha"-judge.*
+printf 'Counts: mutation 0, missing 0, empty 0, duplicate 0, not atomic 0, rule 0\nVerdict: ready\n' > "$STUB/result"
+rv --suite "$W" >/dev/null
+assert_not_contains "A9 (24g): the suite audit doesn't get the line" "$(cat "$STUB/args")" "Earlier rulings on this branch (the judge's)"
+# $P is on main: a judge file of main at $psha is one the reviews would be given, so the plan must not get it.
+printf 'Ruling.\nVerdict: ready\n' > "$REVIEW_DIR/main-$psha-judge.md"
+pbrief nothing > "$STUB/result"; pv >/dev/null
+assert_not_contains "A9 (24g): the plan doesn't get the line" "$(cat "$STUB/calls/1.args")" "Earlier rulings on this branch (the judge's)"
+rm "$REVIEW_DIR/main-$psha-judge.md"
+# No earlier judge file: no line (the guard).
+printf 'x.\nVerdict: ready\n' > "$STUB/result"
+rm -f "$REVIEW_DIR"/*-judge.md "$rside" "$rother" "$rprefix"; commit rul5
+rv "$W" >/dev/null
+assert_not_contains "A4 (24g): no earlier judge file: the code review has no line" "$(cat "$STUB/args")" "Earlier rulings"
+rv --tests "$W" >/dev/null
+assert_not_contains "A4 (24g): no earlier judge file: the test review has no line" "$(cat "$STUB/args")" "Earlier rulings"
+
 printf 'Counts: mutation 0, missing 0, empty 0, duplicate 0, not atomic 0, rule 0\nVerdict: ready\n' > "$STUB/result"
 assert_contains "bad level"       "$(rv "$W" max)" "level must be low, medium, high or xhigh"
 assert_contains "not a checkout"  "$(rv "$TMP")" "is not a git checkout"
@@ -1450,6 +1510,12 @@ assert_contains "--sniff: not a checkout"                "$out" "is not a git ch
 touch "$STUB/fail"; out="$(rv --sniff "$SN" "$SN1" "$TMP/bundle.md")"; rm "$STUB/fail"
 assert_contains "A7: a failing session"                  "$out" "claude -p failed (exit 1)"
 assert_contains "A7: a failing session -> exit 2"        "$out" "exit=2"
+# $SN on a branch, with a judge file of that branch at $SN1 (an ancestor of HEAD): the reviews would get it.
+git -C "$SN" checkout -q -b snbranch
+printf 'Ruling.\nVerdict: ready\n' > "$REVIEW_DIR/snbranch-$SN1-judge.md"
+rv --sniff "$SN" "$SN1" "$TMP/bundle.md" >/dev/null
+assert_not_contains "A9 (24g): the sniff session doesn't get the line" "$(cat "$STUB/args")" "Earlier rulings on this branch (the judge's)"
+rm "$REVIEW_DIR/snbranch-$SN1-judge.md"; git -C "$SN" checkout -q --detach
 cp "$ROOT/scripts/queue/review.sh" "$ROOT/scripts/queue/review.conf" "$TMP/copy/queue/"
 out="$(cv --sniff "$SN" "$SN1" "$TMP/bundle.md")"
 assert_contains "--sniff: a missing sniff.md is named"   "$out" "missing $TMP/copy/queue/sniff.md"

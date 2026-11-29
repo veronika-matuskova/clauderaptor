@@ -289,6 +289,7 @@ for r in '@²' '@99999999999999999999'; do
 done
 same "bad @ refs"
 t status @9223372036854775807 "done"; fails "largest sqlite id, absent" "tasks: no story @9223372036854775807"
+t status @9223372036854775808 "done"; fails "first id past the range" "tasks: no story @9223372036854775808"
 t add-epic @a; fails "epic name starting with @" "tasks: bad epic name '@a': one folder name, not empty, no /, not starting with . or @ (@ starts an @<id> ref)"
 same "epic @a"
 fresh

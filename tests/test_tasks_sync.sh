@@ -187,6 +187,15 @@ assert "A10 second folder exit 2" test "$RC" = 2
 assert_contains "A10 second folder message" "$ERR" "tasks-sync: unknown argument: $TMP/t/a1"
 run "$S" --uninstall "$TMP/t/a3"
 assert "A10 uninstall with folder exit 2" test "$RC" = 2
+run "$S" "$TMP/t/a3" --uninstall
+assert "A10 folder before --uninstall exit 2" test "$RC" = 2
+# a branch whose upstream has another name: pushed to the upstream's branch
+mk a10b; git -C "$TMP/t/a10b" checkout -q -b work; git -C "$TMP/t/a10b" push -q -u origin work:other 2>/dev/null
+echo c > "$TMP/t/a10b/new.txt"
+run "$S" "$TMP/t/a10b"
+assert "A10 other-named upstream exit 0" test "$RC" = 0
+assert_contains "A10 other-named upstream pushed" "$OUT" "pushed 1 commit(s) to origin/other"
+assert "A10 other-named upstream remote equals HEAD" test "$(git -C "$TMP/rem/a10b.git" rev-parse other)" = "$(git -C "$TMP/t/a10b" rev-parse HEAD)"
 
 # --- A11, A12: --install
 mk i1

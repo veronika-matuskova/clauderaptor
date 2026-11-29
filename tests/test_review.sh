@@ -1222,7 +1222,7 @@ assert_contains "brief: the test review reads it" "$(cat "$STUB/args")" "The cha
 assert_contains "brief: an untested criterion is missing" "$(cat "$STUB/args")" "add a must-fix finding of category missing"
 assert_contains "brief: missing when its Check names a test" "$(cat "$STUB/args")" "For each acceptance criterion whose Check names a test, with no test that checks it,"
 assert_contains "brief: a command or manual Check needs no test" "$(cat "$STUB/args")" "A criterion whose Check is a command and its output, or a manual check, needs no test of its own."
-assert_not_contains "brief: no test asked for a command's Check" "$(cat "$STUB/args")" "a command a test could run"
+assert_not_contains "brief: no test asked for a command's Check" "$(cat "$STUB/args")" "where its Check names a test or a command a test"
 commit brief2; rv "$W" >/dev/null
 assert_not_contains "brief: none without REVIEW_BRIEF" "$(cat "$STUB/args")" "the change's brief"
 printf 'Ruling.\nVerdict: ready\n' > "$STUB/result"

@@ -290,11 +290,13 @@ for i in 1 2 3 4 5; do res plain $((1000 - i)) "FAILED feat/p$i: plain reason $i
 mkdir -p "$Q/repos/nt/queue"
 printf 'worktree=/w\nbranch=feat/x\ntype=feat\ndescription=d\nreview=\ntests=\n' > "$Q/repos/nt/queue/notime-feat-x.job"
 mkdir -p "$Q/repos/a<b&c/queue"
+job two running 900 feat/r1 >/dev/null; job two running 800 feat/r2 >/dev/null
 Q3OUT="$TMP/o/queue3.html"
 PR_QUEUE_DIR="$Q" report --db "$FX" --out "$Q3OUT" >/dev/null
 Q="$Qsave"
 assert_contains "A7: a repo's name is escaped in its card's header" "$(cat "$Q3OUT")" '<div class="repo-head"><h3>a&lt;b&amp;c</h3></div>'
 assert_not_contains "A7: never as markup" "$(cat "$Q3OUT")" '<h3>a<b&c</h3>'
+assert "A2: two running jobs: the header says 2 running" test "$(qcard two head "$Q3OUT")" = "two 2 running"
 assert "A3: six decision failures: the header says 5" test "$(qcard six head "$Q3OUT")" = "six 5 needs your decision"
 assert "A3: with 5 rows" test "$(qcard six raw "$Q3OUT" | grep -o '<li>' | wc -l)" -eq 5
 assert "A3: and 5 marks" test "$(qcard six raw "$Q3OUT" | grep -o 'class="decide"' | wc -l)" -eq 5
@@ -1409,6 +1411,12 @@ assert "queue A9: .qb is semibold" test "$(decl .qb font-weight)" = 600
 assert "queue A9: .when sits at the right" test "$(decl .when margin-left)" = auto
 assert "queue A9: .badge is a pill" test "$(decl .badge border-radius)" = 999px
 assert "queue A9: .dot is green" test "$(decl .dot background)" = "var(--series-3)"
+assert "queue A9: .dot is 7px wide" test "$(decl .dot width)" = 7px
+assert "queue A9: and 7px high" test "$(decl .dot height)" = 7px
+assert "queue A9: a row breaks long names anywhere" test "$(decl '.q li' overflow-wrap)" = anywhere
+assert "queue A9: the queue number is a 20px wide circle" test "$(decl 'ol.q li::before' width)" = 20px -a "$(decl 'ol.q li::before' border-radius)" = 50%
+assert "queue A9: 20px high" test "$(decl 'ol.q li::before' height)" = 20px
+assert "queue A9: the repo's name takes the free space before the badges" test "$(decl '.repo-head h3' margin)" = "0 auto 0 0"
 kf="$(decl .dot animation | sed -E 's/^([a-z-]+) .*/\1/')"
 assert "queue A10: the dot pulses" test -n "$kf" -a "$kf" != none
 assert_contains "queue A10: with a keyframes rule of that name" "$CSSX" "@keyframes $kf{"

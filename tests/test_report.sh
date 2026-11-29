@@ -970,6 +970,24 @@ assert_contains "A6: a value with its n in small text" "$(cellh "$KF" 0 0)" '2.0
 assert_contains "A6: n=4 (below MIN_N): a dash, the reason as its title, the n small" "$(cellh "$KF" 2 0)" \
   '<span title="not enough data (n=4)">–</span><span class="n">n=4</span>'
 assert_contains "A6: n=5 (MIN_N): its value, the n small" "$(cellh "$KF" 2 1)" '100%<span class="n">n=5</span>'
+# Row 2 (mutants the tests missed): lower is better. 5 test reviews before the milestone with 2 of 10 mutants surviving
+# (20%), 5 after with 1 of 10 (10%): better. A repo whose rows have no start time at all has no table.
+MR="$TMP/out/msrow2.db"; cp "$EMPTY" "$MR"
+sql "$MR" "
+INSERT INTO milestones (name, repo, sha, ts) VALUES ('m1', 'app', 'aaaaaaa', '2026-11-10T00:00:00.000Z');
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO reviews (id, job_id, kind, mut_tried, mut_caught, mut_survived, finished)
+ SELECT 'a' || n, NULL, 'tests', 10, 8, 2, '2026-11-05T10:00:00.000Z' FROM i;
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO reviews (id, job_id, kind, mut_tried, mut_caught, mut_survived, finished)
+ SELECT 'b' || n, NULL, 'tests', 10, 9, 1, '2026-11-15T10:00:00.000Z' FROM i;"
+report --db "$MR" --out "$TMP/o/msrow2.html" >/dev/null
+assert_contains "A7: row 2 (lower is better) going down is better" "$(cellh "$(qs "$TMP/o/msrow2.html")" 1 1)" \
+  '<span class="chg better" title="better than the previous period">↓</span>'
+MG0="$TMP/out/msghost.db"; cp "$MS" "$MG0"
+sql "$MG0" "INSERT INTO jobs (job_id, repo, branch, round, outcome) VALUES ('g1', 'ghost', 'feat/g', 1, 'merged');"
+report --db "$MG0" --out "$TMP/o/msghost.html" >/dev/null
+assert "A8: a repo whose only row has no start time (in no period) has no table" test "$(repos "$(qs "$TMP/o/msghost.html")")" = "app tool"
 echo "-- before and after: only milestones not on main yet"
 MP="$TMP/out/msnull.db"; cp "$MS" "$MP"; sql "$MP" "UPDATE milestones SET ts = NULL;"
 out="$(report --db "$MP" --out "$TMP/o/msnull.html")"; rc=$?

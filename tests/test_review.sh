@@ -1368,8 +1368,11 @@ rm "$REVIEW_DIR"/feat-notes-"$sha"-judge.*
 printf 'Counts: mutation 0, missing 0, empty 0, duplicate 0, not atomic 0, rule 0\nVerdict: ready\n' > "$STUB/result"
 rv --suite "$W" >/dev/null
 assert_not_contains "A9 (24g): the suite audit doesn't get the line" "$(cat "$STUB/args")" "Earlier rulings on this branch (the judge's)"
+# $P is on main: a judge file of main at $psha is one the reviews would be given, so the plan must not get it.
+printf 'Ruling.\nVerdict: ready\n' > "$REVIEW_DIR/main-$psha-judge.md"
 pbrief nothing > "$STUB/result"; pv >/dev/null
-assert_not_contains "A9 (24g): the plan doesn't get the line" "$(cat "$STUB/args")" "Earlier rulings on this branch (the judge's)"
+assert_not_contains "A9 (24g): the plan doesn't get the line" "$(cat "$STUB/calls/1.args")" "Earlier rulings on this branch (the judge's)"
+rm "$REVIEW_DIR/main-$psha-judge.md"
 # No earlier judge file: no line (the guard).
 printf 'x.\nVerdict: ready\n' > "$STUB/result"
 rm -f "$REVIEW_DIR"/*-judge.md "$rside" "$rother" "$rprefix"; commit rul5
@@ -1504,10 +1507,12 @@ assert_contains "--sniff: not a checkout"                "$out" "is not a git ch
 touch "$STUB/fail"; out="$(rv --sniff "$SN" "$SN1" "$TMP/bundle.md")"; rm "$STUB/fail"
 assert_contains "A7: a failing session"                  "$out" "claude -p failed (exit 1)"
 assert_contains "A7: a failing session -> exit 2"        "$out" "exit=2"
-printf 'Ruling.\nVerdict: ready\n' > "$REVIEW_DIR/feat-notes-$j0-judge.md"
+# $SN on a branch, with a judge file of that branch at $SN1 (an ancestor of HEAD): the reviews would get it.
+git -C "$SN" checkout -q -b snbranch
+printf 'Ruling.\nVerdict: ready\n' > "$REVIEW_DIR/snbranch-$SN1-judge.md"
 rv --sniff "$SN" "$SN1" "$TMP/bundle.md" >/dev/null
 assert_not_contains "A9 (24g): the sniff session doesn't get the line" "$(cat "$STUB/args")" "Earlier rulings on this branch (the judge's)"
-rm "$REVIEW_DIR/feat-notes-$j0-judge.md"
+rm "$REVIEW_DIR/snbranch-$SN1-judge.md"; git -C "$SN" checkout -q --detach
 cp "$ROOT/scripts/queue/review.sh" "$ROOT/scripts/queue/review.conf" "$TMP/copy/queue/"
 out="$(cv --sniff "$SN" "$SN1" "$TMP/bundle.md")"
 assert_contains "--sniff: a missing sniff.md is named"   "$out" "missing $TMP/copy/queue/sniff.md"

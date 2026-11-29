@@ -347,6 +347,10 @@ t move e1/1; fails "no option" "one of the arguments --before --after --first --
 t move e1/1 --first --last; fails "two options" "not allowed with argument"; same "two options"
 t move @99 --first; fails "unknown story" "tasks: no story @99"; same "unknown story"
 t move e1/1 --before @99; fails "unknown target" "tasks: no story @99"; same "unknown target"
+for o in --before --after; do
+  t move e1/1 "$o" ""; fails "empty $o ref" "tasks: no such story : write <epic>/<number> or @<id> (tasks.py list shows them)"
+  same "empty $o ref"
+done
 
 echo "-- concurrent moves (A5)"
 fresh; t add-epic e1 >/dev/null
@@ -443,6 +447,9 @@ cases = [
     ("descnum", f(e(st(1, description=5))), P + ".description: a number, not a string"),
     ("nldesc", f(e(st(1, description="a\nb"))), P + ".description: the description must be one line"),
     ("substr", f(e(st(1, stories="x"))), P + ".stories: a string, not a list"),
+    ("numint", f(e(st(1, number=24))), P + ".number: bad number 24: use letters, digits, . - and _"),
+    ("titleint", f(e(st(1, title=5))), P + ".title: a number, not a string"),
+    ("epicsobj", {"version": 1, "epics": {}}, "epics: an object, not a list"),
     ("storyobj", f(e({})), P + ": missing key id, number, title, description, status, files, stories"),
 ]
 for name, data, reason in cases:
@@ -493,6 +500,10 @@ fresh; t import "$TMP/a7.json"; assert "no tasks.json: other file imported" test
 fresh; echo '{"version": 1, "epics": []}' > "$TJ"; t import "$TMP/a7.json"; assert "empty backup: other file imported" test "$RC" -eq 0
 fresh; echo '{"version": 1, "epics": []}' > "$TMP/empty.json"; t import "$TMP/empty.json"
 assert "empty file into a fresh store" test "$OUT" = "imported 0 epics, 0 stories from $TMP/empty.json"
+printf '%s\n' '{"version": 1, "epics": [{"name": "e1", "stories": [{"id": 1, "number": "1", "title": "A", "description": "", "status": "idea", "files": [], "stories": []}]}, {"name": "e2", "stories": [{"id": 2, "number": "1", "title": "B", "description": "", "status": "idea", "files": [], "stories": []}]}]}' > "$TMP/two.json"
+fresh; t import "$TMP/two.json" --replace
+assert "--replace into a fresh store: no replaced suffix; same number in two epics" test "$RC:$OUT" = "0:imported 2 epics, 2 stories from $TMP/two.json"
+t status e2/1 "done"; assert "e2/1 imported" test "$OUT" = "@2 e2/1: idea -> done"
 fresh; ln -s "$TMP/nowhere.json" "$TJ"; t import "$TMP/a7.json"
 fails "dangling tasks.json link: not the same file, guard refuses" "$(guard)"; assert "link kept" test -L "$TJ"
 

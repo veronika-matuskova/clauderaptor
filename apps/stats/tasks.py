@@ -367,8 +367,8 @@ def cmd_move(args):
         sid = resolve(conn, args.ref)[0]
         group = siblings(conn, sid)
         old = group.index(sid) + 1
-        target = args.before or args.after
-        if target:
+        target = args.before if args.before is not None else args.after
+        if target is not None:
             tid = resolve(conn, target)[0]
             if tid == sid:
                 die("can't move %s before or after itself" % args.ref)

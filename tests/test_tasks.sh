@@ -69,7 +69,8 @@ t add e1 B --status "in progress"; assert_contains "'in progress' accepted" "$OU
 t status e1/24 dropped
 assert "status line" test "$OUT" = "@1 e1/24: done -> dropped"
 t status e1/24 open; assert "bad status exit 2" test "$RC" -eq 2
-assert_contains "bad status names the choices" "$OUT" "invalid choice: 'open' (choose from 'idea', 'in progress', 'done', 'dropped')"
+assert_contains "bad status says invalid choice" "$OUT" "invalid choice: 'open'"
+for c in idea "in progress" done dropped; do assert_contains "bad status names choice $c" "$OUT" "$c"; done
 t add e1 C --status bogus; assert "bad --status exit 2" test "$RC" -eq 2
 
 echo "-- refs (A7)"

@@ -72,34 +72,45 @@ not from the db, so Refresh shows the current queue; "As of" says when that was.
 
 ## Milestones
 
-A milestone is a commit on a repo's main that splits the stats into before and after, such as the merge of a
-rule change. The report's "Before and after" section shows, for each one, side by side, each with its n: mutation
-findings per test review; surviving mutations, the share of the mutants the test reviews tried that survived
-(over the test reviews that report counts, which are its n; "no mutants tried" when they tried none); the share
-of the judge's rulings it confirms for test-review and for code-review findings; first-pass yield; and last, the
-mutation share of the test reviews' finding kinds (of their findings with a category, those of kind mutation).
+A milestone is a commit on a repo's main that splits the stats into periods, such as the merge of a rule change.
+The report's "Before and after" section is one table with a column per period, oldest to newest: "Start", then
+one column per milestone, headed by its name and date, running to the next milestone (or now). Its rows, each with
+its n in small text: weak tests found per test review (mutation findings); the mutants the tests missed, the share
+of the mutants the test reviews tried that survived (over the test reviews that report counts, which are its n;
+"no mutants tried" when they tried none); the share of test-review and of code-review findings the judge kept;
+the branches through on the first try; and last, the share of test-review findings that are mutations (of their
+findings with a category, those of kind mutation).
 
-First-pass yield counts every branch whose first round has finished (merged, ready, failed or escalated; a first
-round still queued or running doesn't count yet), and it is first-pass when that first round merged (or ended
-ready, with the PR left open). A branch whose first round failed is not first-pass, even when a later round
-merges it.
+A branch is through on the first try when its first round has finished (merged, ready, failed or escalated; a
+first round still queued or running doesn't count yet) and merged (or ended ready, with the PR left open). A
+branch whose first round failed is not, even when a later round merges it.
 
-Each repo with data on either side gets its own table, under the repo's name (a review's repo, else its
-branch's), and a last table, "All repos", sums them all, with the reviews that have no repo. A repo with data on
-one side only shows "not enough data (n=0)" on the other.
+How to read it:
+
+- Columns are periods. A column starts at the milestone in its heading and ends at the next one's time. Milestones
+  with the same time share one boundary and one column, whose heading names them all.
+- A branch counts by when its first round started (the round-1 job's start, else its queue time, else its end), so a
+  branch started before a milestone stays in the earlier column even when it merges after it; its reviews count
+  with it, and a review without a job by its own time. A start exactly at a milestone's time is in the column it opens.
+- An arrow (green for better, red for worse than the previous period; hover for the words) shows from the second
+  column on, when both values are numbers and differ as shown. Lower is better for the first two rows, higher for
+  the next three; the last row never gets an arrow, because a share of kinds is neither.
+- The small n is how many branches, reviews or rulings the value is over. Below 5 the cell shows a dash, and
+  hovering it says "not enough data" (or "no mutants tried").
+- All repos comes first. Each repo with data in any period follows as a folded table, under the repo's name (a
+  review's repo, else its branch's).
+- Under the tables: what each row counts, then the milestones, each with its note folded. A milestone not on main
+  yet has no column and is listed as "not on main yet".
 
 To add one, append an entry to `apps/stats/milestones.json` (a committed list, `[]` at first) once its commit is
 on main, and run `raptor-stats` (or Refresh):
 
     [{"name": "test rules (17a-17c)", "repo": "clauderaptor", "commit": "<sha of the last merge>"}]
 
-An optional `"note"` says in a sentence what changed there; the report's "Before and after" shows it with its milestone.
+An optional `"note"` says in a sentence what changed there; the report's "Before and after" shows it, folded, in the milestone list.
 
 Its time is that commit's time on the repo's main; until the commit is there, the report lists it as "not on main
-yet". A branch counts by when its first round started (the round-1 job's start, else its queue time, else its
-end), so a branch started before the milestone stays "before" even when it merges after it; its reviews count
-with it, and a review without a job by its own time. With several milestones, each one's "before" runs from the
-previous milestone (or the beginning of the data) and its "after" to the next one (or now).
+yet".
 
 ## Tasks
 `tasks.py` is a small task store for the sessions of this machine: epics, and stories that can nest. The db is

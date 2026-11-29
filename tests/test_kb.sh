@@ -316,6 +316,9 @@ for t in https://example.com/d.svg sub/d.svg ../d.svg .d.svg d.png 'sub\d.svg'; 
   eq "not inlined: $t" "$(rk "![x]($t)")" '<p><span class="kb-image">x</span></p>'
   eq "not inlined, no problem: $t" "$(rp "![x]($t)")" '[]'
 done
+printf '%s' "$W<rect/>$E" >"$D/a..svg"
+eq "a name with .. is not inlined" "$(rk '![x](a..svg)')" '<p><span class="kb-image">x</span></p>'
+eq "a name with ..: no problem" "$(rp '![x](a..svg)')" '[]'
 eq "image amid text" "$(rk 'a ![x](d.svg) b')" '<p>a <span class="kb-image">x</span> b</p>'
 eq "image amid text: no problem" "$(rp 'a ![x](d.svg) b')" '[]'
 eq "two images in a paragraph" "$(rk '![x](d.svg) ![y](d.svg)')" '<p><span class="kb-image">x</span> <span class="kb-image">y</span></p>'
@@ -364,6 +367,7 @@ assert_contains "the text survives" "$v" ">hi<tspan>x</tspan></text>"
 echo "-- scripts, handlers and links are dropped (A5)"
 v="$(sv "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:o=\"urn:o\" onload=\"a()\" onClick=\"b()\" href=\"h\" xlink:href=\"#x\" foo=\"bar\"><script>alert(1)</script><foreignObject><div>hi</div></foreignObject><image href=\"h\"/><a href=\"h\"><rect id=\"ina\"/></a><use href=\"#x\"/><animate attributeName=\"x\"/><set attributeName=\"x\"/><o:thing/><rect id=\"keep\" onmouseover=\"c()\" ONCLICK=\"d()\"/></svg>")"
 lc="${v,,}"
+eq "an element with an allowed name in another namespace is dropped" "$(sv "$W<rect id=\"a\"/><o:rect xmlns:o=\"urn:o\" id=\"b\"/>$E" | grep -c 'kb_a_1_b')" "0"
 for t in "<script" foreignobject "<image" "<a " "<use" "<animate" "<set" onload onclick onmouseover href xlink o:thing "foo=" alert ina; do
   assert_not_contains "dropped: $t" "$lc" "$t"
 done
@@ -432,6 +436,8 @@ assert_contains "the rule after a comment is kept" "$v" "#kb_a_1 .ok {fill: red}
 v="$(sv "$W<style>.a {fill: red</style><rect/>$E")"
 assert_not_contains "unbalanced braces: no style text" "$v" "fill"
 assert_not_contains "unbalanced braces: no style element" "$v" "<style"
+v="$(sv "$W<style>.a {fill: red} .b {fill: blue</style>$E")"
+assert_not_contains "a rule then an unclosed one drops the whole style" "$v" "fill"
 v="$(sv "$W<style>.a {fill: red}} .b {fill: blue}</style>$E")"
 assert_not_contains "a stray } drops the style" "$v" "fill"
 v="$(sv "$W<style>.a {fill: red; .b {fill: blue}}</style>$E")"

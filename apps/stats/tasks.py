@@ -13,6 +13,12 @@ A story is written `<epic>/<number>` or `@<id>`; `list` prints both. Statuses: i
   tasks.py add <epic> <title> [--number N] [--desc D] [--status S] [--parent REF] [--file F]...
   tasks.py status <ref> <status>
   tasks.py list [<epic>]
+  tasks.py move <ref> (--before REF | --after REF | --first | --last)
+  tasks.py import [FILE] [--replace]
+  tasks.py edit <ref> [--title T] [--desc D] [--number N] [--add-file F]... [--remove-file F]...
+
+`move` reorders a story among its siblings (same epic and parent). `import` rebuilds the db from a tasks.json
+backup (default: the tasks folder's), keeping the story ids; a db with epics needs --replace.
 
 Each change prints one line. An error prints `tasks: <reason>` on stderr and exits 2.
 """
@@ -146,7 +152,8 @@ def write_export(conn, tasks_dir, was_empty, db):
             ok = False
         if not ok:
             die("%s holds a backup but the db %s has no epics: it would be overwritten. "
-                "Move the file away to start a new store; nothing changed" % (target, db))
+                "Restore it with tasks.py import, or move the file away to start a new store; nothing changed"
+                % (target, db))
     data = {"version": 1, "epics": build_export(conn)}
     tmp = None
     try:
@@ -204,8 +211,33 @@ def check_file(f):
         die("bad file %s: use a relative path without .. and an optional #heading" % f)
 
 
-def change(args, fn):
-    """Run fn(conn) in one BEGIN IMMEDIATE transaction that also writes tasks.json; returns fn's result."""
+def check_title(title):
+    check_one_line("title", title)
+    if not title.strip():
+        die("the title is empty")
+
+
+def check_number(number):
+    if not isinstance(number, str) or not NUMBER_RE.fullmatch(number):
+        die("bad number %r: use letters, digits, . - and _" % number)
+
+
+def check_epic_name(name):
+    if not name or "/" in name or name.startswith((".", "@")):
+        die("bad epic name %r: one folder name, not empty, no /, not starting with . or @ (@ starts an @<id> ref)" % name)
+    check_one_line("epic name", name)
+
+
+def same_file(a, b):
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def change(args, fn, restore=None):
+    """Run fn(conn) in one BEGIN IMMEDIATE transaction that also writes tasks.json; returns fn's result.
+    restore: the file an import reads; when it is tasks.json itself, the empty-db guard lets it through."""
     tasks_dir = find_tasks_dir(args.tasks_dir)
     db = default_db()
     conn = open_db(db)
@@ -213,6 +245,8 @@ def change(args, fn):
         conn.execute("BEGIN IMMEDIATE")
         try:
             was_empty = conn.execute("SELECT COUNT(*) FROM epics").fetchone()[0] == 0
+            if restore and same_file(restore, os.path.join(tasks_dir, "tasks.json")):
+                was_empty = False
             result = fn(conn, tasks_dir)
             write_export(conn, tasks_dir, was_empty, db)
             conn.execute("COMMIT")
@@ -226,9 +260,7 @@ def change(args, fn):
 
 def cmd_add_epic(args):
     name = args.name
-    if not name or "/" in name or name.startswith((".", "@")):
-        die("bad epic name %r: one folder name, not empty, no /, not starting with . or @ (@ starts an @<id> ref)" % name)
-    check_one_line("epic name", name)
+    check_epic_name(name)
 
     def fn(conn, tasks_dir):
         if conn.execute("SELECT 1 FROM epics WHERE name = ?", (name,)).fetchone():
@@ -249,12 +281,10 @@ def cmd_add_epic(args):
 
 def cmd_add(args):
     title = args.title
-    check_one_line("title", title)
-    if not title.strip():
-        die("the title is empty")
+    check_title(title)
     check_one_line("description", args.desc)
-    if args.number is not None and not NUMBER_RE.fullmatch(args.number):
-        die("bad number %r: use letters, digits, . - and _" % args.number)
+    if args.number is not None:
+        check_number(args.number)
     for f in args.file:
         check_file(f)
 
@@ -326,6 +356,207 @@ def cmd_list(args):
         show(e["stories"], 1)
 
 
+def siblings(conn, sid):
+    epic_id, parent = conn.execute("SELECT epic_id, parent_id FROM stories WHERE id = ?", (sid,)).fetchone()
+    return [r[0] for r in conn.execute("SELECT id FROM stories WHERE epic_id = ? AND parent_id IS ? ORDER BY pos, id",
+                                       (epic_id, parent))]
+
+
+def cmd_move(args):
+    def fn(conn, tasks_dir):
+        sid = resolve(conn, args.ref)[0]
+        group = siblings(conn, sid)
+        old = group.index(sid) + 1
+        target = args.before or args.after
+        if target:
+            tid = resolve(conn, target)[0]
+            if tid == sid:
+                die("can't move %s before or after itself" % args.ref)
+            if tid not in group:
+                die("%s is not a sibling of %s: move reorders a story only among the stories with the same epic "
+                    "and parent" % (target, args.ref))
+        group.remove(sid)
+        if args.first:
+            new = 0
+        elif args.last:
+            new = len(group)
+        else:
+            new = group.index(tid) + (1 if args.after else 0)
+        group.insert(new, sid)
+        for i, s in enumerate(group, 1):
+            conn.execute("UPDATE stories SET pos = ? WHERE id = ?", (i, s))
+        return "@%d %s: position %d -> %d of %d" % (sid, story_ref(conn, sid), old, new + 1, len(group))
+    print(change(args, fn))
+
+
+def kind(v):
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "true/false"
+    return {str: "a string", int: "a number", float: "a number", list: "a list", dict: "an object"}[type(v)]
+
+
+def check_import(data):
+    """Checks a tasks.json's data; dies with `<place>: <reason>`. Returns (epics, stories) counted."""
+    def at(p, check, *a):
+        try:
+            check(*a)
+        except Die as e:
+            die("%s: %s" % (p, e))
+
+    def need(p, v, t, what):
+        if not isinstance(v, t) or isinstance(v, bool):
+            die("%s: %s, not %s" % (p, kind(v), what))
+
+    def keys(p, d, want):
+        need(p, d, dict, "an object")
+        missing = [k for k in want if k not in d]
+        extra = [k for k in d if k not in want]
+        if missing:
+            die("%s: missing key %s" % (p, ", ".join(missing)))
+        if extra:
+            die("%s: unknown key %s" % (p, ", ".join(extra)))
+    if not isinstance(data, dict):
+        die("top level: %s, not an object" % kind(data))
+    v = data.get("version")
+    if type(v) is not int or v != 1:
+        die("version %s, but this tasks.py reads version 1" % json.dumps(v, ensure_ascii=False))
+    if "epics" not in data:
+        die("epics: missing")
+    need("epics", data["epics"], list, "a list")
+    ids, names, count = set(), set(), 0
+
+    def stories(p, lst, epic, numbers):
+        nonlocal count
+        need(p, lst, list, "a list")
+        for i, s in enumerate(lst):
+            q = "%s[%d]" % (p, i)
+            keys(q, s, ("id", "number", "title", "description", "status", "files", "stories"))
+            sid = s["id"]
+            if type(sid) is not int or not 1 <= sid <= 2**63 - 1:
+                die("%s.id: bad id %s: use an integer from 1 to %d" % (q, json.dumps(sid), 2**63 - 1))
+            if sid in ids:
+                die("%s.id: %d is used twice" % (q, sid))
+            ids.add(sid)
+            n = s["number"]
+            if n is not None:
+                at(q + ".number", check_number, n)
+                if n in numbers:
+                    die("%s.number: number %s is already used in epic %s by @%d" % (q, n, epic, numbers[n]))
+                numbers[n] = sid
+            need(q + ".title", s["title"], str, "a string")
+            at(q + ".title", check_title, s["title"])
+            need(q + ".description", s["description"], str, "a string")
+            at(q + ".description", check_one_line, "description", s["description"])
+            if s["status"] not in STATUSES:
+                die("%s.status: bad status %s: use %s" % (q, json.dumps(s["status"], ensure_ascii=False),
+                                                         ", ".join(STATUSES)))
+            need(q + ".files", s["files"], list, "a list")
+            for j, f in enumerate(s["files"]):
+                need("%s.files[%d]" % (q, j), f, str, "a string")
+                at("%s.files[%d]" % (q, j), check_file, f)
+            count += 1
+            stories(q + ".stories", s["stories"], epic, numbers)
+    for i, e in enumerate(data["epics"]):
+        q = "epics[%d]" % i
+        keys(q, e, ("name", "stories"))
+        need(q + ".name", e["name"], str, "a string")
+        at(q + ".name", check_epic_name, e["name"])
+        if e["name"] in names:
+            die("%s.name: %s is used twice" % (q, e["name"]))
+        names.add(e["name"])
+        stories(q + ".stories", e["stories"], e["name"], {})
+    return len(data["epics"]), count
+
+
+def cmd_import(args):
+    path = args.file or os.path.join(find_tasks_dir(args.tasks_dir), "tasks.json")
+    try:
+        try:
+            with open(path, "rb") as f:
+                raw = f.read()
+        except OSError as e:
+            die(e.strerror or str(e))
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except ValueError as e:
+            die("not JSON (%s)" % e)
+        ne, ns = check_import(data)
+    except Die as e:
+        die("can't import %s: %s; nothing changed" % (path, e))
+
+    def fn(conn, tasks_dir):
+        e0 = conn.execute("SELECT COUNT(*) FROM epics").fetchone()[0]
+        s0 = conn.execute("SELECT COUNT(*) FROM stories").fetchone()[0]
+        if e0 and not args.replace:
+            die("the db %s is not empty (%d epics, %d stories): give --replace to replace them all; nothing changed"
+                % (default_db(), e0, s0))
+        conn.execute("DELETE FROM stories")
+        conn.execute("DELETE FROM epics")
+
+        def put(lst, epic_id, parent):
+            for i, s in enumerate(lst, 1):
+                conn.execute("INSERT INTO stories (id, epic_id, parent_id, number, title, description, status, files, "
+                             "pos) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                             (s["id"], epic_id, parent, s["number"], s["title"], s["description"], s["status"],
+                              json.dumps(s["files"], ensure_ascii=False), i))
+                put(s["stories"], epic_id, s["id"])
+        for i, e in enumerate(data["epics"], 1):
+            put(e["stories"], conn.execute("INSERT INTO epics (name, pos) VALUES (?, ?)", (e["name"], i)).lastrowid,
+                None)
+        return e0, s0
+    e0, s0 = change(args, fn, restore=path)
+    print("imported %d epics, %d stories from %s%s" % (ne, ns, path, " (replaced %d epics, %d stories)" % (e0, s0)
+                                                         if e0 else ""))
+
+
+def cmd_edit(args):
+    if args.title is None and args.desc is None and args.number is None and not args.add_file \
+            and not args.remove_file:
+        die("nothing to edit: give --title, --desc, --number, --add-file or --remove-file")
+    if args.title is not None:
+        check_title(args.title)
+    if args.desc is not None:
+        check_one_line("description", args.desc)
+    if args.number is not None:
+        check_number(args.number)
+    for f in args.add_file:
+        check_file(f)
+
+    def fn(conn, tasks_dir):
+        sid, epic_id, epic = resolve(conn, args.ref)[:3]
+        fields = []
+        if args.title is not None:
+            conn.execute("UPDATE stories SET title = ? WHERE id = ?", (args.title, sid))
+            fields.append("title")
+        if args.desc is not None:
+            conn.execute("UPDATE stories SET description = ? WHERE id = ?", (args.desc, sid))
+            fields.append("description")
+        if args.number is not None:
+            dup = conn.execute("SELECT id FROM stories WHERE epic_id = ? AND number = ? AND id != ?",
+                               (epic_id, args.number, sid)).fetchone()
+            if dup:
+                die("number %s is already used in epic %s by @%d" % (args.number, epic, dup[0]))
+            conn.execute("UPDATE stories SET number = ? WHERE id = ?", (args.number, sid))
+            fields.append("number")
+        if args.add_file or args.remove_file:
+            ref = story_ref(conn, sid)
+            files = json.loads(conn.execute("SELECT files FROM stories WHERE id = ?", (sid,)).fetchone()[0])
+            for f in args.remove_file:
+                if f not in files:
+                    die("@%d %s doesn't list %s; its files are: %s" % (sid, ref, f, ", ".join(files) or "(none)"))
+                files.remove(f)
+            for f in args.add_file:
+                if f in files:
+                    die("@%d %s already lists %s" % (sid, ref, f))
+                files.append(f)
+            conn.execute("UPDATE stories SET files = ? WHERE id = ?", (json.dumps(files, ensure_ascii=False), sid))
+            fields.append("files")
+        return "@%d %s: edited %s" % (sid, story_ref(conn, sid), ", ".join(fields))
+    print(change(args, fn))
+
+
 def status_arg(s):
     return s.replace("-", " ") if s == "in-progress" else s
 
@@ -355,6 +586,26 @@ def main(argv=None):
     a = sub.add_parser("list", parents=[common], help="list the epics and stories")
     a.add_argument("epic", nargs="?")
     a.set_defaults(fn=cmd_list)
+    a = sub.add_parser("move", parents=[common], help="reorder a story among its siblings")
+    a.add_argument("ref")
+    g = a.add_mutually_exclusive_group(required=True)
+    g.add_argument("--before", metavar="REF")
+    g.add_argument("--after", metavar="REF")
+    g.add_argument("--first", action="store_true")
+    g.add_argument("--last", action="store_true")
+    a.set_defaults(fn=cmd_move)
+    a = sub.add_parser("import", parents=[common], help="rebuild the db from a tasks.json backup, keeping the ids")
+    a.add_argument("file", nargs="?", metavar="FILE", help="default: tasks.json in the tasks folder")
+    a.add_argument("--replace", action="store_true", help="replace all epics and stories of a db that has some")
+    a.set_defaults(fn=cmd_import)
+    a = sub.add_parser("edit", parents=[common], help="change a story's title, description, number or files")
+    a.add_argument("ref")
+    a.add_argument("--title")
+    a.add_argument("--desc")
+    a.add_argument("--number")
+    a.add_argument("--add-file", action="append", default=[], metavar="F")
+    a.add_argument("--remove-file", action="append", default=[], metavar="F")
+    a.set_defaults(fn=cmd_edit)
     args = p.parse_args(argv)
     try:
         args.fn(args)

@@ -200,7 +200,7 @@ fresh; echo '{"version": 1, "epics": []}' > "$TJ"; t add-epic e1; assert "empty 
 for content in '{"version": 1, "epics": [{"name": "old", "stories": []}]}' 'not json' '[]'; do
   fresh; printf '%s\n' "$content" > "$TJ"; snap
   t add-epic e1
-  fails "backup '${content:0:12}'" "tasks: $TJ holds a backup but the db $DB has no epics: it would be overwritten. Move the file away to start a new store; nothing changed"
+  fails "backup '${content:0:12}'" "tasks: $TJ holds a backup but the db $DB has no epics: it would be overwritten. Restore it with tasks.py import, or move the file away to start a new store; nothing changed"
   same "backup '${content:0:12}'"
   t list; assert "no epics after refusal" test "$OUT" = "no epics yet: add one with tasks.py add-epic <name>"
 done
@@ -295,11 +295,286 @@ t add-epic @a; fails "epic name starting with @" "tasks: bad epic name '@a': one
 same "epic @a"
 fresh
 
+echo "-- move: the four options (A1)"
+# order: the ids of e1's top-level stories, from list and from tasks.json
+order() { t list e1; local l j; l="$(grep -oE '^  @[0-9]+' <<<"$OUT" | tr -d ' @' | tr '\n' ' ')"
+  j="$(jq_py "$TJ" 'print(" ".join(str(s["id"]) for s in d["epics"][0]["stories"]), end=" ")')"
+  [ "$l" = "$j" ] && echo "${l% }" || echo "list '$l' != tasks.json '$j'"; }
+fresh; t add-epic e1 >/dev/null
+for i in 1 2 3 4; do t add e1 "S$i" --number "$i" >/dev/null; done
+t move e1/4 --first; assert "move --first line" test "$OUT" = "@4 e1/4: position 4 -> 1 of 4"
+assert "move --first order" test "$(order)" = "4 1 2 3"
+t move e1/4 --last; assert "move --last line" test "$OUT" = "@4 e1/4: position 1 -> 4 of 4"
+assert "move --last order" test "$(order)" = "1 2 3 4"
+t move e1/4 --before e1/2; assert "move --before line" test "$OUT" = "@4 e1/4: position 4 -> 2 of 4"
+assert "move --before order" test "$(order)" = "1 4 2 3"
+t move e1/1 --after e1/2; assert "move --after line" test "$OUT" = "@1 e1/1: position 1 -> 3 of 4"
+assert "move --after order" test "$(order)" = "4 2 1 3"
+
+echo "-- move boundaries (A2)"
+t move e1/4 --last >/dev/null; t move e1/1 --first >/dev/null
+assert "back to 1 2 3 4" test "$(order)" = "1 2 3 4"
+t move e1/1 --first; assert "--first on the first" test "$OUT" = "@1 e1/1: position 1 -> 1 of 4"
+assert "--first on the first keeps the order" test "$(order)" = "1 2 3 4"
+t move e1/4 --last; assert "--last on the last" test "$OUT" = "@4 e1/4: position 4 -> 4 of 4"
+assert "--last on the last keeps the order" test "$(order)" = "1 2 3 4"
+t move e1/3 --before e1/1; assert "--before the first sibling" test "$OUT" = "@3 e1/3: position 3 -> 1 of 4"
+assert "--before the first: now first" test "$(order)" = "3 1 2 4"
+t move e1/3 --after e1/4; assert "--after the last sibling" test "$OUT" = "@3 e1/3: position 1 -> 4 of 4"
+assert "--after the last: now last" test "$(order)" = "1 2 4 3"
+t add e1 Kid --parent e1/1 >/dev/null
+t move @5 --first; assert "only child" test "$OUT" = "@5 e1: position 1 -> 1 of 1"
+
+echo "-- move of a sub-story (A3)"
+for k in K1 K2 K3; do t add e1 "$k" --parent e1/2 >/dev/null; done
+t move @8 --first; assert "sub-story line" test "$OUT" = "@8 e1: position 3 -> 1 of 3"
+assert "top level unchanged" test "$(order)" = "1 2 4 3"
+assert "each group's pos is 1..n; parent 2's order" test "$(python3 -I -B -c "
+import sqlite3, sys
+g = {}
+for p, pos, i in sqlite3.connect(sys.argv[1]).execute('SELECT parent_id, pos, id FROM stories ORDER BY pos'):
+    g.setdefault(p, []).append((pos, i))
+print(all([x[0] for x in v] == list(range(1, len(v) + 1)) for v in g.values()), [x[1] for x in g[2]])" "$DB")" = "True [8, 6, 7]"
+
+echo "-- move refusals (A4)"
+t add-epic e2 >/dev/null; t add e2 X --number 1 >/dev/null; snap
+sib="move reorders a story only among the stories with the same epic and parent"
+t move e1/1 --before @6; fails "target under another parent" "tasks: @6 is not a sibling of e1/1: $sib"; same "other parent"
+t move e1/1 --after e2/1; fails "target in another epic" "tasks: e2/1 is not a sibling of e1/1: $sib"; same "other epic"
+t move e1/1 --before e1/1; fails "itself" "tasks: can't move e1/1 before or after itself"; same "itself"
+t move e1/1 --after @1; fails "itself by @id" "tasks: can't move e1/1 before or after itself"; same "itself by @id"
+t move e1/1; fails "no option" "one of the arguments --before --after --first --last is required"; same "no option"
+t move e1/1 --first --last; fails "two options" "not allowed with argument"; same "two options"
+t move @99 --first; fails "unknown story" "tasks: no story @99"; same "unknown story"
+t move e1/1 --before @99; fails "unknown target" "tasks: no story @99"; same "unknown target"
+
+echo "-- concurrent moves (A5)"
+fresh; t add-epic e1 >/dev/null
+for i in 1 2 3 4 5 6; do t add e1 "M$i" >/dev/null; done
+for i in 1 2 3 4 5 6; do (python3 -I -B "$TS" move "@$i" --first >"$TMP/m$i.out" 2>&1; echo $? >"$TMP/m$i.rc") & done
+wait
+assert "all 6 moves exit 0" test "$(cat "$TMP"/m?.rc | sort -u | tr '\n' ' ')" = "0 "
+assert "pos is 1..6" test "$(python3 -I -B -c "import sqlite3,sys; print(sorted(r[0] for r in sqlite3.connect(sys.argv[1]).execute('SELECT pos FROM stories')))" "$DB")" = "[1, 2, 3, 4, 5, 6]"
+t list e1; assert "list shows 6" test "$(grep -c ' M[1-6] \[idea\]' <<<"$OUT")" -eq 6
+
+echo "-- import: restore into an empty db (A6)"
+fresh; t add-epic e1 >/dev/null; t add-epic e2 >/dev/null
+t add e1 "Přidat nápad" --number 24 --file "a.md#nadpis" --desc "Popis s háčky" >/dev/null
+t add e1 "Podúkol" --parent e1/24 --number 24a >/dev/null
+t add e1 "Hluboký" --parent @2 --status "done" >/dev/null
+t add e1 "Nápad bez čísla" >/dev/null
+t add e1 "Druhý" --number 25 >/dev/null; t move e1/25 --first >/dev/null
+t add e2 "Jiný" --number 1 --status dropped >/dev/null
+t list; LIST0="$OUT"; cp "$TJ" "$TMP/a6.json"
+rm -rf "$CLAUDERAPTOR_TASKS_STATE_DIR"
+t import; assert "restore exit 0" test "$RC" -eq 0
+assert "restore line" test "$OUT" = "imported 2 epics, 6 stories from $TJ"
+assert "tasks.json byte-identical" cmp "$TJ" "$TMP/a6.json"
+t list; assert "list as before" test "$OUT" = "$LIST0"
+assert "load(db) equals the copy" test "$(python3 -I -B -c "
+import importlib.util, json, sys
+s = importlib.util.spec_from_file_location('tasks', sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+print(m.load(sys.argv[2]) == json.load(open(sys.argv[3]))['epics'])" "$TS" "$DB" "$TMP/a6.json")" = True
+
+echo "-- import keeps the ids (A7)"
+fresh
+printf '%s\n' '{"version": 1, "epics": [{"name": "e1", "stories": [{"id": 3, "number": "1", "title": "Three", "description": "", "status": "idea", "files": [], "stories": [{"id": 9, "number": null, "title": "Nine", "description": "", "status": "idea", "files": ["n.md"], "stories": []}]}]}]}' > "$TMP/a7.json"
+t import "$TMP/a7.json"; assert "import a hand-written file" test "$OUT" = "imported 1 epics, 2 stories from $TMP/a7.json"
+t status @9 "done"; assert "status of a kept id" test "$OUT" = "@9 e1: idea -> done"
+t add e1 New; assert "next id after the largest" test "$OUT" = "added @10 e1: New (idea)"
+assert "new story listed last" test "$(order)" = "3 10"
+t add e1 Sub --parent @3; assert "add under a kept id" test "$OUT" = "added @11 e1: Sub (idea)"
+assert "nested under 3" test "$(jq_py "$TJ" 'print([s["id"] for s in d["epics"][0]["stories"][0]["stories"]])')" = "[9, 11]"
+t move @9 --first; assert "move a kept id" test "$OUT" = "@9 e1: position 1 -> 1 of 2"
+
+echo "-- import into a db with data, --replace (A8, A9)"
+fresh; t add-epic only1 >/dev/null; snap; t list; LIST0="$OUT"
+notempty() { echo "tasks: the db $DB is not empty ($1 epics, $2 stories): give --replace to replace them all; nothing changed"; }
+t import "$TMP/a7.json"; fails "not empty" "$(notempty 1 0)"; same "not empty"
+t list; assert "not empty: list unchanged" test "$OUT" = "$LIST0"
+t add only1 Old >/dev/null; t list; LIST0="$OUT"
+rm "$TJ"; mkdir "$TJ"
+t import "$TMP/a7.json" --replace; fails "tasks.json a directory" "tasks: can't write $TJ: "
+assert_contains "can't write: nothing changed" "$OUT" "; nothing changed"
+t list; assert "old db kept" test "$OUT" = "$LIST0"
+rmdir "$TJ"
+t import "$TMP/a7.json" --replace
+assert "--replace line" test "$OUT" = "imported 1 epics, 2 stories from $TMP/a7.json (replaced 1 epics, 1 stories)"
+t list; assert "only the file's data" test "$OUT" = "$(printf 'e1 (1 open, 0 done)\n  @3 1 Three [idea, 0/1 done]\n    @9 Nine [idea]')"
+t status @1 "done"; fails "old id gone" "tasks: no story @1"
+assert "tasks.json equals the file" test "$(python3 -I -B -c "import json,sys; print(json.load(open(sys.argv[1])) == json.load(open(sys.argv[2])))" "$TJ" "$TMP/a7.json")" = True
+
+echo "-- import: bad files (A10)"
+mkdir -p "$TMP/bad"
+python3 -I -B - "$TMP/bad" <<'PY' > "$TMP/bad/cases"
+import json, sys
+d = sys.argv[1]
+def st(i, **kw):
+    s = {"id": i, "number": None, "title": "T", "description": "", "status": "idea", "files": [], "stories": []}
+    s.update(kw)
+    return s
+ok = {"name": "ok", "stories": [st(50, number="1")]}
+def f(*rest): return {"version": 1, "epics": [ok] + list(rest)}
+def e(*stories): return {"name": "e1", "stories": list(stories)}
+notitle = st(1); del notitle["title"]
+titel = st(1); titel["titel"] = "x"
+P = "epics[1].stories[0]"
+cases = [
+    ("notjson", "not json", "not JSON (Expecting value: line 1 column 1 (char 0))"),
+    ("list", [], "top level: a list, not an object"),
+    ("noepics", {"version": 1}, "epics: missing"),
+    ("epicsstr", {"version": 1, "epics": "x"}, "epics: a string, not a list"),
+    ("slash", f({"name": "a/b", "stories": []}), "epics[1].name: bad epic name 'a/b': one folder name, not empty, no /, not starting with . or @ (@ starts an @<id> ref)"),
+    ("twoe1", f(e(), e()), "epics[2].name: e1 is used twice"),
+    ("epicnum", f(5), "epics[1]: a number, not an object"),
+    ("epicnokey", f({"name": "x"}), "epics[1]: missing key stories"),
+    ("namenull", f({"name": None, "stories": []}), "epics[1].name: null, not a string"),
+    ("notitle", f(e(notitle)), P + ": missing key title"),
+    ("titel", f(e(titel)), P + ": unknown key titel"),
+    ("status", f(e(st(1, status="open"))), P + '.status: bad status "open": use idea, in progress, done, dropped'),
+    ("number", f(e(st(1, number="a b"))), P + ".number: bad number 'a b': use letters, digits, . - and _"),
+    ("dupnum", f(e(st(1, number="24", stories=[st(2, number="24")]))), P + ".stories[0].number: number 24 is already used in epic e1 by @1"),
+    ("dupid", f(e(st(3)), {"name": "e2", "stories": [st(3)]}), "epics[2].stories[0].id: 3 is used twice"),
+    ("dotdot", f(e(st(1, files=["../x"]))), P + ".files[0]: bad file ../x: use a relative path without .. and an optional #heading"),
+    ("filestr", f(e(st(1, files="a.md"))), P + ".files: a string, not a list"),
+    ("filebool", f(e(st(1, files=[True]))), P + ".files[0]: true/false, not a string"),
+    ("nltitle", f(e(st(1, title="a\nb"))), P + ".title: the title must be one line"),
+    ("emptytitle", f(e(st(1, title=" "))), P + ".title: the title is empty"),
+    ("descnum", f(e(st(1, description=5))), P + ".description: a number, not a string"),
+    ("nldesc", f(e(st(1, description="a\nb"))), P + ".description: the description must be one line"),
+    ("substr", f(e(st(1, stories="x"))), P + ".stories: a string, not a list"),
+    ("storyobj", f(e({})), P + ": missing key id, number, title, description, status, files, stories"),
+]
+for name, data, reason in cases:
+    with open("%s/%s.json" % (d, name), "w") as out:
+        out.write(data if isinstance(data, str) else json.dumps(data))
+    print("%s\t%s" % (name, reason))
+PY
+printf '\xff\n' > "$TMP/bad/latin.json"; printf 'latin\tnot JSON (\n' >> "$TMP/bad/cases"
+printf 'missing\tNo such file or directory\n' >> "$TMP/bad/cases"
+fresh; t add-epic e1 >/dev/null; t add e1 Keep --number 1 >/dev/null; snap; t list; LIST0="$OUT"
+while IFS=$'\t' read -r name reason; do
+  t import "$TMP/bad/$name.json" --replace
+  fails "bad file $name" "tasks: can't import $TMP/bad/$name.json: $reason"
+  [ "$name" = latin ] || assert_contains "bad file $name: ends with nothing changed" "$OUT" "$reason; nothing changed"
+  same "bad file $name"
+  t list; assert "bad file $name: list unchanged" test "$OUT" = "$LIST0"
+done < "$TMP/bad/cases"
+for name in slash missing; do
+  fresh; t import "$TMP/bad/$name.json"; fails "fresh store, $name" "tasks: can't import $TMP/bad/$name.json: "
+  assert "fresh store, $name: no db" test ! -e "$DB" -a ! -e "$CLAUDERAPTOR_TASKS_STATE_DIR"
+done
+
+echo "-- import: id and version boundaries (A11)"
+idfile() { printf '{"version": %s, "epics": [{"name": "e1", "stories": [{"id": %s, "number": null, "title": "T", "description": "", "status": "idea", "files": [], "stories": []}%s]}]}\n' "$1" "$2" "$3" > "$TMP/id.json"; }
+fresh; idfile 1 1 ', {"id": 9223372036854775807, "number": null, "title": "Max", "description": "", "status": "idea", "files": [], "stories": []}'
+t import "$TMP/id.json"; assert "ids 1 and 2^63-1 imported" test "$OUT" = "imported 1 epics, 2 stories from $TMP/id.json"
+t list; assert_contains "largest id listed" "$OUT" "@9223372036854775807 Max [idea]"
+for id in 0 -1 9223372036854775808 '"3"' true 1.0; do
+  fresh; idfile 1 "$id" ""; t import "$TMP/id.json"
+  fails "id $id" "tasks: can't import $TMP/id.json: epics[0].stories[0].id: bad id $id: use an integer from 1 to 9223372036854775807; nothing changed"
+  assert "id $id: no db" test ! -e "$DB"
+done
+for v in 2 '"1"' true null; do
+  fresh; idfile "$v" 1 ""; t import "$TMP/id.json"
+  fails "version $v" "tasks: can't import $TMP/id.json: version $v, but this tasks.py reads version 1; nothing changed"
+done
+fresh; printf '{"epics": []}\n' > "$TMP/nov.json"; t import "$TMP/nov.json"
+fails "no version" "tasks: can't import $TMP/nov.json: version null, but this tasks.py reads version 1; nothing changed"
+
+echo "-- import of another file into an empty db (A12)"
+guard() { echo "tasks: $TJ holds a backup but the db $DB has no epics: it would be overwritten. Restore it with tasks.py import, or move the file away to start a new store; nothing changed"; }
+for opt in "" --replace; do
+  fresh; printf '%s\n' '{"version": 1, "epics": [{"name": "old", "stories": []}]}' > "$TJ"; snap
+  t import "$TMP/a7.json" $opt; fails "other file over a backup ${opt:-plain}" "$(guard)"; same "other file ${opt:-plain}"
+  t list; assert "other file ${opt:-plain}: no epics" test "$OUT" = "no epics yet: add one with tasks.py add-epic <name>"
+done
+fresh; t import "$TMP/a7.json"; assert "no tasks.json: other file imported" test "$RC" -eq 0
+fresh; echo '{"version": 1, "epics": []}' > "$TJ"; t import "$TMP/a7.json"; assert "empty backup: other file imported" test "$RC" -eq 0
+fresh; echo '{"version": 1, "epics": []}' > "$TMP/empty.json"; t import "$TMP/empty.json"
+assert "empty file into a fresh store" test "$OUT" = "imported 0 epics, 0 stories from $TMP/empty.json"
+
+echo "-- import, move and edit: options and paths (A13)"
+fresh; mkdir -p "$TMP/A13a" "$TMP/A13b"; cp "$TMP/a7.json" "$TMP/A13a/tasks.json"
+CLAUDERAPTOR_TASKS_DIR="$TMP/A13b" t import --tasks-dir "$TMP/A13a"
+assert "--tasks-dir: its tasks.json read" test "$OUT" = "imported 1 epics, 2 stories from $TMP/A13a/tasks.json"
+assert "--tasks-dir: tasks.json rewritten" test "$(jq_py "$TMP/A13a/tasks.json" 'print(len(open(sys.argv[1]).readlines()) > 1, d["epics"][0]["stories"][0]["title"])')" = "True Three"
+CLAUDERAPTOR_TASKS_DIR="$TMP/A13b" t move @9 --first --tasks-dir "$TMP/A13a"; assert "move --tasks-dir runs" test "$RC" -eq 0
+CLAUDERAPTOR_TASKS_DIR="$TMP/A13b" t edit @9 --title Moved --tasks-dir "$TMP/A13a"
+assert "edit --tasks-dir writes A" test "$(jq_py "$TMP/A13a/tasks.json" 'print(d["epics"][0]["stories"][0]["stories"][0]["title"])')" = Moved
+CLAUDERAPTOR_TASKS_DIR="$TMP/A13b" t move @9 --last --tasks-dir "$TMP/A13a"
+assert "nothing written to B" test -z "$(ls -A "$TMP/A13b")"
+fresh; mkdir -p "$TMP/w"; cp "$TMP/a7.json" "$TMP/w/rel.json"; cd "$TMP/w" || exit 1
+t import rel.json; cd - >/dev/null || exit 1
+assert "relative FILE read from the current folder" test "$OUT" = "imported 1 epics, 2 stories from rel.json"
+
+echo "-- concurrent imports (A14)"
+fresh; t import "$TMP/empty.json" >/dev/null
+for i in 1 2; do (python3 -I -B "$TS" import "$TMP/a7.json" >"$TMP/i$i.out" 2>&1; echo $? >"$TMP/i$i.rc") & done
+wait
+assert "one 0, one 2" test "$(cat "$TMP"/i?.rc | sort | tr '\n' ' ')" = "0 2 "
+assert_contains "the other is refused as not empty" "$(cat "$TMP"/i?.out)" "$(notempty 1 2)"
+t list; assert "stories once" test "$(grep -c '@3 1 Three' <<<"$OUT"),$(grep -c '@9 Nine' <<<"$OUT")" = "1,1"
+
+echo "-- the guard's hint leads to import (A15)"
+fresh; printf '%s\n' '{"version": 1, "epics": [{"name": "old", "stories": []}]}' > "$TJ"
+t add-epic e1; fails "guard refuses" "$(guard)"
+t import; assert "then import restores" test "$OUT" = "imported 1 epics, 0 stories from $TJ"
+t add-epic e1 >/dev/null; t list
+assert "old and e1" test "$OUT" = "$(printf 'old (0 open, 0 done)\ne1 (0 open, 0 done)')"
+
+echo "-- edit (A16)"
+shape() { jq_py "$TJ" '
+def sh(ss): return [(s["id"], s["status"], sh(s["stories"])) for s in ss]
+print([(e["name"], sh(e["stories"])) for e in d["epics"]])'; }
+story() { jq_py "$TJ" "
+def walk(ss):
+    for s in ss:
+        yield s; yield from walk(s['stories'])
+s = [x for e in d['epics'] for x in walk(e['stories']) if x['id'] == $1][0]; print($2)"; }
+fresh; t add-epic e1 >/dev/null; t add-epic e2 >/dev/null
+t add e1 Old --number 24 --file a.md --desc d1 --status in-progress >/dev/null; t add e1 Sub --parent e1/24 >/dev/null
+t add e1 Other --status "done" >/dev/null; t add e1 F --file "b.md#h" --file c.md >/dev/null; t add e2 X >/dev/null
+SHAPE0="$(shape)"
+t edit e1/24 --title "Nový název" --desc d2; assert "edit title, desc" test "$OUT" = "@1 e1/24: edited title, description"
+assert "title and desc stored" test "$(story 1 's["title"], s["description"]')" = "Nový název d2"
+t edit e1/24 --number 25; assert "edit number" test "$OUT" = "@1 e1/25: edited number"
+t edit e1/24 --title X; fails "old number gone" "tasks: no story e1/24"
+t edit @2 --number 33; assert "number an unnumbered sub-story" test "$OUT" = "@2 e1/33: edited number"
+t edit e1/25 --add-file r/25.md --add-file "b.md#h"; assert "add files line" test "$OUT" = "@1 e1/25: edited files"
+assert "files appended in order" test "$(story 1 's["files"]')" = "['a.md', 'r/25.md', 'b.md#h']"
+t edit e1/25 --remove-file a.md; assert "remove keeps the order" test "$(story 1 's["files"]')" = "['r/25.md', 'b.md#h']"
+t edit @4 --remove-file "b.md#h" --add-file "b.md#h"; assert "remove then add: last" test "$(story 4 's["files"]')" = "['c.md', 'b.md#h']"
+t edit e1/25 --desc ""; assert "clear desc line" test "$OUT" = "@1 e1/25: edited description"
+assert "desc cleared" test "$(story 1 'repr(s["description"])')" = "''"
+t edit @4 --remove-file c.md --remove-file "b.md#h"; assert "all files removed" test "$(story 4 's["files"]')" = "[]"
+t edit e1/25 --number 25; assert "own number accepted" test "$RC:$OUT" = "0:@1 e1/25: edited number"
+t edit @1 --title T2 --desc d3 --number 26 --add-file z.md
+assert "all fields, in order" test "$OUT" = "@1 e1/26: edited title, description, number, files"
+t edit e1/26 --number 25 >/dev/null
+assert "status, parent and order unchanged" test "$(shape)" = "$SHAPE0"
+
+echo "-- edit refusals (A17)"
+t edit e2/33 --number 9 >/dev/null 2>&1; t add e2 Y --number 34 >/dev/null; snap
+t edit e1/25; fails "nothing to edit" "tasks: nothing to edit: give --title, --desc, --number, --add-file or --remove-file"; same "nothing to edit"
+for ti in "" "  "; do t edit e1/25 --title "$ti"; fails "title '$ti'" "tasks: the title is empty"; same "title '$ti'"; done
+t edit e1/25 --title $'a\nb'; fails "newline title" "tasks: the title must be one line"; same "edit newline title"
+t edit e1/25 --desc $'a\nb'; fails "newline desc" "tasks: the description must be one line"; same "edit newline desc"
+t edit e1/25 --number "a b"; fails "bad number" "tasks: bad number 'a b': use letters, digits, . - and _"; same "edit bad number"
+t edit e1/25 --number 33; fails "number of a sub-story" "tasks: number 33 is already used in epic e1 by @2"; same "edit dup number"
+t edit e1/25 --add-file ../x; fails "add ../x" "tasks: bad file ../x: use a relative path without .. and an optional #heading"; same "add ../x"
+t edit e1/25 --add-file r/25.md; fails "already listed" "tasks: @1 e1/25 already lists r/25.md"; same "already listed"
+t edit e1/25 --add-file n.md --add-file n.md; fails "added twice" "tasks: @1 e1/25 already lists n.md"; same "added twice"
+t edit e1/25 --remove-file nope.md; fails "not listed" "tasks: @1 e1/25 doesn't list nope.md; its files are: r/25.md, b.md#h"; same "not listed"
+t edit @4 --remove-file x.md; fails "not listed, none" "tasks: @4 e1 doesn't list x.md; its files are: (none)"; same "not listed, none"
+t edit @99 --title T; fails "unknown story" "tasks: no story @99"; same "edit unknown story"
+t edit e2/34 --number 33; assert "same number in e2 accepted" test "$OUT" = "@6 e2/33: edited number"
+
 echo "-- help and docs (A20)"
 t -h; assert "-h exits 0" test "$RC" -eq 0
-for c in add-epic add status list; do assert_contains "-h names $c" "$OUT" "$c"; done
+for c in add-epic add status list move import edit; do assert_contains "-h names $c" "$OUT" "$c"; done
 assert "tasks.py is executable" test -x "$TS"
-for w in CLAUDERAPTOR_TASKS_STATE_DIR CLAUDERAPTOR_TASKS_DIR -- tasks.json '@<id>'; do
+for w in CLAUDERAPTOR_TASKS_STATE_DIR CLAUDERAPTOR_TASKS_DIR -- tasks.json '@<id>' 'tasks.py move' 'tasks.py import' 'tasks.py edit' --replace; do
   [ "$w" = -- ] && w=--tasks-dir
   assert "README names $w" grep -q -F -e "$w" "$ROOT/apps/stats/README.md"
 done

@@ -1005,6 +1005,53 @@ assert "--answer: a missing file: exit 4" test "$rc" = 4
 sn 'Plain.' --answer
 assert_contains "--answer with no value" "$out" "sniff: --answer needs the earlier sniff output"
 
+echo "-- tracked dot-files (.gitignore) are files"
+# DF: commit D1 has hook.sh and a .gitignore whose line 2 is a comment naming hook.sh (a comment, so that the
+# .gitignore doesn't ignore the fixture's own files); the second commit adds sub/.gitattributes (names hook.sh)
+# and notes.sh (names .gitignore, line 2).
+DF="$TMP/dfrepo"; git init -q -b main "$DF"
+echo 'echo hook' > "$DF/hook.sh"; printf 'build/\n# hook.sh stays tracked\n' > "$DF/.gitignore"
+git -C "$DF" add -A; git -C "$DF" commit -q -m one; D1="$(git -C "$DF" rev-parse HEAD)"
+mkdir -p "$DF/sub"; echo '# hook.sh text' > "$DF/sub/.gitattributes"; printf 'echo notes\n# see .gitignore\n# and .hooks\n' > "$DF/notes.sh"
+mkdir -p "$DF/.hooks"; echo 'echo pre' > "$DF/.hooks/pre.sh"
+git -C "$DF" add -A; git -C "$DF" commit -q -m two; DSHA="$(git -C "$DF" rev-parse HEAD)"
+# ds <text> [args...]: brief mode on the dot-file fixture; out, rc
+ds() { local t="$1"; shift; printf '%s\n' "$t" > "$TMP/dbrief.md"; out="$(bash "$S" "$TMP/dbrief.md" --brief --repo "$DF" "$@" 2>&1)"; rc=$?; }
+DF_CRIT='- A1: ok. Check: `git grep -n hook`'
+ds "$(brief '- Change `hook.sh`.' "$DF_CRIT")" --commit "$D1"
+assert "A1 (dot-files): a hit in .gitignore, not named: flagged" test "$out" = "hard left out (line 7): \`hook.sh\` — \`hook.sh\` is also used by \`.gitignore:2\`: in scope or out?
+Flags: 1 hard, 0 soft"
+ds "$(brief '- Change `hook.sh`.' "$DF_CRIT" '- `.gitignore:2` stays as it is.')" --commit "$D1"
+assert "A1 (dot-files): .gitignore:2 in Out of scope clears the flag" test "$out" = "Flags: 0 hard, 0 soft"
+ds "$(brief $'- Change `hook.sh`.\n- Leave `.gitignore`.' "$DF_CRIT")" --commit "$D1"
+assert "A1 (dot-files): a bare .gitignore in Requirements clears the flag" test "$out" = "Flags: 0 hard, 0 soft"
+ds "$(brief '- Change `hook.sh`.' "$DF_CRIT")"
+assert_contains "A2: a nested dot-file, not named: flagged" "$out" "\`hook.sh\` is also used by \`sub/.gitattributes:1\`"
+ds "$(brief $'- Change `hook.sh`.\n- Leave `.gitattributes` and `.gitignore`.' "$DF_CRIT")"
+assert_not_contains "A2: .gitattributes named without its folder: no flag" "$out" "sub/.gitattributes"
+assert_not_contains "A2: hook.sh isn't flagged from any dot-file" "$out" "\`hook.sh\` is also used by"
+ds "$(brief '- Change `.gitignore`.' "$DF_CRIT")"
+assert_contains "A3: a tracked dot-file in Requirements is a changed name" "$out" "hard left out (line 7): \`.gitignore\` — \`.gitignore\` is also used by \`notes.sh:2\`: in scope or out?"
+ds "$(brief '- Look at `.gitignore:99`.' "$DF_CRIT")"
+assert_contains "A4: --brief: .gitignore:99 is a missing reference" "$out" "hard missing reference (line 7): .gitignore:99 — .gitignore:99, but .gitignore has 2 lines at ${DSHA:0:12}"
+printf '%s\n' "$(brief '- Look at `.gitignore:99`.' "$DF_CRIT")" > "$TMP/dbrief.md"; out="$(bash "$S" "$TMP/dbrief.md" --repo "$DF" 2>&1)"
+assert_contains "A4: plain mode: .gitignore:99 is a missing reference" "$out" "hard missing reference (line 7): .gitignore:99 — .gitignore:99, but .gitignore has 2 lines at ${DSHA:0:12}"
+ds "$(brief '- Look at `.gitignore:2`.' "$DF_CRIT")"
+assert_not_contains "A4: --brief: .gitignore:2 is within the file" "$out" "missing reference"
+printf '%s\n' "$(brief '- Look at `.gitignore:2`.' "$DF_CRIT")" > "$TMP/dbrief.md"; out="$(bash "$S" "$TMP/dbrief.md" --repo "$DF" 2>&1)"
+assert_not_contains "A4: plain mode: .gitignore:2 is within the file" "$out" "missing reference"
+ds "$(brief '- Files ending in `.md` and `.env` and the `.venv` folder are skipped.' "$DF_CRIT")"
+assert "A5: untracked dot-tokens are left alone" test "$out" = "Flags: 0 hard, 0 soft"
+ds "$(brief '- Look at `.hooks`.' "$DF_CRIT")"
+assert "A5: a tracked dot-folder isn't a file: no flag for it" test "$out" = "Flags: 0 hard, 0 soft"
+ds "$(brief '- Look at `.hooks:3`.' "$DF_CRIT")"
+assert "A5: a tracked dot-folder with a line number isn't a file reference" test "$out" = "Flags: 0 hard, 0 soft"
+ds "$(brief '- Look at `.hooks/gone.sh`.' "$DF_CRIT")"
+assert_contains "a path under a dot-folder is still checked" "$out" "hard missing reference (line 7): .hooks/gone.sh"
+printf 'See .gitignore:99 for it.\n' > "$TMP/dreview.md"
+out="$(bash "$S" "$TMP/dreview.md" --findings --repo "$DF" 2>&1)"
+assert_contains "A6: --findings: a tracked dot-file past its end: soft" "$out" "soft missing reference (line 1): .gitignore:99 — reference not found: .gitignore:99, but .gitignore has"
+
 echo "-- findings mode (--findings): a review's file references, at the commit or its base"
 # FR: main has long.txt (10 lines), gone.txt (5), lib/old.js (5) and keep.sh; the branch feat shortens long.txt
 # to 4 lines, deletes gone.txt and lib/old.js and adds new.txt (2 lines). HEAD stays on main.

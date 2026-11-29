@@ -478,8 +478,11 @@ fails "lone surrogate" "tasks: can't import $TMP/surrogate.json: epics[0].storie
 assert "lone surrogate: no db" test ! -e "$DB"
 python3 -I -B -c 'print("[" * 100000)' > "$TMP/deep.json"
 fresh; t import "$TMP/deep.json"
-fails "deep nesting" "tasks: can't import $TMP/deep.json: not JSON (maximum recursion depth exceeded"
-assert_contains "deep nesting: nothing changed" "$OUT" "); nothing changed"
+# 3.10's decoder hits its recursion limit; newer ones reach the end of the input ("Expecting value")
+fails "deep nesting" "tasks: can't import $TMP/deep.json: not JSON ("
+assert "deep nesting: the output starts with the can't import line" test "${OUT%%"tasks: can't import $TMP/deep.json: not JSON ("*}" = ""
+assert "deep nesting: ends with nothing changed" test "${OUT%"); nothing changed"}" != "$OUT"
+assert "deep nesting: no traceback" test "$(grep -c Traceback <<<"$OUT")" = 0
 assert "deep nesting: no db" test ! -e "$DB"
 # chain <n>: writes $TMP/chain<n>.json, one epic with stories nested n levels deep (valid JSON on every Python)
 chain() {

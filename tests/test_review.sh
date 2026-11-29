@@ -114,6 +114,8 @@ assert_contains "request 29: reviews by reading the code and the diff" "$args" "
 assert_contains "A3 (29): a finding that needs a test run is noted" "$args" "could only be confirmed by running tests, report it and say it was not run: the test review and the judge run the tests."
 assert_contains "A4 (29): short commands that are not tests" "$args" \
   "you may still run short commands that are not tests (git, reading files, bash -n, a one-off call of a function), never a test file or a suite runner."
+assert_contains "A6 (29): code: asks to print the findings" "$args" \
+  "When the skill is done, print every finding as plain text (severity, file:line, summary, failure scenario)."
 pre_norun="${args%%"$norun"*}"; pre_print="${args%%print every finding as plain text*}"
 assert "A6 (29): before the instruction to print the findings" test "${#pre_norun}" -lt "${#pre_print}"
 assert_contains "headless JSON"           "$args" "--output-format"

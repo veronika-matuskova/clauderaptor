@@ -110,10 +110,19 @@ the stats db it is never written inside a git checkout (exit 2).
     apps/stats/tasks.py add <epic> <title> [--number N] [--desc D] [--status S] [--parent REF] [--file F]...
     apps/stats/tasks.py status <ref> <status>
     apps/stats/tasks.py list [<epic>]
+    apps/stats/tasks.py move <ref> (--before REF | --after REF | --first | --last)
+    apps/stats/tasks.py import [FILE] [--replace]
+    apps/stats/tasks.py edit <ref> [--title T] [--desc D] [--number N] [--add-file F]... [--remove-file F]...
 
 A story is `<epic>/<number>` or `@<id>`; `list` prints both. A bare number is refused. Statuses are `idea`, `in
 progress` (or `in-progress`), `done` and `dropped`. A story with sub-stories counts as done only when all of them do.
 `add-epic` also makes the folder `<tasks dir>/<name>/` when it is missing.
+`move` reorders a story among its siblings (same epic and parent). `edit` changes a story's title, description,
+number and files; removes run before adds.
+
+`tasks.py import` restores the db from `tasks.json` (or the FILE given) and keeps the story ids. It checks the
+whole file first and changes nothing when anything is wrong, such as stories nested deeper than 100 levels. A db
+that has epics needs `--replace`, which deletes all of them and their stories in the same transaction.
 
 Every change also writes the readable backup `tasks.json` (version 1) in the tasks folder: `--tasks-dir` (after any
 subcommand), else `$CLAUDERAPTOR_TASKS_DIR`, else the `tasks/` folder of the main checkout (also from a worktree),

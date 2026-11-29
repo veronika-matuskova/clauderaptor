@@ -567,6 +567,8 @@ out="$(jr 'Verdicts:\n1. [REJECTED] a.js:3: x. Critical if real: no\n2. [CONFIRM
 assert_contains "A4: Critical if real: no -> exit 1" "$out" "exit=1"
 out="$(jr 'Verdicts:\n1. [CONFIRMED important] b.js:1: the critical path is slow\nTo fix: 1\nVerdict: needs changes\n')"
 assert_contains "A4: a critical path in an important finding -> exit 1" "$out" "exit=1"
+out="$(jr 'Verdicts:\n1. [CONFIRMED important] b.js:1: confirmed critical in the text, not as a tag\nTo fix: 1\nVerdict: needs changes\n')"
+assert_contains "A4: 'confirmed critical' without brackets -> exit 1" "$out" "exit=1"
 # A1: a second round with only important findings: exit 1, says so.
 out="$(jr 'Verdicts:\n1. [CONFIRMED important] a.js:3: ...\nTo fix: 1\nEscalate: none\nVerdict: needs changes\n')"
 assert_contains "A1: second round of changes, none critical -> exit 1" "$out" "exit=1"

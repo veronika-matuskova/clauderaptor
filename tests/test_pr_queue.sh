@@ -1002,6 +1002,7 @@ assert_contains "A7: and says to re-queue with --tests none" "$out" \
   "-judge.md); judged round 2, no critical finding: once the confirmed findings, code and tests, are fixed, re-queue with --tests none (code review and e2e still run)"
 assert_not_contains "A7: not the user's" "$out" "needs your decision"
 assert_not_contains "A7: no escalated event" "$(ev fix/real 'names()')" "escalated"
+assert_contains "A7: job_failed has found: both, for the judge" "$(ev fix/real 'one("job_failed")["found"]')" "['code', 'tests']"
 assert_contains "A7: job_failed judge/judge" "$(ev fix/real 'failed()')" "judge/judge"
 assert "A7: job in failed/"                  in_failed real
 assert "A7: no PR"                           test ! -s "$TQ/created.log"
@@ -1214,6 +1215,15 @@ printf '%s\n1. [CONFIRMED critical] x.txt:1: x\n' "$(cat "$TQ/judge_sniff")" > "
 Q add "$TMP/wt-sniffjudge" fix "Sniff judge" >/dev/null; out="$(Q run)"
 assert_contains "A9: a confirmed critical ends with the sniff's hard flags" "$out" \
   "needs your decision: the judge confirmed a critical finding in judged round 3 (judge: ${sfj}-judge.md); the sniff has 1 hard flag(s) (sniff: ${sfj}-sniff.md)"
+# The round limit (round 5) ends with the sniff's hard flags too.
+for r in 4 5; do
+  git -C "$TMP/wt-sniffjudge" commit -q --allow-empty -m "again$r"
+  printf '%s\n1. [CONFIRMED important] x.txt:1: x\n' "$(grep '^Sniff:' "$TQ/judge_sniff")" > "$TQ/judge_sniff"
+  Q add "$TMP/wt-sniffjudge" fix "Sniff judge" >/dev/null; out="$(Q run)"
+done
+sfj="$PR_QUEUE_DIR/reviews/fix-sniffjudge-$(s12 sniffjudge)"
+assert_contains "A9: the round limit ends with the sniff's hard flags" "$out" \
+  "needs your decision: the branch still had changes to make after 5 judged rounds (judge: ${sfj}-judge.md); the sniff has 1 hard flag(s) (sniff: ${sfj}-sniff.md)"
 rm -f "$TQ/verdict" "$TQ/judge_sniff"
 # Every other failure of step 2 ends with the sniff's hard flags too: no judge (PR_QUEUE_JUDGE=0), a review that
 # didn't run, a judge that escalates, a judge that didn't run.

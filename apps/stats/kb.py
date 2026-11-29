@@ -40,7 +40,7 @@ ITEM_RE = re.compile(r"[ \t]*-(?:[ \t]+(.*))?")
 HEADING_RE = re.compile(r"(#{1,6})[ \t]+(.+?)[ \t]*")
 LIST_RE = re.compile(r"([ \t]*)([-*+]|[0-9]+\.)[ \t]+(.*)")
 SEPARATOR_RE = re.compile(r"[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*")
-FENCE_RE = re.compile(r"[ \t]*(```|~~~)")
+FENCE_RE = re.compile(r"[ \t]*(`{3,}|~{3,})")
 INLINE_RE = re.compile(
     r"`(?P<code>[^`]+)`"
     r"|!\[(?P<alt>[^\]]*)\]\([^)]*\)"
@@ -262,7 +262,7 @@ def render_markdown(text):
             marker = fence.group(1)
             code = []
             i += 1
-            while i < len(lines) and not (lines[i].strip().startswith(marker)
+            while i < len(lines) and not (len(lines[i].strip()) >= len(marker)
                                           and set(lines[i].strip()) == {marker[0]}):
                 code.append(lines[i])
                 i += 1

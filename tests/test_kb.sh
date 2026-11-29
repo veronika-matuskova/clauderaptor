@@ -57,6 +57,13 @@ art u "---\ntitle: Plain title\ndate: 2026-01-05\nquestion: 'What now?'\ntags: [
 art blk '---\ntitle: Block\ndate: 2026-01-05\nquestion: Q\ntags:\n  - one\n  - "two, three"\n---\nbody\n'
 art em '---\ntitle: Empty tags\ndate: 2026-01-05\nquestion: Q\ntags:\n---\nbody\n'
 art qt '---\ntitle: T\ndate: 2026-01-05\nquestion: Q\ntags: ["a, b", c]\n---\nbody\n'
+art qd '---\ntitle: T\ndate: "2026-11-29"\nquestion: Q\n---\nbody\n'
+eq "quoted date" "$(g qd date)" "2026-11-29"
+eq "quoted date has no problems" "$(g qd problems)" "[]"
+art bd '---\ntitle: T\ndate:\n  - 2026-11-29\nquestion: Q\n---\nbody\n'
+eq "a block list as date is no date" "$(g bd problems)" '["no date"]'
+art sq "---\ntitle: T\ndate: 2026-11-29\nquestion: Q\ntags: ['a, b']\n---\nbody\n"
+eq "a comma inside a single-quoted flow tag" "$(g sq tags)" '["a, b"]'
 eq "quoted title" "$(g q title)" "Quoted title"
 eq "unquoted title" "$(g u title)" "Plain title"
 eq "date" "$(g q date)" "2026-11-29"
@@ -168,6 +175,7 @@ eq "an info line does not close a fence" "$(r "$F3"$'\na\n'"${F3}py"$'\nb\n'"$F3
 eq "tilde fence" "$(r $'~~~\ncode\n~~~')" "<pre><code>code</code></pre>"
 eq "an indented fence" "$(r $'  '"$F3"$'\n<b>\n  '"$F3"$'\nafter')" $'<pre><code>&lt;b&gt;</code></pre>\n<p>after</p>'
 eq "a longer closing fence closes" "$(r "$F3"$'\ncode\n'"$F3${BT}"$'\ntext')" $'<pre><code>code</code></pre>\n<p>text</p>'
+eq "a four-backtick fence is not closed by a three-backtick line" "$(r "$F3$BT"$'\n'"${F3}py"$'\nx\n'"$F3"$'\n'"$F3$BT"$'\nafter')" $'<pre><code>```py\nx\n```</code></pre>\n<p>after</p>'
 eq "unclosed fence runs to the end" "$(r "$F3"$'\ncode\n\nmore')" $'<pre><code>code\n\nmore</code></pre>'
 eq "a ~~~ line does not close a backtick fence" "$(r "$F3"$'\na\n~~~\nb\n'"$F3")" $'<pre><code>a\n~~~\nb</code></pre>'
 eq "a fence interrupts a paragraph" "$(r $'text\n'"$F3"$'\nc\n'"$F3")" $'<p>text</p>\n<pre><code>c</code></pre>'
@@ -213,6 +221,9 @@ eq "scheme case" "$(r '[t](HTTPS://e.com)')" '<p><a href="HTTPS://e.com">t</a></
 eq "url with parens" "$(r '[t](https://e.com/a_(b))')" '<p><a href="https://e.com/a_(b)">t</a></p>'
 eq "bold link text" "$(r '[**t**](https://e.com)')" '<p><a href="https://e.com"><strong>t</strong></a></p>'
 eq "javascript link is text" "$(r '[click](javascript:alert(1))')" "<p>click</p>"
+eq "the text of a refused link is escaped" "$(r '[<img src=x onerror=y>](javascript:z)')" "<p>&lt;img src=x onerror=y&gt;</p>"
+eq "two-digit numbered item" "$(r '10. a')" "<ol><li>a</li></ol>"
+eq "an opening _ before a space stays literal" "$(r '_ a_')" "<p>_ a_</p>"
 eq "relative link is text" "$(r '[other](other-note.md)')" "<p>other</p>"
 eq "protocol-relative link is text" "$(r '[x](//host/x)')" "<p>x</p>"
 eq "data link is text" "$(r '[x](data:text/html,hi)')" "<p>x</p>"

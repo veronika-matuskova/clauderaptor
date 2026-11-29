@@ -49,6 +49,14 @@ yet has no column and is listed as such. A db without the milestones table shows
 milestones table has no note column yet (schema 6, not ingested since) lists the milestones without notes.
 The cost-and-tokens section reads stats.py's transcript views (v_tokens_by_role, v_cache_hit_rate,
 v_subagent_share, v_cost_per_merged_branch) and says "no data yet" while a db doesn't have them.
+The queue's numbers count only the queue's own reviews, reviews.run_by = 'queue' (all of them in a db without
+run_by yet: schema 7, not ingested since): the headline's review runs and cost, Review value's findings by
+severity, mutation kill rate and cost per review kind and level (and its costly-ready hint), the finding kinds of
+the category hint, Before and after's test-review rows, the Timeline's review cost per day and per week, and By
+repo's review cost. An agent's own reviews before it queued the branch (run_by agent) have their own table in
+Review value, "Agents' reviews before queueing": per kind, how many, their cost, the share that said ready, the
+mutants caught of those tried, and how many the queue reused (cached > 0: "already reviewed as ready"). Their cost
+still counts toward their branch's in Cost and tokens (v_cost_per_merged_branch).
 The Queue now page's section isn't from the db: at render time it reads the queue's own files in $PR_QUEUE_DIR
 (default ${XDG_STATE_HOME:-~/.local/state}/pr-queue), so every Refresh shows the queue as it is. Per repo
 (repos/<repo>/): the running jobs (running/*.job) with their step, from the job's last event in events.jsonl (or
@@ -123,6 +131,7 @@ class Db:
         self.c = sqlite3.connect(urllib.parse.urljoin("file:", urllib.parse.quote(os.path.abspath(path)))
                                  + "?mode=ro", uri=True)
         self.names = {r[0] for r in self.c.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")}
+        self.run_by = any(r[1] == "run_by" for r in self.c.execute("PRAGMA table_info(reviews)"))
 
     def has(self, name):
         return name in self.names
@@ -316,6 +325,12 @@ def tile(label, value, sub):
 QUEUE_KINDS = "('code', 'tests', 'judge')"
 
 
+def queue_only(db, t=""):
+    """The SQL condition for the queue's own reviews, not an agent's before queueing (reviews.run_by; t: the
+    reviews table's alias and its dot). A db without run_by yet (schema 7, not ingested since) has only the queue's."""
+    return "%srun_by = 'queue'" % t if db.run_by else "1"
+
+
 def metrics(db):
     m = {}
     merged = db.q("SELECT repo, branch, rounds, merged_at FROM v_rounds_per_branch ORDER BY merged_at")
@@ -324,7 +339,8 @@ def metrics(db):
     m["n_merged"] = len(merged)
     m["first_pass"] = sum(1 for r in rounds if r == 1)
     m["median_rounds"] = statistics.median(rounds) if rounds else None
-    cost = db.one("SELECT SUM(cost_usd), COUNT(*) FROM reviews WHERE kind IN %s" % QUEUE_KINDS) or (None, 0)
+    cost = db.one("SELECT SUM(cost_usd), COUNT(*) FROM reviews WHERE kind IN %s AND %s"
+                  % (QUEUE_KINDS, queue_only(db))) or (None, 0)
     m["review_cost"], m["n_reviews"] = cost[0] or 0.0, cost[1]
     rul = dict((r[0], r[1]) for r in db.q("SELECT ruling, findings FROM v_judge_rulings"))
     m["rulings"] = rul
@@ -336,10 +352,10 @@ def metrics(db):
     m["escalations"] = db.q("SELECT repo, branch, ended, fail_reason FROM jobs WHERE outcome = 'escalated' "
                             "ORDER BY ended DESC")
     m["categories"] = db.q("SELECT f.category, COUNT(*) FROM findings f JOIN reviews r ON r.id = f.review_id "
-                           "WHERE r.kind IN ('code', 'tests') AND f.category IS NOT NULL GROUP BY f.category "
-                           "ORDER BY 2 DESC, 1")
+                           "WHERE r.kind IN ('code', 'tests') AND %s AND f.category IS NOT NULL GROUP BY f.category "
+                           "ORDER BY 2 DESC, 1" % queue_only(db, "r."))
     m["levels"] = db.q("SELECT kind, level, COUNT(*), SUM(cost_usd), AVG(cost_usd), SUM(verdict = 'ready') "
-                       "FROM reviews GROUP BY kind, level ORDER BY kind, level")
+                       "FROM reviews WHERE %s GROUP BY kind, level ORDER BY kind, level" % queue_only(db))
     return m
 
 
@@ -481,7 +497,8 @@ def s_review_value(db, m):
     body += ['<h3>Judge rulings on blocking findings <span class="n">n=%d</span></h3>' % nr,
              segbar(parts, aria="judge rulings") if nr >= MIN_N else '<p class="empty">not enough data (n=%d)</p>' % nr,
              details(table(["Ruling", "Findings", "Share"], [(r, c, share(c, nr)) for r, c in parts], (1,)))]
-    mut = db.one("SELECT SUM(mut_tried), SUM(mut_caught), COUNT(mut_tried) FROM reviews WHERE kind = 'tests'") or (0, 0, 0)
+    mut = db.one("SELECT SUM(mut_tried), SUM(mut_caught), COUNT(mut_tried) FROM reviews WHERE kind = 'tests' AND %s"
+                 % queue_only(db)) or (0, 0, 0)
     tried, caught = mut[0] or 0, mut[1] or 0
     body += ['<h3>Mutation kill rate <span class="n">n=%d mutants in %d test reviews</span></h3>' % (tried, mut[2] or 0),
              meter(ratio(caught, tried), "%d of %d mutants caught: %s" % (caught, tried, share(caught, tried)))]
@@ -496,6 +513,17 @@ def s_review_value(db, m):
              '<p class="sub">Cost per ready verdict: the kind/level\'s whole cost over the reviews that said ready.</p>',
              hbars(sorted(bars, key=lambda b: -b[1]), fmt=money, label_w=120, aria="cost by kind and level"),
              table(["Kind", "Level", "Reviews", "Cost", "Avg", "Said ready", "Cost per ready"], lrows, (2, 3, 4, 6))]
+    agents = db.q("SELECT kind, COUNT(*), SUM(cost_usd), SUM(verdict = 'ready'), SUM(mut_tried), SUM(mut_caught), "
+                  "SUM(cached > 0) FROM reviews WHERE run_by = 'agent' GROUP BY kind ORDER BY kind")
+    arows = [(kind or "–", n, money(total), share(ready or 0, n),
+              "%d of %d" % (caught or 0, tried) if tried is not None else "–", reused or 0)
+             for kind, n, total, ready, tried, caught, reused in agents]
+    body += ['<h3>Agents\' reviews before queueing</h3>',
+             '<p class="sub">An agent\'s own review.sh runs (their sidecar says "by": "agent"), left out of the '
+             'queue\'s numbers; their cost still counts toward their branch\'s. Reused by the queue: those it found '
+             'already reviewed as ready.</p>',
+             table(["Kind", "Reviews", "Cost", "Said ready", "Mutants caught", "Reused by the queue"], arows, (1, 2, 5))
+             if arows else '<p class="empty">none yet</p>']
     return section("Review value", "".join(body), "review-value")
 
 
@@ -534,10 +562,11 @@ def milestone_numbers(db):
     for rid, jid, repo, finished in db.q("SELECT id, job_id, repo, finished FROM reviews"):
         when[rid], where[rid] = starts.get(jid) or finished, repo or job_repo.get(jid)
     tests = {}  # test review -> [categorised findings, mutation findings, mutants tried, mutants survived]
-    for rid, tried, survived in db.q("SELECT id, mut_tried, mut_survived FROM reviews WHERE kind = 'tests'"):
+    for rid, tried, survived in db.q("SELECT id, mut_tried, mut_survived FROM reviews WHERE kind = 'tests' AND %s"
+                                     % queue_only(db)):
         tests[rid] = [0, 0, tried, survived]
     for rid, cat in db.q("SELECT f.review_id, f.category FROM findings f JOIN reviews r ON r.id = f.review_id "
-                         "WHERE r.kind = 'tests' AND f.category IS NOT NULL"):
+                         "WHERE r.kind = 'tests' AND %s AND f.category IS NOT NULL" % queue_only(db, "r.")):
         tests[rid][0] += 1
         tests[rid][1] += cat == "mutation"
     rulings = [(when[rid], where[rid], source, ruling == "confirmed") for rid, source, ruling in
@@ -763,7 +792,7 @@ def s_timeline(db):
     rounds = db.q("SELECT substr(ended, 1, 10), COUNT(*), SUM(outcome = 'merged') FROM jobs WHERE round IS NOT NULL "
                   "AND ended IS NOT NULL GROUP BY 1 ORDER BY 1")
     cost = db.q("SELECT substr(finished, 1, 10), SUM(cost_usd), COUNT(*) FROM reviews WHERE finished IS NOT NULL "
-                "AND kind IN %s GROUP BY 1 ORDER BY 1" % QUEUE_KINDS)
+                "AND kind IN %s AND %s GROUP BY 1 ORDER BY 1" % (QUEUE_KINDS, queue_only(db)))
     rules = db.q("SELECT substr(ts, 1, 10), repo, sha, subject FROM rule_changes WHERE ts IS NOT NULL ORDER BY ts, repo, sha")
     marks = {}
     for d, repo, sha, subject in rules:
@@ -785,7 +814,7 @@ def s_timeline(db):
                  "SUM(outcome = 'merged' AND round = 1) FROM jobs WHERE round IS NOT NULL AND ended IS NOT NULL "
                  "GROUP BY 1 ORDER BY 1")
     wcost = dict(db.q("SELECT date(finished, 'weekday 0', '-6 days'), SUM(cost_usd) FROM reviews WHERE finished IS NOT NULL "
-                      "AND kind IN %s GROUP BY 1" % QUEUE_KINDS))
+                      "AND kind IN %s AND %s GROUP BY 1" % (QUEUE_KINDS, queue_only(db))))
     wrules = dict(db.q("SELECT date(ts, 'weekday 0', '-6 days'), COUNT(*) FROM rule_changes WHERE ts IS NOT NULL "
                        "GROUP BY 1"))
     body.append("<h3>Weekly trend</h3>")
@@ -803,8 +832,8 @@ def s_repos(db):
     rows = db.q("SELECT ifnull(repo, '(unknown)'), COUNT(*), SUM(outcome = 'merged'), "
                 "SUM(outcome = 'merged' AND round = 1), SUM(outcome IN ('failed', 'escalated')) "
                 "FROM jobs WHERE round IS NOT NULL AND ended IS NOT NULL GROUP BY 1 ORDER BY 1")  # finished rounds
-    cost = dict(db.q("SELECT ifnull(repo, '(unknown)'), SUM(cost_usd) FROM reviews WHERE kind IN %s GROUP BY 1"
-                     % QUEUE_KINDS))
+    cost = dict(db.q("SELECT ifnull(repo, '(unknown)'), SUM(cost_usd) FROM reviews WHERE kind IN %s AND %s GROUP BY 1"
+                     % (QUEUE_KINDS, queue_only(db))))
     med = {}
     for repo, r in db.q("SELECT ifnull(repo, '(unknown)'), rounds FROM v_rounds_per_branch"):
         med.setdefault(repo, []).append(r)

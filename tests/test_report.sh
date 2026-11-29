@@ -422,6 +422,77 @@ out="$(hint_case nocost "INSERT INTO reviews (id, kind, verdict, cost_usd) VALUE
 assert "a ready review with no cost: the report is written" test -f "$TMP/o/nocost.html"
 assert_contains "its cost per ready is a dash" "$(text "$(qs "$TMP/o/nocost.html")")" "judge – 1 – – not enough data (n=1) –"
 
+echo "-- the queue's reviews apart from the agents' own (reviews.run_by)"
+# sect <html file> <section id>: the visible text of that section, and nothing else
+sect() { python3 -I -B -c 'import html, re, sys
+s = re.search(r"<section id=\"%s\".*?</section>" % re.escape(sys.argv[2]), open(sys.argv[1]).read(), flags=re.S).group(0)
+print(html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", s))).strip())' "$1" "$2"; }
+AGENTS_SUB="Reused by the queue: those it found already reviewed as ready."
+# A queue test review ($0.50, 10 mutants tried, 6 caught) and an agent's ($0.90, 10 tried, 2 caught, ready), which
+# the queue reused once.
+AG="$TMP/out/agents.db"; cp "$EMPTY" "$AG"
+sql "$AG" "INSERT INTO reviews (id, repo, kind, verdict, cost_usd, mut_tried, mut_caught, cached, finished, run_by) VALUES
+ ('tq', 'app', 'tests', 'needs changes', 0.5, 10, 6, 0, '2026-10-27T10:00:00.000Z', 'queue'),
+ ('ta', 'app', 'tests', 'ready', 0.9, 10, 2, 1, '2026-10-27T09:00:00.000Z', 'agent');"
+report --db "$AG" --out "$TMP/o/agents.html" >/dev/null
+AGV="$(sect "$(qs "$TMP/o/agents.html")" review-value)"
+assert_contains "A10 (24a-2): the kill rate counts only the queue's test review" "$AGV" "6 of 10 mutants caught"
+assert_contains "A10 (24a-2): its n: the queue's mutants and test reviews" "$AGV" "n=10 mutants in 1 test reviews"
+assert_contains "A10 (24a-2): cost per kind: the tests row has only the queue review's cost" "$AGV" \
+  "Kind Level Reviews Cost Avg Said ready Cost per ready tests – 1 \$0.50 \$0.50 not enough data (n=1) –"
+assert_contains "A13 (24a-2): the agents' table: kind, reviews, cost, said ready, mutants caught, reused by the queue" "$AGV" \
+  "Agents' reviews before queueing An agent's own review.sh runs (their sidecar says \"by\": \"agent\"), left out of the queue's numbers; their cost still counts toward their branch's. $AGENTS_SUB Kind Reviews Cost Said ready Mutants caught Reused by the queue tests 1 \$0.90 not enough data (n=1) 2 of 10 1"
+assert_contains "A13 (24a-2): no agent reviews: none yet" "$(sect "$QS" review-value)" "$AGENTS_SUB none yet"
+# An agent's code review that tried no mutants and wasn't reused: a dash and 0.
+cp "$AG" "$TMP/out/agents2.db"
+sql "$TMP/out/agents2.db" "INSERT INTO reviews (id, kind, level, verdict, cost_usd, run_by) VALUES ('ca', 'code', 'high', 'needs changes', 1.25, 'agent');"
+report --db "$TMP/out/agents2.db" --out "$TMP/o/agents2.html" >/dev/null
+assert_contains "A13 (24a-2): an agent code review: no mutants tried, none reused" "$(sect "$(qs "$TMP/o/agents2.html")" review-value)" \
+  "Reused by the queue code 1 \$1.25 not enough data (n=1) – 0 tests 1"
+# Five agents' test reviews, two of them ready: enough for their Said ready share to show.
+cp "$EMPTY" "$TMP/out/agents5.db"
+sql "$TMP/out/agents5.db" "INSERT INTO reviews (id, kind, verdict, cost_usd, mut_tried, mut_caught, cached, run_by) VALUES
+ ('a1', 'tests', 'ready', 0.25, 10, 1, 0, 'agent'), ('a2', 'tests', 'ready', 0.25, 10, 1, 0, 'agent'),
+ ('a3', 'tests', 'needs changes', 0.25, 10, 1, 0, 'agent'), ('a4', 'tests', 'needs changes', 0.25, 10, 1, 0, 'agent'),
+ ('a5', 'tests', 'needs changes', 0.25, 10, 1, 0, 'agent');"
+report --db "$TMP/out/agents5.db" --out "$TMP/o/agents5.html" >/dev/null
+assert_contains "A13 (24a-2): five agents' test reviews, two ready: Said ready 40% (n=5)" "$(sect "$(qs "$TMP/o/agents5.html")" review-value)" \
+  "Reused by the queue tests 5 \$1.25 40% (n=5) 5 of 50 0"
+# The agent's test review reused twice (cached = 2) is one review the queue reused.
+cp "$AG" "$TMP/out/agents-twice.db"
+sql "$TMP/out/agents-twice.db" "UPDATE reviews SET cached = 2 WHERE id = 'ta';"
+report --db "$TMP/out/agents-twice.db" --out "$TMP/o/agents-twice.html" >/dev/null
+assert_contains "A13 (24a-2): an agent's review reused twice: Reused by the queue counts it once" \
+  "$(sect "$(qs "$TMP/o/agents-twice.html")" review-value)" "Reused by the queue tests 1 \$0.90 not enough data (n=1) 2 of 10 1"
+# A12: the fixture plus an agent's test review at a cost of its own ($9.87, with 5 findings of a category of its
+# own) and an agent's code review at high ($5.00, ready): none of the queue's numbers change.
+FA="$TMP/out/fx-agents.db"; cp "$FX" "$FA"
+sql "$FA" "INSERT INTO reviews (id, repo, kind, level, verdict, cost_usd, mut_tried, mut_caught, finished, run_by) VALUES
+ ('ag1', 'app', 'tests', NULL, 'ready', 9.87, 10, 0, '2026-10-27T10:00:00.000Z', 'agent'),
+ ('ag2', 'tool', 'code', 'high', 'ready', 5.0, NULL, NULL, '2026-10-26T10:00:00.000Z', 'agent');
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO findings (review_id, n, sev_norm, category) SELECT 'ag1', n, 'blocker', 'agent-kind' FROM i;"
+report --db "$FA" --out "$TMP/o/fx-agents.html" >/dev/null
+FAQ="$(qs "$TMP/o/fx-agents.html")"
+assert_contains "A12 (24a-2): the agents' reviews are in the db's report" "$(sect "$FAQ" review-value)" "tests 1 \$9.87"
+assert "A12 (24a-2): the headline (review runs, Review cost) is the same" test "$(sect "$FAQ" headline)" = "$(sect "$QS" headline)"
+assert_contains "A12 (24a-2): the headline's review runs and cost" "$(sect "$FAQ" headline)" "from 17 review runs"
+assert "A12 (24a-2): the Timeline (cost per day, weekly review cost) is the same" test "$(sect "$FAQ" timeline)" = "$(sect "$QS" timeline)"
+assert_contains "A12 (24a-2): Queue review cost per day" "$(sect "$FAQ" timeline)" "2026-10-27 \$8.60 12"
+assert "A12 (24a-2): By repo's Review cost is the same" test "$(sect "$FAQ" repos)" = "$(sect "$QS" repos)"
+assert "A12 (24a-2): What to change (finding kinds, costly-ready) is the same" test "$(sect "$FAQ" hints)" = "$(sect "$QS" hints)"
+assert "A12 (24a-2): Review value up to the agents' table is the same" \
+  test "$(sect "$FAQ" review-value | sed 's/ Agents. reviews before queueing .*//')" = "$(sect "$QS" review-value | sed 's/ Agents. reviews before queueing .*//')"
+# A db without reviews.run_by (schema 7, not ingested since): every review is the queue's.
+NR="$TMP/out/norunby.db"; cp "$FX" "$NR"
+sql "$NR" "DROP VIEW v_findings_by_severity; DROP VIEW v_cost_by_kind_level; ALTER TABLE reviews DROP COLUMN run_by;"
+report --db "$NR" --out "$TMP/o/norunby.html" >/dev/null; rc=$?
+NRQ="$(qs "$TMP/o/norunby.html")"
+assert "no run_by: exits 0" test "$rc" -eq 0
+assert "no run_by: the headline counts every review" test "$(sect "$NRQ" headline)" = "$(sect "$QS" headline)"
+assert_contains "no run_by: the kill rate too" "$(sect "$NRQ" review-value)" "40 of 50 mutants caught"
+assert_contains "no run_by: no agents' reviews" "$(sect "$NRQ" review-value)" "$AGENTS_SUB none yet"
+
 echo "-- the transcript views (stats.py's sessions and usage_daily)"
 TK="$TMP/out/tokens.db"; cp "$FX" "$TK"
 # Rows in stats.py's own sessions and usage_daily tables (role_eff is the rolled-up role the views group by),
@@ -1028,6 +1099,29 @@ MG0="$TMP/out/msghost.db"; cp "$MS" "$MG0"
 sql "$MG0" "INSERT INTO jobs (job_id, repo, branch, round, outcome) VALUES ('g1', 'ghost', 'feat/g', 1, 'merged');"
 report --db "$MG0" --out "$TMP/o/msghost.html" >/dev/null
 assert "A8: a repo whose only row has no start time (in no period) has no table" test "$(repos "$(qs "$TMP/o/msghost.html")")" = "app tool"
+echo "-- before and after: only the queue's test reviews"
+# A11: five queue test reviews after a milestone (1 mutation finding each, 2 of 10 mutants surviving), and an agent's
+# with mutation findings and survivors of its own: the test rows of Before and after are the same as without it.
+MA="$TMP/out/ms-agents.db"; cp "$EMPTY" "$MA"
+sql "$MA" "INSERT INTO milestones (name, repo, sha, ts) VALUES ('m1', 'app', 'aaaaaaa', '2026-11-10T00:00:00.000Z');
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO reviews (id, kind, mut_tried, mut_caught, mut_survived, finished, run_by)
+ SELECT 'q' || n, 'tests', 10, 8, 2, '2026-11-15T10:00:00.000Z', 'queue' FROM i;
+INSERT INTO findings (review_id, n, sev_norm, category) SELECT id, 1, 'major', 'mutation' FROM reviews;"
+mkdir -p "$TMP/o/ms-q" "$TMP/o/ms-a"   # each its own folder: the Queue stats page is queue-stats.html next to --out
+report --db "$MA" --out "$TMP/o/ms-q/r.html" >/dev/null; rq=$?
+sql "$MA" "INSERT INTO reviews (id, kind, mut_tried, mut_caught, mut_survived, finished, run_by) VALUES
+ ('ag', 'tests', 10, 0, 10, '2026-11-15T10:00:00.000Z', 'agent');
+INSERT INTO findings (review_id, n, sev_norm, category) VALUES ('ag', 1, 'major', 'mutation'), ('ag', 2, 'major', 'mutation'),
+ ('ag', 3, 'major', 'empty');"
+report --db "$MA" --out "$TMP/o/ms-a/r.html" >/dev/null; ra=$?
+MAQ="$(grid "$(qs "$TMP/o/ms-q/r.html")")"; MAA="$(grid "$(qs "$TMP/o/ms-a/r.html")")"
+assert "A11 (24a-2): both pages are written (exit 0)" test "$rq:$ra" = 0:0
+assert_contains "A11 (24a-2): the queue's test reviews: n=5" "$MAQ" \
+  "Weak tests found per test review (mutation findings) | – n=0 | 1.0 n=5
+Mutants the tests missed | – n=0 | 20% (10 of 50 mutants) n=5"
+assert "A11 (24a-2): with an agent's test review: the same table" test "$MAA" = "$MAQ"
+
 echo "-- before and after: only milestones not on main yet"
 MP="$TMP/out/msnull.db"; cp "$MS" "$MP"; sql "$MP" "UPDATE milestones SET ts = NULL;"
 out="$(report --db "$MP" --out "$TMP/o/msnull.html")"; rc=$?

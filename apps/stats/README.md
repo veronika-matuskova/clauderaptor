@@ -70,6 +70,18 @@ numbered, with their wait) and Needs attention (the last failures that nobody ha
 "Nothing running or queued.". It is read from the queue's files (`$PR_QUEUE_DIR`) each time the report is built,
 not from the db, so Refresh shows the current queue; "As of" says when that was.
 
+## Agents' reviews
+
+Each review's sidecar says who ran it: `"by": "queue"` when `pr-queue.sh` ran it (`REVIEW_BY=queue`), else
+`"by": "agent"`, an agent's own `review.sh` run before it queues the branch. `stats.py` keeps it as `reviews.run_by`
+(a review without the mark is the queue's). The queue's numbers count only its own reviews: the headline, Review
+value, the test rows of Before and after, the Timeline and By repo. Review value lists the agents' reviews in a
+table of their own, "Agents' reviews before queueing" (a suite audit, which the queue never runs, is listed there
+too), with how many the queue reused as "already reviewed as ready": a reused review keeps the agent's mark. Their
+cost still counts toward their branch's in Cost and tokens. When the queue reviews a commit again whose agent
+review said "needs changes" (main hasn't moved), the queue's review replaces the agent's file and sidecar: that
+agent review leaves the stats, and its session's cost moves to the agent estimate from the transcripts.
+
 ## Milestones
 
 A milestone is a commit on a repo's main that splits the stats into periods, such as the merge of a rule change.

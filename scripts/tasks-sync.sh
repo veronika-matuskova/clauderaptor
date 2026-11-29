@@ -45,10 +45,12 @@ UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 SERVICE="$UNIT_DIR/$UNIT.service"
 TIMER="$UNIT_DIR/$UNIT.timer"
 
-# unit_arg <s>: s as one quoted ExecStart argument (systemd quoting: \ and " escaped, % as %%, $ as $$)
+# unit_arg <s> [prog]: s as one quoted ExecStart argument (systemd quoting: \ and " escaped, % as %%, $ as $$;
+# not $ in the program path, where systemd expands nothing and "$$" would be part of the name)
 unit_arg() {
   local a="$1"
-  a="${a//\\/\\\\}"; a="${a//\"/\\\"}"; a="${a//%/%%}"; a="${a//\$/\$\$}"
+  a="${a//\\/\\\\}"; a="${a//\"/\\\"}"; a="${a//%/%%}"
+  [ "${2:-}" = prog ] || a="${a//\$/\$\$}"
   printf '"%s"' "$a"
 }
 
@@ -117,7 +119,7 @@ Description=Commit and push the private tasks repo
 
 [Service]
 Type=oneshot
-ExecStart=$(unit_arg "$SELF") $(unit_arg "$DIR")
+ExecStart=$(unit_arg "$SELF" prog) $(unit_arg "$DIR")
 TimeoutStartSec=10min
 UNITEOF
   cat > "$TIMER" <<UNITEOF

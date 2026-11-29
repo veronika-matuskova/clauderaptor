@@ -226,6 +226,14 @@ assert "A9 exit 0" test "$RC" = 0
 assert "A9 new commit in R/tasks" test "$(git -C "$D/tasks" log -1 --format=%s)" = "sync: $today"
 assert "A9 pushed" test "$(git -C "$TMP/rem/a9.git" rev-parse main)" = "$(git -C "$D/tasks" rev-parse HEAD)"
 
+# --- an empty <dir> is a missing folder, not the default
+E="$TMP/R10"; mkdir -p "$E/scripts"; cp "$S" "$E/scripts/tasks-sync.sh"
+mk e10; mv "$TMP/t/e10" "$E/tasks"; echo c > "$E/tasks/new.txt"; before="$(count "$E/tasks")"
+run "$E/scripts/tasks-sync.sh" ""
+assert "empty folder: exit 1" test "$RC" = 1
+assert "empty folder: message" test "$ERR" = "tasks-sync: no folder "
+assert "empty folder: no new commit in tasks/" test "$(count "$E/tasks")" = "$before"
+
 # --- A10: arguments
 run "$S" --help
 assert "A10 help exit 0" test "$RC" = 0
@@ -301,6 +309,16 @@ run "$TMP/my code%/scripts/tasks-sync.sh" --install "$TMP/t/my tasks%1"
 assert "A11 space and %: exit 0" test "$RC" = 0
 assert "A11 space and %: exact ExecStart" grep -qxF "ExecStart=\"$TMP/my code%%/scripts/tasks-sync.sh\" \"$TMP/t/my tasks%%1\"" "$UD/clauderaptor-tasks-sync.service"
 assert "A11 space and %: still two files" test "$(find "$UD" -type f | wc -l)" = 2
+# a $ in the script path stays single; a folder with $, " and \ gets them escaped ($ doubled)
+# shellcheck disable=SC2016
+mkdir -p "$TMP/sd\$x/scripts"; cp "$S" "$TMP/sd\$x/scripts/tasks-sync.sh"
+# shellcheck disable=SC2016
+mk 'd$q"b\s'
+# shellcheck disable=SC2016
+run "$TMP/sd\$x/scripts/tasks-sync.sh" --install "$TMP/t/"'d$q"b\s'
+assert "A11 \$ \" in folder: exit 0" test "$RC" = 0
+# shellcheck disable=SC2016
+assert "A11 \$ \" in folder: exact ExecStart" grep -qxF 'ExecStart="'"$TMP"'/sd$x/scripts/tasks-sync.sh" "'"$TMP"'/t/d$$q\"b\\s"' "$UD/clauderaptor-tasks-sync.service"
 if command -v systemd-analyze >/dev/null 2>&1; then   # extra check, not required
   systemd-analyze --user verify "$UD/clauderaptor-tasks-sync.service" >/dev/null 2>&1 || echo "  note: systemd-analyze verify complained (not a test)"
 fi

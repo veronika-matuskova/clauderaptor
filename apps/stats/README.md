@@ -60,11 +60,15 @@ gets a new port).
 
 ## Queue now
 
-The Queue now page, the one the window opens on, shows what the PR queue is doing right now, per repo: the running branch, its step
-(merging main, code review, test review, judge, e2e, waiting for CI, merging) and for how long; the queued
-branches in order, with their wait; and the last failures that nobody has re-queued yet (5 per repo, "needs your
-decision" marked). It is read from the queue's files (`$PR_QUEUE_DIR`) each time the report is built, not from
-the db, so Refresh shows the current queue; "As of" says when that was.
+The Queue now page, the one the window opens on, shows what the PR queue is doing right now. Each repo is a card
+in a grid (one column on a narrow window, more when there is room). The card's header has the repo's name and its
+counts: "running", "queued" and "needs your decision", each shown only when it isn't 0 (the decision count counts
+the rows shown, so at most 5). Below it, three row lists: Running (the branch, its step - merging main, code
+review, test review, judge, e2e, waiting for CI, merging - and for how long), Queued (the branches in order,
+numbered, with their wait) and Needs attention (the last failures that nobody has re-queued yet, 5 per repo, with
+"needs your decision" marked and the reason under the branch). A repo with nothing running, queued or failed says
+"Nothing running or queued.". It is read from the queue's files (`$PR_QUEUE_DIR`) each time the report is built,
+not from the db, so Refresh shows the current queue; "As of" says when that was.
 
 ## Milestones
 

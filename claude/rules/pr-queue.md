@@ -25,13 +25,30 @@
   `pr-queue.sh add --review high`. When a review finds changes to make, a judge (`review.sh --judge`, a third fresh
   session) checks each blocking finding against the code and keeps only the real ones worth fixing; the main
   session doesn't rule on findings itself.
-  - "the judge confirmed changes to make": goes back to the branch's agent, like a failed test. Send it the judge's
-    file (its To fix list), not the reviews.
-  - "the sniff of the reviews' requests has <n> hard flag(s)": goes back to the branch's agent, like a failed test.
-    Send it the sniff file (`<branch>-<sha>-sniff.md`) the failure names.
+  - "the judge confirmed changes to make": goes to a new agent for the branch (the earlier agent has ended; don't
+    message it). Send it the judge's file (its To fix list), not the reviews.
+  - "the sniff of the reviews' requests has <n> hard flag(s)": goes to a new agent for the branch. Send it the sniff
+    file (`<branch>-<sha>-sniff.md`) the failure names.
+  - Failed tests, a failed e2e run, a merge conflict or a failed CI check: go to a new agent for the branch too. Send
+    it the failure's log lines.
   - "needs your decision" (the judge rejected a finding that would be critical if real, or the branch needed
     changes in two judged rounds): goes to the user. Show them the judge's file and the reviews, with options, and
-    wait. Only then send the agent what the user chose, or queue the branch with `--review none` / `--tests none`.
+    wait. Only then give a new agent what the user chose, or queue the branch with `--review none` / `--tests none`.
+  - Fill in this hand-off for each fix round, and give it to the new agent:
+    - Branch, repo and worktree path.
+    - The approved brief's file (none for a small fix).
+    - The failure line from the queue.
+    - What to fix: the judge's file, the sniff file or the log lines.
+    - What was already done: the earlier agent's report, and `git log --oneline main..<branch>` in the worktree.
+    - Instructions: fix only what is listed, commit, run what `claude/rules/tests.md` asks for before
+      `pr-queue.sh add`, queue again with `pr-queue.sh add`, and end with its report (each criterion with its
+      proof, and a "Not proven:" line).
+- An agent ends after `pr-queue.sh add`, and its report is its last message. It doesn't wait for or poll the queue:
+  no `until grep` loops, no `pr-queue.sh status` loops, no Monitor.
+- When you start a developing or fixing agent, set the Agent tool's `model`. If the brief's `Queue:` line includes
+  `--review high` or above (`xhigh`), set `opus`, for that branch's fixing agents too. If it doesn't, set `sonnet`.
+  A small fix with no brief goes by the flags it will be queued with. Planners, sniffs and the queue's reviews keep
+  the models in `scripts/queue/review.conf`.
 - To the main session that runs the queue: an agent's report is a set of claims, not proof: the diff, the tests
   and the runs you can see are the truth. Before you tell the user that something is done, fixed or passing, check
   it there (open the diff, run the test, read the queue's result), or say that it's the agent's claim and not

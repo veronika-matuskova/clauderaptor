@@ -11,10 +11,18 @@ export XDG_CONFIG_HOME="$TMP/config"
 UD="$XDG_CONFIG_HOME/systemd/user"
 BIN="$TMP/bin"; mkdir -p "$BIN"
 SCLOG="$TMP/systemctl.log"; : > "$SCLOG"
-cat > "$BIN/systemctl" <<EOF2
+# The stub logs its arguments. Like systemd, enable/disable fail for a unit file that isn't there. SC_FAIL=1 fails
+# every call, SC_FAIL_ON=<subcommand> only that one; a failure prints two lines.
+export SC_LOG="$SCLOG"
+cat > "$BIN/systemctl" <<'EOF2'
 #!/usr/bin/env bash
-echo "\$*" >> "$SCLOG"
-[ -n "\${SC_FAIL:-}" ] && { echo "Failed to connect to bus"; exit 1; }
+echo "$*" >> "$SC_LOG"
+case "$2" in
+  enable|disable)
+    unit="${*: -1}"
+    [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$unit" ] || { echo "Failed to $2 unit: Unit file $unit does not exist."; exit 1; } ;;
+esac
+if [ -n "${SC_FAIL:-}" ] || [ "${SC_FAIL_ON:-}" = "$2" ]; then echo "Failed to connect to bus"; echo "Is the user manager running?"; exit 1; fi
 exit 0
 EOF2
 chmod +x "$BIN/systemctl"
@@ -193,17 +201,21 @@ assert "A7 nothing staged" test -z "$(git -C "$TMP/t/a7" diff --cached)"
 
 # --- A8: failing add / commit
 mk a8a; echo s > "$TMP/t/a8a/secret"; chmod 000 "$TMP/t/a8a/secret"
+remote_before="$(git -C "$TMP/rem/a8a.git" rev-parse main)"
 run "$S" "$TMP/t/a8a"
 assert "A8 add: exit 1" test "$RC" = 1
 assert_contains "A8 add: message" "$ERR" "tasks-sync: add failed:"
-assert "A8 add: remote unchanged" test "$(git -C "$TMP/rem/a8a.git" rev-parse main)" = "$(git -C "$TMP/t/a8a" rev-parse origin/main)"
+assert "A8 add: one stderr line" test "$(printf '%s\n' "$ERR" | wc -l)" = 1
+assert "A8 add: remote unchanged" test "$(git -C "$TMP/rem/a8a.git" rev-parse main)" = "$remote_before"
 chmod 644 "$TMP/t/a8a/secret"
 mk a8b; echo c > "$TMP/t/a8b/new.txt"
-printf '#!/bin/sh\necho hook says no\nexit 1\n' > "$TMP/t/a8b/.git/hooks/pre-commit"; chmod +x "$TMP/t/a8b/.git/hooks/pre-commit"
+printf '#!/bin/sh\necho hook says no\necho and again\nexit 1\n' > "$TMP/t/a8b/.git/hooks/pre-commit"; chmod +x "$TMP/t/a8b/.git/hooks/pre-commit"
+remote_before="$(git -C "$TMP/rem/a8b.git" rev-parse main)"
 run "$S" "$TMP/t/a8b"
 assert "A8 commit: exit 1" test "$RC" = 1
-assert_contains "A8 commit: message" "$ERR" "tasks-sync: commit failed: hook says no"
-assert "A8 commit: remote unchanged" test "$(git -C "$TMP/rem/a8b.git" rev-parse main)" = "$(git -C "$TMP/t/a8b" rev-parse origin/main)"
+assert_contains "A8 commit: message" "$ERR" "tasks-sync: commit failed: hook says no and again"
+assert "A8 commit: one stderr line" test "$(printf '%s\n' "$ERR" | wc -l)" = 1
+assert "A8 commit: remote unchanged" test "$(git -C "$TMP/rem/a8b.git" rev-parse main)" = "$remote_before"
 
 # --- A9: no <dir>: tasks/ next to the script's checkout (a copy in a folder that is not a git repo)
 D="$TMP/R9"; mkdir -p "$D/scripts"; cp "$S" "$D/scripts/tasks-sync.sh"
@@ -250,7 +262,7 @@ real="$(readlink -f "$S")"; abs="$(cd "$TMP/t/i1" && pwd -P)"
 assert "A11 install exit 0" test "$RC" = 0
 assert "A11 service Type" grep -qx 'Type=oneshot' "$UD/clauderaptor-tasks-sync.service"
 assert "A11 service timeout" grep -qx 'TimeoutStartSec=10min' "$UD/clauderaptor-tasks-sync.service"
-assert "A11 service ExecStart" grep -qxF "ExecStart=$real $abs" "$UD/clauderaptor-tasks-sync.service"
+assert "A11 service ExecStart" grep -qxF "ExecStart=\"$real\" \"$abs\"" "$UD/clauderaptor-tasks-sync.service"
 assert "A11 timer OnCalendar" grep -qx 'OnCalendar=daily' "$UD/clauderaptor-tasks-sync.timer"
 assert "A11 timer Persistent" grep -qx 'Persistent=true' "$UD/clauderaptor-tasks-sync.timer"
 assert "A11 timer WantedBy" grep -qx 'WantedBy=timers.target' "$UD/clauderaptor-tasks-sync.timer"
@@ -272,16 +284,26 @@ assert "A11 no XDG timer in HOME" test -f "$HOME/.config/systemd/user/clauderapt
 # No <dir>: A9's copy writes its tasks folder
 run "$D/scripts/tasks-sync.sh" --install
 assert "A11 default dir exit 0" test "$RC" = 0
-assert "A11 default dir ExecStart" grep -qxF "ExecStart=$(readlink -f "$D/scripts/tasks-sync.sh") $(cd "$D/tasks" && pwd -P)" "$UD/clauderaptor-tasks-sync.service"
+assert "A11 default dir ExecStart" grep -qxF "ExecStart=\"$(readlink -f "$D/scripts/tasks-sync.sh")\" \"$(cd "$D/tasks" && pwd -P)\"" "$UD/clauderaptor-tasks-sync.service"
 # ExecStart is the script's absolute real path, also when run by a relative path or through a symlink
 mkdir -p "$TMP/RP/scripts"; cp "$S" "$TMP/RP/scripts/tasks-sync.sh"; ln -s "$TMP/RP/scripts/tasks-sync.sh" "$TMP/lnk.sh"
 ( cd "$TMP/RP" && bash scripts/tasks-sync.sh --install "$TMP/t/i1" >/dev/null 2>&1 ); RC=$?
 assert "A11 relative script path exit 0" test "$RC" = 0
-assert "A11 relative script path: absolute ExecStart" grep -qxF "ExecStart=$TMP/RP/scripts/tasks-sync.sh $(cd "$TMP/t/i1" && pwd -P)" "$UD/clauderaptor-tasks-sync.service"
+assert "A11 relative script path: absolute ExecStart" grep -qxF "ExecStart=\"$TMP/RP/scripts/tasks-sync.sh\" \"$(cd "$TMP/t/i1" && pwd -P)\"" "$UD/clauderaptor-tasks-sync.service"
 rm "$UD/clauderaptor-tasks-sync.service"
 run "$TMP/lnk.sh" --install "$TMP/t/i1"
 assert "A11 symlinked script exit 0" test "$RC" = 0
-assert "A11 symlinked script: real ExecStart" grep -qxF "ExecStart=$TMP/RP/scripts/tasks-sync.sh $(cd "$TMP/t/i1" && pwd -P)" "$UD/clauderaptor-tasks-sync.service"
+assert "A11 symlinked script: real ExecStart" grep -qxF "ExecStart=\"$TMP/RP/scripts/tasks-sync.sh\" \"$(cd "$TMP/t/i1" && pwd -P)\"" "$UD/clauderaptor-tasks-sync.service"
+
+# a script path and a folder with a space and a %: quoted, % doubled
+mkdir -p "$TMP/my code%/scripts"; cp "$S" "$TMP/my code%/scripts/tasks-sync.sh"; mk "my tasks%1"
+run "$TMP/my code%/scripts/tasks-sync.sh" --install "$TMP/t/my tasks%1"
+assert "A11 space and %: exit 0" test "$RC" = 0
+assert "A11 space and %: exact ExecStart" grep -qxF "ExecStart=\"$TMP/my code%%/scripts/tasks-sync.sh\" \"$TMP/t/my tasks%%1\"" "$UD/clauderaptor-tasks-sync.service"
+assert "A11 space and %: still two files" test "$(find "$UD" -type f | wc -l)" = 2
+if command -v systemd-analyze >/dev/null 2>&1; then   # extra check, not required
+  systemd-analyze --user verify "$UD/clauderaptor-tasks-sync.service" >/dev/null 2>&1 || echo "  note: systemd-analyze verify complained (not a test)"
+fi
 
 # --- A14: --uninstall (after the install above)
 : > "$SCLOG"
@@ -316,8 +338,9 @@ for gone in service timer; do
   assert "A14 partial ($gone gone): exit 0" test "$RC" = 0
   assert "A14 partial ($gone gone): removes the other" test "$OUT" = "removed: $UD/clauderaptor-tasks-sync.$left"
   assert "A14 partial ($gone gone): other file removed" test ! -e "$UD/clauderaptor-tasks-sync.$left"
-  assert "A14 partial ($gone gone): systemctl calls" test "$(cat "$SCLOG")" = "--user disable --now clauderaptor-tasks-sync.timer
---user daemon-reload"
+  if [ "$gone" = timer ]; then want="--user daemon-reload"; else want="--user disable --now clauderaptor-tasks-sync.timer
+--user daemon-reload"; fi   # no disable --now for a timer unit file that is gone (systemd fails it)
+  assert "A14 partial ($gone gone): systemctl calls" test "$(cat "$SCLOG")" = "$want"
 done
 
 # --- the unit folder cannot be created
@@ -327,16 +350,35 @@ assert "cannot create: exit 1" test "$RC" = 1
 assert "cannot create: message" test "$ERR" = "tasks-sync: cannot create $TMP/xfile/systemd/user"
 assert "cannot create: no systemctl calls" test ! -s "$SCLOG"
 
+# --- A13: --install on a branch with no upstream writes nothing, with the message of a run
+mk n13; git -C "$TMP/t/n13" checkout -q -b feature; rm -rf "$UD"; : > "$SCLOG"
+run "$S" --install "$TMP/t/n13"
+assert "A13 no upstream: exit 1" test "$RC" = 1
+assert "A13 no upstream: message" test "$ERR" = "tasks-sync: feature has no upstream: run git -C $TMP/t/n13 push -u origin feature once; nothing committed"
+assert "A13 no upstream: no unit files" test ! -e "$UD"
+assert "A13 no upstream: stub log empty" test ! -s "$SCLOG"
+
 # --- A15: failing systemctl
 : > "$SCLOG"
 SC_FAIL=1 run "$S" --install "$TMP/t/i1"
 assert "A15 install exit 1" test "$RC" = 1
 assert_contains "A15 install message" "$ERR" "tasks-sync: systemctl --user daemon-reload failed: Failed to connect to bus"
+assert "A15 install: one stderr line" test "$(printf '%s\n' "$ERR" | wc -l)" = 1
 run "$S" --install "$TMP/t/i1"   # files for the uninstall
 SC_FAIL=1 run "$U" --uninstall
 assert "A15 uninstall exit 1" test "$RC" = 1
 assert_contains "A15 uninstall message" "$ERR" "tasks-sync: systemctl --user disable --now clauderaptor-tasks-sync.timer failed: Failed to connect to bus"
 assert "A15 uninstall keeps files on failure" test -e "$UD/clauderaptor-tasks-sync.timer"
+# a later call failing: install's enable --now, uninstall's last daemon-reload
+rm -rf "$UD"
+SC_FAIL_ON=enable run "$S" --install "$TMP/t/i1"
+assert "A15 enable fails: exit 1" test "$RC" = 1
+assert_contains "A15 enable fails: message" "$ERR" "tasks-sync: systemctl --user enable --now clauderaptor-tasks-sync.timer failed: Failed to connect to bus"
+run "$S" --install "$TMP/t/i1"
+SC_FAIL_ON=daemon-reload run "$U" --uninstall
+assert "A15 last daemon-reload fails: exit 1" test "$RC" = 1
+assert_contains "A15 last daemon-reload fails: message" "$ERR" "tasks-sync: systemctl --user daemon-reload failed: Failed to connect to bus"
+assert "A15 last daemon-reload fails: files were removed" test ! -e "$UD/clauderaptor-tasks-sync.timer"
 
 # --- A17: the README documents it
 for pat in '### Back up tasks/ to a private repo' 'tasks-sync.sh --install' 'tasks-sync.sh --uninstall' 'gh repo create' \

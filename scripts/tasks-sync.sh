@@ -45,12 +45,19 @@ UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 SERVICE="$UNIT_DIR/$UNIT.service"
 TIMER="$UNIT_DIR/$UNIT.timer"
 
+# unit_arg <s>: s as one quoted ExecStart argument (systemd quoting: \ and " escaped, % as %%, $ as $$)
+unit_arg() {
+  local a="$1"
+  a="${a//\\/\\\\}"; a="${a//\"/\\\"}"; a="${a//%/%%}"; a="${a//\$/\$\$}"
+  printf '"%s"' "$a"
+}
+
 sysctl_user() {
   local out
   out="$(systemctl --user "$@" 2>&1)" || die "systemctl --user $* failed: $(oneline "$out")"
 }
 
-# check_dir: refuse a folder that is not safe to commit and push; sets DIR (absolute path).
+# check_dir: refuse a folder that is not safe to commit and push; sets DIR (absolute path), BRANCH and UPSTREAM.
 check_dir() {
   [ -d "$dir" ] || die "no folder $dir"
   DIR="$(cd "$dir" && pwd -P)"
@@ -69,16 +76,18 @@ check_dir() {
       done < <(git -C "$SELF_DIR" config --get-regexp '^remote\..*\.url$' | cut -d' ' -f2-)
     done < <(git -C "$DIR" config --get-regexp '^remote\..*\.url$' | cut -d' ' -f2-)
   fi
+  # The branch needs an upstream, before anything is staged or installed
+  BRANCH="$(git -C "$DIR" symbolic-ref --short -q HEAD || echo HEAD)"
+  UPSTREAM="$(git -C "$DIR" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)" || {
+    local remote
+    remote="$(git -C "$DIR" remote | head -1)"
+    die "$BRANCH has no upstream: run git -C $dir push -u ${remote:-origin} $BRANCH once; nothing committed"
+  }
 }
 
 do_sync() {
   check_dir
-  local branch upstream out n ahead remote merge
-  branch="$(git -C "$DIR" symbolic-ref --short -q HEAD || echo HEAD)"
-  upstream="$(git -C "$DIR" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)" || {
-    remote="$(git -C "$DIR" remote | head -1)"
-    die "$branch has no upstream: run git -C $dir push -u ${remote:-origin} $branch once; nothing committed"
-  }
+  local out n ahead remote merge branch="$BRANCH" upstream="$UPSTREAM"
   out="$(git -C "$DIR" add -A 2>&1)" || die "add failed: $(oneline "$out")"
   n="$(git -C "$DIR" diff --cached --name-only | wc -l)"
   if [ "$n" -gt 0 ]; then
@@ -108,7 +117,7 @@ Description=Commit and push the private tasks repo
 
 [Service]
 Type=oneshot
-ExecStart=$SELF $DIR
+ExecStart=$(unit_arg "$SELF") $(unit_arg "$DIR")
 TimeoutStartSec=10min
 UNITEOF
   cat > "$TIMER" <<UNITEOF
@@ -131,7 +140,8 @@ UNITEOF
 
 do_uninstall() {
   if [ ! -e "$SERVICE" ] && [ ! -e "$TIMER" ]; then echo "not installed"; return; fi
-  sysctl_user disable --now "$UNIT.timer"
+  # disable --now on a unit file that is gone fails in systemd
+  if [ -e "$TIMER" ]; then sysctl_user disable --now "$UNIT.timer"; fi
   local f
   for f in "$SERVICE" "$TIMER"; do
     if [ -e "$f" ]; then rm -f "$f" && echo "removed: $f"; fi

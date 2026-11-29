@@ -91,8 +91,13 @@
 # - quoted line (hard): a `file:line` followed by a `snippet` (optionally after says, reads, has, holds,
 #   contains, shows or is) whose line, at the commit, doesn't have the snippet. Checked on every line of a file
 #   at the commit, also on a line that adds names; not on a line in another repo.
-# - left out (hard): the changed names are the `name()`s and files at the commit named in the Requirements
-#   section (not on a fixture line). For each, git grep -w at the commit finds its references (a file by its
+# - left out (hard): the changed names are the `name()`s and files at the commit on the Requirements'
+#   "Changes:" line (a list marker or bold before it is fine; `f()` with or without backticks), when
+#   Requirements has one: the other Requirements lines then give no changed names, and "Changes: none" gives
+#   none. Without a Changes line (one in another section doesn't count), the changed names are those named in
+#   the Requirements section (not on a fixture line). A `name()` matches only in code files: a hit in a
+#   .md, .txt, .json, .yml, .yaml or .toml file is dropped (a file name still matches everywhere). For each,
+#   git grep -w at the commit finds its references (a file by its
 #   path as written or its base name) in files the brief names nowhere (any section, Out of scope included).
 #   Each hit's kind is the first that fits: migration (under a migrations/ folder), test (under tests/ or named
 #   test_*), doc (*.md), caller (any other file). One flag per name and file, at its first line, worded as the
@@ -491,6 +496,9 @@ CONNECT_RE = re.compile(rf"^{CONNECT}$")
 LOC_TAIL_RE = re.compile(rf"(?:^|[\s(\[])([\w./@+\-]+:\d+(?:-\d+)?){CONNECT}$")
 LOC_RE = re.compile(r"^(.+?):(\d+)(?:-(\d+))?$")
 LEFT_OUT_CAP = 10
+CHANGES_RE = re.compile(_MARK + r"Changes[*_]*:", re.I)
+BARE_FN_RE = re.compile(r"(?<![\w$.:])(?:[A-Za-z_][\w$]*(?:\.|::))*[A-Za-z_][\w$]*\(\)")
+DOC_DATA_EXTS = {".md", ".txt", ".json", ".yml", ".yaml", ".toml"}
 
 def prose_of(line):
     """The line's prose: no code spans, no paths (scripts/new.sh isn't "new")."""
@@ -719,14 +727,18 @@ def brief_sniff():
             if p:
                 named.update(tracked(p))
     changed, seen = [], set()
-    for i, line in enumerate(lines):
-        if section[i] != "requirements" or i in fixture_lines or in_crit(i):
-            continue
+    in_req = [i for i, line in enumerate(lines) if section[i] == "requirements" and not heading[i] and not in_crit(i)]
+    change_lines = [i for i in in_req if CHANGES_RE.match(lines[i])]
+    for i in (change_lines or [i for i in in_req if i not in fixture_lines]):
+        line = lines[i]
         ws, spans = words(line)
-        for sp in spans:
-            fm = FUNC_RE.match(sp.strip())
+        fns = [sp.strip() for sp in spans]
+        if change_lines:   # the Changes line may also write a function bare: f()
+            fns += BARE_FN_RE.findall("".join(line.split("`")[0::2]))
+        for sp in fns:
+            fm = FUNC_RE.match(sp)
             if fm and ("fn", fm.group(1)) not in seen and found(fm.group(1)):
-                seen.add(("fn", fm.group(1))); changed.append(("fn", fm.group(1), f"`{sp.strip()}`", i + 1))
+                seen.add(("fn", fm.group(1))); changed.append(("fn", fm.group(1), f"`{sp}`", i + 1))
         for w, _ in ws:
             if skipped(w):
                 continue
@@ -751,7 +763,7 @@ def brief_sniff():
         for path, ln in first.items():
             # one flag per name and file: two spellings of a file (review.sh, scripts/queue/review.sh) are one name
             key = (kind, name if kind == "fn" else name.rstrip("/").split("/")[-1], path)
-            if key in hit_seen:
+            if key in hit_seen or (kind == "fn" and os.path.splitext(path.rsplit("/", 1)[-1])[1].lower() in DOC_DATA_EXTS):
                 continue
             hit_seen.add(key)
             parts = path.split("/")

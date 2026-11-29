@@ -730,6 +730,7 @@ assert_contains "plan: tests each error path and fallback" "$args" "each error p
 assert_contains "plan: tests each message's text" "$args" "each user-visible message, hint and failure reason: a test that asserts its text"
 assert_contains "plan: tests each option passed on" "$args" "each option the change passes on: a test that checks it arrives"
 assert_contains "A1: asks for the size line" "$args" "Size: about <n> changed lines, <m> of them tests"
+assert_contains "A10 (30b): the Requirements template has the Changes: slot" "$args" "- Changes: <every file and function the change edits or adds, on this one line, written like \`a.sh\`, \`f()\`; not a file the brief only cites as evidence or as a rule's source; \"none\" if it edits nothing>"
 assert_contains "A1: the size is in changed lines, tests included" "$args" "Estimate the change's size in changed lines, tests included"
 assert_contains "A1: the split line is about 500" "$args" "about 500 changed lines"
 assert_contains "A1: an unsplittable task says why" "$args" "can't be split: <why>"

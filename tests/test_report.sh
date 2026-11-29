@@ -150,8 +150,9 @@ no_network "$QS" fx.html
 
 echo "-- the Refresh button, as a file"
 for f in "$OUT" "$QS"; do
-  assert_contains "is hidden (no script shows it) ($(basename "$f"))" "$(cat "$f")" '<button id="refresh" type="button" hidden>Refresh</button>'
-  assert_contains "with a note to run raptor-stats ($(basename "$f"))" "$(text "$f")" "Refresh Last ingested: "
+  assert_contains "A4: Refresh is a hidden outline button with an icon ($(basename "$f"))" "$(cat "$f")" '<button id="refresh" type="button" hidden><svg '
+  assert_contains "A4: its text follows the note and the theme picker ($(basename "$f"))" "$(text "$f")" "Opened as a file: run raptor-stats to refresh. Theme Default Iris Refresh"
+  assert_contains "A4: and Last ingested comes before them ($(basename "$f"))" "$(text "$f")" "Last ingested: "
   assert_contains "the note ($(basename "$f"))" "$(text "$f")" "Opened as a file: run raptor-stats to refresh."
 done
 assert_contains "the data note says it talks only to its local server" "$T" \
@@ -930,17 +931,33 @@ for f in "$OUT" "$QS"; do
   assert "pages A5: one <nav ($b)" test "$(grep -o '<nav' "$f" | wc -l)" -eq 1
   assert "pages A5: no other links row: no <nav> without attributes ($b)" test "$(grep -c '<nav>' "$f")" -eq 0
   HD="$(grep -o '<header>.*</header>' "$f")"
-  assert_contains "pages A5: the header has the logo ($b)" "$HD" '<header><img class="logo" src="data:image/png;base64,'
-  assert_contains "pages A5: the app's name ($b)" "$HD" '<p class="brand">clauderaptor stats</p>'
-  assert_contains "pages A5: the hidden Refresh button ($b)" "$HD" '<button id="refresh" type="button" hidden>Refresh</button>'
-  assert_contains "pages A5: the file note ($b)" "$HD" '<span class="sub" id="refresh-note">Opened as a file: run raptor-stats to refresh.</span>'
-  assert_contains "pages A5: Last ingested ($b)" "$HD" '<span class="sub">Last ingested: '
-  assert_contains "pages A5: and the hidden theme picker, at its end ($b)" "$HD" \
-    '</p></div><label class="palette" id="palette-picker" hidden>Theme <select id="palette"><option value="">Default</option><option value="iris">Iris</option></select></label></header>'
-  assert "pages A5: the header comes before the sidebar ($b)" grep -q '</header><div class="shell"><nav aria-label="Pages">' "$f"
+  HT="$(python3 -I -B -c 'import html, re, sys
+print(html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", sys.argv[1]))).strip())' "$HD")"
+  case "$b" in fx.html) crumb="PR queue Queue now" ;; *) crumb="PR queue Queue stats" ;; esac
+  assert "A4: the top bar's text, in the order of the markup ($b)" grep -qE "^$crumb Last ingested: [^ ]+ [^ ]+\. Opened as a file: run raptor-stats to refresh\. Theme Default Iris Refresh$" <<<"$HT"
+  assert_contains "A4: the hidden Refresh button, with its icon ($b)" "$HD" '<button id="refresh" type="button" hidden><svg '
+  assert_contains "A4: the file note ($b)" "$HD" '<span class="sub" id="refresh-note">Opened as a file: run raptor-stats to refresh.</span>'
+  assert_contains "A4: Last ingested ($b)" "$HD" '<span class="sub">Last ingested: '
+  assert_contains "A4: the hidden theme picker ($b)" "$HD" '<label class="palette" id="palette-picker" hidden>Theme <span class="select"><select id="palette">'
+  assert_contains "A4: with its two options ($b)" "$HD" '<option value="">Default</option><option value="iris">Iris</option></select><svg '
+  assert_contains "A4: the picker and then Refresh are last in the bar ($b)" "$HD" '</svg></span></label><button id="refresh"'
+  assert_not_contains "A4: the header has no logo ($b)" "$HD" "<img"
+  assert_contains "A4: the breadcrumb: the category, an icon slash, the title ($b)" "$HD" "<header><div class=\"crumb\"><span>PR queue</span><svg "
+  assert "A4: the header comes first in the content column, before main ($b)" grep -q '</nav><div class="col"><header>.*</header><main>' "$f"
   NV="$(grep -o '<nav.*</nav>' "$f")"
-  assert_contains "pages A3: the category PR queue, a <details open> ($b)" "$NV" '<nav aria-label="Pages"><details open data-nav="cat-pr-queue"><summary>PR queue</summary><ul><li><details open data-nav="page-queue-now"><summary>'
-  assert "pages A3: Queue now lists no sections ($b)" grep -qE '<details open data-nav="page-queue-now"><summary><a [^>]*>Queue now</a></summary></details></li><li><details open data-nav="page-queue-stats"><summary><a [^>]*>Queue stats</a></summary><ul><li>' <<<"$NV"
+  NT="$(python3 -I -B -c 'import html, re, sys
+print(html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", sys.argv[1]))).strip())' "$NV")"
+  assert "A7: the nav starts with the logo, then the name ($b)" grep -qE '^<nav aria-label="Pages"><img class="logo" src="data:image/png;base64,[A-Za-z0-9+/]*=*" alt=""><div class="brand">clauderaptor<span>stats</span></div><details open data-nav="cat-pr-queue">' <<<"$NV"
+  assert "A7: its text starts with the name, then the category ($b)" grep -q '^clauderaptor stats PR queue Queue now Queue stats ' <<<"$NT"
+  assert_contains "A7: the category PR queue, a <details open>, then the two page details ($b)" "$NV" '<details open data-nav="cat-pr-queue"><summary>PR queue<svg class="chev"'
+  assert_contains "A7: the category's list opens with the Queue now page ($b)" "$NV" '</summary><ul><li><details open data-nav="page-queue-now"><summary>'
+  assert "A3: Queue now lists no sections, so its summary has no chevron ($b)" grep -qE '<details open data-nav="page-queue-now"><summary><svg [^>]*>(<path [^>]*>)+</svg><a [^>]*>Queue now</a></summary></details></li><li><details open data-nav="page-queue-stats"><summary><svg [^>]*>(<path [^>]*>)+</svg><a [^>]*>Queue stats</a><svg class="chev"[^>]*>(<path [^>]*>)+</svg></summary><ul><li>' <<<"$NV"
+  icons="$(python3 -I -B -c 'import re, sys
+for k, s in re.findall(r"<details open data-nav=\"page-([a-z-]+)\"><summary>(.*?)</summary>", sys.argv[1]):
+    first = re.match(r"<svg [^>]*aria-hidden=\"true\"[^>]*>(?:<path [^>]*>)+</svg><a [^>]*>[^<]*</a>", s)
+    print(k, "one icon before the link" if first and s.count("<svg") == (2 if k == "queue-stats" else 1) and "xmlns" not in s else "bad: " + s[:80])' "$NV")"
+  assert "A7: each page's summary has one aria-hidden icon before its link, no xmlns ($b)" test "$icons" = "queue-now one icon before the link
+queue-stats one icon before the link"
   assert "pages A3: the sidebar's details are the category and the two pages, all open ($b)" test \
     "$(grep -o '<details[^>]*>' <<<"$NV" | tr '\n' ' ')" = '<details open data-nav="cat-pr-queue"> <details open data-nav="page-queue-now"> <details open data-nav="page-queue-stats"> '
   assert "pages A4: aria-current once ($b)" test "$(grep -o '<a [^>]*aria-current="page"' "$f" | wc -l)" -eq 1
@@ -953,7 +970,7 @@ assert_contains "pages A4: on Queue stats, its own link" "$H" '<a href="queue-st
 assert_contains "pages A5: Queue now's title" "$HN" "<title>Queue now · clauderaptor stats</title>"
 assert_contains "pages A5: Queue stats' title" "$H" "<title>Queue stats · clauderaptor stats</title>"
 assert_contains "pages A5: Queue stats starts with today's h1 and its line about n" "$H" \
-  '</nav><main><h1>clauderaptor: how the PR queue is doing</h1><p class="sub">A round is one run of a branch through the queue. Shares show their n; below 5 they say "not enough data".</p><div class="sections"><section id="headline"'
+  '</header><main><h1>clauderaptor: how the PR queue is doing</h1><p class="sub">A round is one run of a branch through the queue. Shares show their n; below 5 they say "not enough data".</p><div class="sections"><section id="headline"'
 assert_not_contains "pages A5: Queue now has no h1" "$HN" "<h1>"
 assert "pages A1: the sections are the 9, in order" test "$(ids_of "$H" '<section id="[a-z-]*"' '<section id="')" = "$SEC_IDS"
 pairs="$(python3 -I -B -c 'import re, sys
@@ -990,7 +1007,7 @@ assert "pages: the sidebar stays in view (sticky)" test "$(decl nav position)" =
 assert "pages: at top:0" test "$(decl nav top)" = 0
 assert "pages A8: its declared width is all of it (border-box)" test "$(decl nav box-sizing)" = border-box
 assert "pages A8: and doesn't shrink" test "$(decl nav flex)" = none
-assert "A15: the section heading is inline, the marker on its line" test "$(decl 'section>details>summary h2' display)" = inline
+assert "A15: the section heading is a flex row, its chevron at the right" test "$(decl 'section>details>summary' display)" = flex
 assert "A15: with no margin of its own" test "$(decl 'section>details>summary h2' margin)" = 0
 assert "A4: forced colors: the links are LinkText" grep -q '@media (forced-colors:active){[^@]*nav a{color:LinkText}' <<<"$CSSX"
 sec5="$(python3 -I -B -c 'import re, sys
@@ -1004,13 +1021,13 @@ assert "A6: only the 9 section details and the sidebar's 3 are open" test "$(gre
 assert_contains "A6: the Table details are still there, closed" "$H" "<details><summary>Table</summary>"
 assert "A8: main is 1536px" test "$(decl main max-width)" = 1536px
 assert_not_contains "A8: and nothing is 760px any more" "$CSSX" "max-width:760px"
-SW="$(decl nav width)"; NBP="$((1200 + ${SW%px}))"
+SW="$(decl nav width)"; NBP=1420
 assert "pages A8: the sidebar declares its width in px" grep -qxE '[0-9]+px' <<<"$SW"
-assert "pages A8: the breakpoint is 1200px plus the sidebar: 1420px" test "$NBP" -eq 1420
+assert "pages A8: the sidebar is 248px wide, and the breakpoint a fixed 1420px" test "$SW" = 248px
 MQ="$(NBP=$NBP py 'import os, re; m = re.findall(r"@media \(min-width:%spx\)\{[^@]*?\}\}" % os.environ["NBP"], r.CSS); print(m[0] if len(m) == 1 else "")')"
 assert "A8: one @media (min-width:${NBP}px) rule" test -n "$MQ"
 assert "pages A8: the only min-width media rule" test "$(grep -o '@media (min-width:' <<<"$CSSX" | wc -l)" -eq 1
-assert_contains "pages A8: README Layout names it" "$(cat "$ROOT/apps/stats/README.md")" "From a ${NBP}px window (1200px plus the ${SW} sidebar)"
+assert_contains "pages A8: README Layout names it" "$(cat "$ROOT/apps/stats/README.md")" "From a ${NBP}px window (the ${SW} sidebar leaves 1172px for the page)"
 assert "A8: from ${NBP}px, the sections are two columns" test "$(decl .sections grid-template-columns)" = "1fr 1fr"
 assert_contains "A8: in the ${NBP}px media rule" "$(rule .sections "$MQ")" "display:grid;grid-template-columns:1fr 1fr"
 assert_contains "A8: column gap 16px" "$(rule .sections "$MQ")" "column-gap:16px"
@@ -1020,7 +1037,7 @@ assert "A8: no section margins in the grid" test "$(rule '.sections>section' "$M
 assert "A8: wide sections span both columns, in the grid" test "$(rule .wide "$MQ")" = "grid-column:1/-1"
 assert "A8: outside it, the wrapper is no grid" test -z "$(rule .sections "${CSSX/"$MQ"/}")$(rule .wide "${CSSX/"$MQ"/}")"
 assert "A8: the wide sections" test "$(ids_of "$HN$H" '<section id="[a-z-]*" class="wide"' '<section id="')" = "queue-now headline tokens timeline repos"
-assert "A8: the sidebar is outside the wrapper" grep -q '</nav><main><div class="sections"><section id="queue-now"' "$OUT"
+assert "A8: the header and the sidebar are outside the wrapper" grep -q '</header><main><div class="sections"><section id="queue-now"' "$OUT"
 assert "A9: .chart is capped at 722px" test "$(decl .chart max-width)" = 722px
 assert "A9: .pair is capped at 722px" test "$(decl .pair max-width)" = 722px
 widths="$(python3 -I -B -c 'import re, sys
@@ -1035,7 +1052,7 @@ assert "A9: and has no max-width" test -z "$(decl table max-width)"
 sizes="$(grep -oE 'font(-size)?:[0-9.]+[a-z%]*' <<<"$CSSX" | sed -E 's/.*://' | sort -u | tr '\n' ' ')"
 assert "A10: only today's font sizes" test "$sizes" = "12px 13px 14px 17px 22px 24px "
 for rs in "body:font:14px/1.45" "h1:font-size:22px" "h2:font-size:17px" "h3:font-size:14px" "h4:font-size:13px" \
-  "table:font-size:13px" ".chart text:font:12px" ".tv:font-size:24px" "details details>summary:font-size:12px" \
+  "table:font-size:13px" ".chart text:font:12px" ".tv:font-size:24px" "section>details details>summary:font-size:12px" \
   "section>details>summary:font-size:17px"; do
   sel="${rs%%:*}"; want="${rs#*:}"
   assert "A10: $sel keeps $want" grep -q "\(^\|;\)${want//./\\.}" <<<"$(rule "$sel" | tr ';' '\n')"
@@ -1114,7 +1131,7 @@ assert_contains "A11: the script starts as before" "$SERVED" "<script nonce=\"$N
 assert_contains "A11: and the page ends as before" "$SERVED" "})();</script></body></html>"
 assert_not_contains "A11: the file has no sessionStorage" "$H" "sessionStorage"
 assert_not_contains "pages A9: nor the Queue now file" "$HN" "sessionStorage"
-assert_contains "A12: the served page has the sidebar" "$SERVED" '<nav aria-label="Pages"><details open data-nav="cat-pr-queue"><summary>PR queue</summary>'
+assert_contains "A12: the served page has the sidebar, the logo first" "$SERVED" '<nav aria-label="Pages"><img class="logo" src="data:image/png;base64,'
 assert "A12: and the 9 open sections" test "$(grep -o '<details open><summary><h2>' <<<"$SERVED" | wc -l)" -eq 9
 DEF='.viz-root{color-scheme:light;--surface-1:#fcfcfb;--page:#f9f9f7;--text-primary:#0b0b0b;--text-secondary:#52514e;
 --muted:#898781;--grid:#e1e0d9;--axis:#c3c2b7;--border:rgba(11,11,11,.10);--series-1:#2a78d6;--series-2:#eb6834;
@@ -1129,37 +1146,181 @@ assert_contains "A16: Default's light and dark values, as today, without data-pa
 assert "A16: they come first, before any Iris rule" test "${CSSX%%"$DEF"*}" = $'\n'
 assert_contains "A16: the page has no data-palette (Default)" "$H" '<html lang="en"><head>'
 assert "A16: data-palette only in the Iris rules" test "$(grep -o 'data-palette' <<<"$CSSX" | wc -l)" -eq "$(grep -o 'data-palette' "$QS" | wc -l)"
-iris="$(python3 -I -B -c 'import re, sys
-css = sys.argv[1]
-L = {"--page": "#ede6fa", "--surface-1": "#fcfaff", "--text-primary": "#241523", "--text-secondary": "#5c4b78",
-     "--muted": "#8b7ba8", "--grid": "#e3daf4", "--axis": "#d3c6ec", "--border": "#d5c8ee", "--accent": "#6c47c9"}
-D = {"--page": "#16131f", "--surface-1": "#241f32", "--text-primary": "#ece6f2", "--text-secondary": "#aaa1b9",
-     "--muted": "#7a7090", "--grid": "#332c45", "--axis": "#41395a", "--border": "#4b4364", "--accent": "#9d7df2"}
-sels = {"light": (r":root\[data-palette=\"iris\"\] \.viz-root\{([^}]*)\}", L),
-        "system dark": (r"@media \(prefers-color-scheme:dark\)\{:root\[data-palette=\"iris\"\]:where\(:not\(\[data-theme=\"light\"\]\)\) \.viz-root\{([^}]*)\}\}", D),
-        "data-theme dark": (r":root\[data-palette=\"iris\"\]\[data-theme=\"dark\"\] \.viz-root\{([^}]*)\}", D)}
-def lum(c):
-    v = [int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)]
-    v = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in v]
-    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
-def ratio(a, b):
-    a, b = sorted((lum(a), lum(b)), reverse=True)
-    return (a + 0.05) / (b + 0.05)
-for name, (pat, want) in sels.items():
-    m = re.findall(pat, css)
-    got = dict(d.split(":", 1) for d in m[0].replace("\n", "").split(";") if d) if len(m) == 1 else None
-    print("%s: %s" % (name, "as skydeck" if got == want else "differs: %r" % got))
-    if got:
-        bad = [(t, bg, round(ratio(got[t], got[bg]), 2)) for t, need in (("--text-primary", 4.5), ("--text-secondary", 4.5), ("--muted", 3.0))
-               for bg in ("--page", "--surface-1") if ratio(got[t], got[bg]) < need]
-        print("%s contrast: %s" % (name, "AA" if not bad else bad))' "$CSSX")"
-for m in "light" "system dark" "data-theme dark"; do
-  assert_contains "A17: Iris $m: skydeck's values, no series colours" "$iris" "$m: as skydeck"
-  assert_contains "A18: Iris $m: text contrast AA (4.5, muted 3)" "$iris" "$m contrast: AA"
+# css_check <mode>: python over $CSSX, for the Iris and contrast asserts below
+css_check() { python3 -I -B -c 'import re, sys
+mode, css = sys.argv[1], re.sub(r"/\*.*?\*/", "", sys.argv[2], flags=re.S)
+MEDIA = re.compile(r"@media[^{]*\{((?:[^{}]*\{[^}]*\})*)\s*\}")
+in_media = " ".join(m.group(1) for m in MEDIA.finditer(css))
+flat = MEDIA.sub(r"\1", css)
+rules = [(s.strip(), dict(d.split(":", 1) for d in b.replace("\n", "").split(";") if d)) for s, b in re.findall(r"([^{}]+)\{([^}]*)\}", flat)]
+def props(sel):
+    out = {}
+    for s, d in rules:
+        if s == sel:
+            out.update(d)
+    return out
+IRIS = ":root[data-palette=\"iris\"] .viz-root"
+DARK = ":root[data-theme=\"dark\"] .viz-root"
+if mode == "iris":
+    sels = [s for s, d in rules if "data-palette" in s]
+    print("one rule with data-palette:", "ok" if sels == [IRIS] else "differs: %r" % sels)
+    print("none in a media block:", "ok" if "data-palette" not in in_media else "a @media block has it")
+    got = props(IRIS)
+    want = {"color-scheme": "dark", "--page": "#16131f", "--surface-1": "#241f32", "--text-primary": "#ece6f2",
+            "--text-secondary": "#aaa1b9", "--muted": "#7a7090", "--grid": "#332c45", "--axis": "#41395a", "--border": "#4b4364",
+            "--accent": "#9d7df2", "--series-1": "#3987e5", "--series-2": "#d95926", "--series-3": "#199e70",
+            "--track": "#184f95", "--shadow": "none",
+            "--hover": "color-mix(in srgb,var(--text-primary) 5%,transparent)", "--active": "color-mix(in srgb,var(--text-primary) 8%,transparent)",
+            "--tint": "color-mix(in srgb,var(--text-primary) 3%,transparent)", "--warn": "color-mix(in srgb,var(--series-2) 72%,var(--text-primary))"}
+    print("values:", "ok" if got == want else "differs: %r" % got)
+    # every custom property any Default rule sets (the three colour rules and the token rule), so no Default value
+    # can reach Iris
+    named = {k for s, d in rules if ".viz-root" in s and "data-palette" not in s for k in d if k.startswith("--")}
+    print("every Default property is set:", "ok" if named <= set(got) else "missing %r" % sorted(named - set(got)))
+    old = "#ede6fa #fcfaff #241523 #5c4b78 #8b7ba8 #e3daf4 #d3c6ec #d5c8ee #6c47c9".split()
+    print("no Iris light value left:", "ok" if not [h for h in old if h in css] else [h for h in old if h in css])
+    print("a --shadow in Default light, none in Default dark:", "ok" if "rgba" in props(".viz-root").get("--shadow", "") and props(DARK).get("--shadow") == "none" else "bad")
+else:
+    def hexc(c): return tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) + (1.0,)
+    def mix(a, pa, b, pb):  # per-channel mix of two (r, g, b, alpha) colours, premultiplied
+        pa, pb = pa / (pa + pb), pb / (pa + pb)
+        al = a[3] * pa + b[3] * pb
+        return tuple((a[k] * a[3] * pa + b[k] * b[3] * pb) / al for k in range(3)) + (al,)
+    def ev(v, env):
+        v = v.strip()
+        if v.startswith("#"): return hexc(v)
+        if v == "transparent": return (0, 0, 0, 0.0)
+        m = re.fullmatch(r"var\((--[a-z0-9-]+)\)", v)
+        if m: return ev(env[m.group(1)], env)
+        m = re.fullmatch(r"color-mix\(in srgb,(.*)\)", v)
+        if m:
+            parts = re.findall(r"((?:var\([^)]*\)|#[0-9a-f]{6}|transparent))(?: (\d+)%)?", m.group(1))
+            (c1, p1), (c2, p2) = parts
+            p1 = float(p1) if p1 else 100 - float(p2)
+            p2 = float(p2) if p2 else 100 - p1
+            return mix(ev(c1, env), p1, ev(c2, env), p2)
+        raise SystemExit("cannot read " + v)
+    def over(fg, bg):
+        return tuple(fg[k] * fg[3] + bg[k] * (1 - fg[3]) for k in range(3)) + (1.0,)
+    def lum(c):
+        v = [x / 255 for x in c[:3]]
+        v = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in v]
+        return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+    def ratio(a, b):
+        a, b = sorted((lum(a), lum(b)), reverse=True)
+        return (a + 0.05) / (b + 0.05)
+    # the checker itself: #eb6834 on #fcfcfb is 3.12 and fails; black on it passes
+    low = ratio(hexc("#eb6834"), hexc("#fcfcfb")); high = ratio(hexc("#0b0b0b"), hexc("#fcfcfb"))
+    print("checker: %.2f fails, %.2f passes:" % (low, high), "ok" if round(low, 2) == 3.12 and low < 4.5 <= high else "bad")
+    light = props(".viz-root")
+    themes = {"Default light": light, "Default dark": {**light, **props(DARK)}, "Iris": {**light, **props(IRIS)}}
+    for name, env in themes.items():
+        page, surf = ev(env["--page"], env), ev(env["--surface-1"], env)
+        tint = over(ev(env["--tint"], env), surf)
+        bad = []
+        for t, need in (("--text-primary", 4.5), ("--text-secondary", 4.5), ("--muted", 3.0)):
+            for bg, bgname in ((page, "--page"), (surf, "--surface-1"), (tint, "--tint")):
+                if t == "--muted" and bgname == "--tint": continue
+                r = ratio(ev(env[t], env), bg)
+                if r < need: bad.append((t, bgname, round(r, 2)))
+        dec = props(".decide")
+        dbg = over(ev(dec["background"], env), surf)
+        r = ratio(ev(dec["color"], env), dbg)
+        if r < 4.5: bad.append((".decide", "its background", round(r, 2)))
+        print("%s contrast: %s" % (name, "AA" if not bad else bad))' "$1" "$CSSX"; }
+IRIS_OUT="$(css_check iris)"; CONTRAST="$(css_check contrast)"
+for want in "one rule with data-palette: ok" "none in a media block: ok" "values: ok" "every Default property is set: ok" \
+  "no Iris light value left: ok" "a --shadow in Default light, none in Default dark: ok"; do
+  assert_contains "A2: Iris is one dark rule outside any @media ($want)" "$IRIS_OUT" "$want"
 done
+assert_contains "A3: the checker flags #eb6834 on #fcfcfb (3.12) and passes black on it" "$CONTRAST" "checker: 3.12 fails, 19.17 passes: ok"
+for m in "Default light" "Default dark" "Iris"; do
+  assert_contains "A3: $m: primary and secondary text and the .decide badge reach 4.5:1, muted 3:1" "$CONTRAST" "$m contrast: AA"
+done
+assert "A4: the top bar is 56px high at least" test "$(decl header min-height)" = 56px
+assert "A4: with a bottom border" grep -q '^1px solid' <<<"$(decl header border-bottom)"
+# A5: in the plain file the controls with a hidden attribute stay hidden, though their class sets a display
+hid="$(python3 -I -B -c 'import re, sys
+page, css = sys.argv[1], re.sub(r"/\*.*?\*/", "", sys.argv[2], flags=re.S)
+css = re.sub(r"@media[^{]*\{((?:[^{}]*\{[^}]*\})*)\s*\}", r"\1", css)
+rules = [(s.strip(), b) for s, b in re.findall(r"([^{}]+)\{([^}]*)\}", css)]
+page = re.sub(r"<style>.*?</style>", "", page, flags=re.S)
+tags = re.findall(r"<[a-z]+ [^>]*? hidden>", page)
+print("%d hidden elements" % len(tags))
+for t in tags:
+    cls, eid = re.search(r"class=\"([^\"]*)\"", t), re.search(r"id=\"([^\"]*)\"", t)
+    tag = re.match(r"<([a-z]+)", t).group(1)
+    key = "." + cls.group(1).split()[0] if cls else "#" + eid.group(1) if eid else tag
+    # what sets its own display: its class, its id or, for a button without either, the .tools button rule
+    own = [i for i, (s, b) in enumerate(rules) if "display:" in b and (s == key or s.endswith(" " + tag) and not cls)]
+    hide = [i for i, (s, b) in enumerate(rules) if s in (key + "[hidden]", "[hidden]") and re.search(r"display:none", b)]
+    ok = hide and (rules[hide[0]][0] != "[hidden]" or all(h > o for h in hide for o in own) or "!important" in rules[hide[0]][1])
+    print("%s: %s" % (key, "hidden wins" if ok else "can show"))' "$H" "$CSSX")"
+assert_contains "A5: Refresh and the theme picker have a [hidden] rule that wins over their display" "$hid" "2 hidden elements
+.palette: hidden wins
+#refresh: hidden wins"
+# the sidebar sticks: the shell aligns to the top (stretch would make the nav as high as the page, so it never moves),
+# and the content column draws the line that runs the full height, over the nav's own border
+assert "A6: the shell aligns its children to the top, so the sticky nav sticks" test "$(decl .shell align-items)" = flex-start
+assert "A6: the content column's left border overlaps the nav's right one" test "$(decl .col margin-left) $(decl .col border-left)" = "-1px 1px solid var(--border)"
+# A6: the sidebar's box and look
+assert "A6: nav is 248px wide" test "$(decl nav width)" = 248px
+assert "A6: with a right border" grep -q '^1px solid' <<<"$(decl nav border-right)"
+assert "A6: the logo is 96px wide" test "$(decl .logo width)" = 96px
+assert "A6: and 96px high" test "$(decl .logo height)" = 96px
+assert "A6: links have no underline" test "$(decl 'nav a' text-decoration)" = none
+assert "A6: summaries have no marker" test "$(decl 'nav summary' list-style)" = none
+assert "A6: not in WebKit either" test "$(decl 'nav summary::-webkit-details-marker' display)" = none
+assert "A6: the current page has a background" test -n "$(decl 'nav a[aria-current="page"]' background)"
+assert "A6: and medium weight" test "$(decl 'nav a[aria-current="page"]' font-weight)" = 500
+assert "A6: the section links sit on a guide line" grep -q '^1px solid' <<<"$(decl 'nav details details>ul' border-left)"
+assert "A6: the picker's chevron lets clicks through to the select" test "$(decl '.select svg' pointer-events)" = none
+assert "A6: and so do the page icons, to the link under them" test "$(decl 'nav .ico' pointer-events)" = none
+assert "A6: the sidebar's summaries place their icon and chevron, not the sticky nav" test "$(decl 'nav summary' position)" = relative
+# A10: sections are cards, Headline is not
+assert "A10: a section is a 12px card" test "$(decl section border-radius)" = 12px
+assert "A10: with a 1px border" grep -q '^1px solid' <<<"$(decl section border)"
+assert "A10: and the shadow token" test "$(decl section box-shadow)" = "var(--shadow)"
+assert "A10: its chevron is a ::after of the summary" test -n "$(decl 'section>details>summary::after' content)"
+assert "A10: that turns when the section is closed" test -n "$(decl 'section>details:not([open])>summary::after' transform)" -a \
+  "$(decl 'section>details:not([open])>summary::after' transform)" != "$(decl 'section>details>summary::after' transform)"
+assert "A10: Headline has no card: no background" test "$(decl '#headline' background)" = none
+assert "A10: and no border" test "$(decl '#headline' border)" = 0
+assert "A10: its tiles are 12px cards" test "$(decl .tile border-radius)" = 12px
+# A11: inside the sections
+assert "A11: h3 is semibold" test "$(decl h3 font-weight)" = 600
+assert "A11: .n is a pill" test "$(decl .n border-radius)" = 999px
+assert "A11: with a border" grep -q '^1px solid' <<<"$(decl .n border)"
+assert "A11: a table is one frame: separate borders" test "$(decl table border-collapse)" = separate
+assert "A11: rounded" test -n "$(decl table border-radius)"
+assert "A11: clipping to it" test "$(decl table overflow)" = hidden
+assert "A11: no border under the last row" test "$(decl 'tbody tr:last-child td' border-bottom)" = 0
+assert "A11: rows have a hover" test -n "$(rule 'tbody tr:hover td')"
+assert "A11: a hint is a callout: a border" test -n "$(decl '.hints li' border)"
+assert "A11: and a background" test -n "$(decl '.hints li' background)"
+assert "A11: the chart grid is dashed" test -n "$(decl .grid stroke-dasharray)"
+assert "A11: .decide's text is --warn" test "$(decl .decide color)" = "var(--warn)"
+# A12: the toggle buttons are scoped to the sections, and the sidebar's nested details don't pick them up
+assert "A12: the toggle rule is under section: a border" test -n "$(decl 'section>details details>summary' border)"
+assert "A12: and 12px text" test "$(decl 'section>details details>summary' font-size)" = 12px
+leak="$(python3 -I -B -c 'import re, sys
+css = re.sub(r"/\*.*?\*/", "", sys.argv[1], flags=re.S)
+css = re.sub(r"@media[^{]*\{((?:[^{}]*\{[^}]*\})*)\s*\}", r"\1", css)
+for sel, b in re.findall(r"([^{}]+)\{([^}]*)\}", css):
+    for part in sel.split(","):
+        part = part.strip()
+        last = re.split(r"[\s>+~]+", part)[-1]  # the last compound: what the rule styles
+        if re.match(r"summary(:[a-z-]+(\([^)]*\))?)*$", last) and "section" not in part and re.search(r"(^|;)\s*border:|display:inline-flex", b):
+            print(part)' "$CSSX")"
+assert "A12: no selector (each comma part) that can match a sidebar summary and is not under section sets a border or inline-flex" test -z "$leak"
+# A13: what stays
+assert_contains "A13: from 1420px: the single min-width rule" "$CSSX" "@media (min-width:1420px){.sections{display:grid;"
+assert_not_contains "A13: no outline of its own: the focus outline stays the browser's" "$CSSX" "outline"
+assert "A13: the only max-width media rule is the .pair one at 640px" test "$(grep -o '@media (max-width:[^{]*{[^}]*}' <<<"$CSSX")" = "@media (max-width:640px){.pair{grid-template-columns:1fr}"
+assert_not_contains "A14: no url() in the stylesheet" "$CSSX" "url("
+assert_not_contains "A14: no xmlns in the page's inline SVG" "$H" "xmlns"
 assert_contains "A17: the source and its licence named" "$CSSX" "skydeck's Iris palette (skydeck, web/style.css, MIT licence)"
-assert_contains "A19: the picker is in the top bar, at its end, hidden in the file" "$H" \
-  '<label class="palette" id="palette-picker" hidden>Theme <select id="palette"><option value="">Default</option><option value="iris">Iris</option></select></label></header>'
+assert_contains "A19: the picker is in the top bar, hidden in the file" "$H" '<label class="palette" id="palette-picker" hidden>Theme <span class="select"><select id="palette"><option value="">Default</option><option value="iris">Iris</option></select><svg '
 assert_contains "A19: one cookie name" "$SERVED" 'PK = "clauderaptor-stats-palette"'
 assert "A19: named once" test "$(grep -o 'clauderaptor-stats-palette' <<<"$SERVED" | wc -l)" -eq 1
 assert_contains "A19: read on load from the cookie, only iris kept" "$SERVED" \

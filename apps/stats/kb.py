@@ -127,6 +127,11 @@ def _parse_article(slug, raw):
         problems.append("no header")
     else:
         end = next((n for n in range(1, len(lines)) if lines[n].strip() == "---"), None)
+        # a `---` rule in the body of an article whose header was never closed is not the closing line:
+        # the lines before it must all be header lines (blank, `key: value` or a list item)
+        if end is not None and not all(not l.strip() or KEY_RE.fullmatch(l) or ITEM_RE.fullmatch(l)
+                                       for l in lines[1:end]):
+            end = None
         if end is None:
             problems.append("the header is not closed")
             body = "\n".join(lines[1:])

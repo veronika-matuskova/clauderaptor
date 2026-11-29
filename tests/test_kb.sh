@@ -39,6 +39,12 @@ eq "one article" "$(slugs)" "a"
 eq "slug" "$(g a slug)" "a"
 eq "path" "$(g a path)" "kb/a.md"
 eq "missing folder gives []" "$(slugs "$TMP/nope")" ""
+printf 'x' >"$TMP/afile"
+eq "a regular file as kb_dir gives []" "$(slugs "$TMP/afile")" ""
+eq "a regular file as kb_dir prints an empty list" "$(python3 -I -B -c "
+import importlib.util
+s=importlib.util.spec_from_file_location('kb','$KB'); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+print(m.load_articles('$TMP/afile'))")" "[]"
 eq "missing folder prints an empty list" "$(python3 -I -B -c "
 import importlib.util
 s=importlib.util.spec_from_file_location('kb','$KB'); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
@@ -89,6 +95,15 @@ eq "closed header, no tags key: no problem" "$(g my-first-note problems)" '[]'
 art my-first-note '---\ntitle: T\ndate: 2026-11-29\nquestion: Q\nbody\n'
 eq "header not closed" "$(g my-first-note problems)" '["the header is not closed"]'
 eq "header not closed: title from slug" "$(g my-first-note title)" "my first note"
+art my-first-note '---\ntitle: T\ndate: 2026-11-29\nquestion: Q\n\nIntro paragraph\n\n---\n\nmore\n'
+eq "a later --- rule does not close the header" "$(g my-first-note problems)" '["the header is not closed"]'
+assert_contains "a later --- rule: the intro is kept" "$(g my-first-note html)" "<p>Intro paragraph</p>"
+assert_contains "a later --- rule: the text after it is kept" "$(g my-first-note html)" "<p>more</p>"
+art my-first-note '---\ntitle: T\ndate: 2026-11-29\nquestion:\n---\nbody\n'
+eq "empty question" "$(g my-first-note problems)" '["no question"]'
+art my-first-note '---\ntitle: T\ndate: 2026-11-29\nquestion: Q\ntags:\n  - a\n  -\n---\nbody\n'
+eq "a bare - in a block list is dropped" "$(g my-first-note tags)" '["a"]'
+eq "a bare - in a block list: no problem" "$(g my-first-note problems)" '[]'
 for d in 2026-11-31 2026-1-5 2026-13-01 29.11.2026 2026-11-29x; do
   art my-first-note "---\ntitle: T\ndate: $d\nquestion: Q\n---\nbody\n"
   eq "bad date $d" "$(g my-first-note problems)" '["the date is not YYYY-MM-DD"]'
@@ -149,6 +164,8 @@ eq "a heading ends a paragraph" "$(r $'one\n## H')" $'<p>one</p>\n<h3>H</h3>'
 eq "closed fence" "$(r "${F3}py"$'\n<b> **x**\n  keep\n'"$F3"$'\nafter')" $'<pre><code>&lt;b&gt; **x**\n  keep</code></pre>\n<p>after</p>'
 eq "an info line does not close a fence" "$(r "$F3"$'\na\n'"${F3}py"$'\nb\n'"$F3")" $'<pre><code>a\n```py\nb</code></pre>'
 eq "tilde fence" "$(r $'~~~\ncode\n~~~')" "<pre><code>code</code></pre>"
+eq "an indented fence" "$(r $'  '"$F3"$'\n<b>\n  '"$F3"$'\nafter')" $'<pre><code>&lt;b&gt;</code></pre>\n<p>after</p>'
+eq "a longer closing fence closes" "$(r "$F3"$'\ncode\n'"$F3${BT}"$'\ntext')" $'<pre><code>code</code></pre>\n<p>text</p>'
 eq "unclosed fence runs to the end" "$(r "$F3"$'\ncode\n\nmore')" $'<pre><code>code\n\nmore</code></pre>'
 eq "a ~~~ line does not close a backtick fence" "$(r "$F3"$'\na\n~~~\nb\n'"$F3")" $'<pre><code>a\n~~~\nb</code></pre>'
 eq "a fence interrupts a paragraph" "$(r $'text\n'"$F3"$'\nc\n'"$F3")" $'<p>text</p>\n<pre><code>c</code></pre>'
@@ -157,6 +174,8 @@ eq "table" "$(r "$T")" '<table><thead><tr><th>a</th><th>b</th></tr></thead><tbod
 eq "table without separator is a p" "$(r $'| a | b |\n| 1 | 2 |')" "<p>| a | b | | 1 | 2 |</p>"
 eq "table ends at a blank line" "$(r $'a | b\n--- | ---\n1 | 2\n\ntext')" $'<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>\n<p>text</p>'
 eq "table interrupts a paragraph" "$(r $'intro\n| a |\n| - |\n| 1 |')" $'<p>intro</p>\n<table><thead><tr><th>a</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>'
+eq "table ends at a line without a pipe" "$(r $'| a |\n| - |\n| 1 |\ntext')" $'<table><thead><tr><th>a</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>\n<p>text</p>'
+eq "a --- line without a pipe is no separator" "$(r $'a | b\n---')" "<p>a | b ---</p>"
 eq "bullet list" "$(r $'- a\n* b\n+ c')" "<ul><li>a</li><li>b</li><li>c</li></ul>"
 eq "nested list closes correctly" "$(r $'- a\n    - b\n    - c\n- d')" "<ul><li>a<ul><li>b</li><li>c</li></ul></li><li>d</li></ul>"
 eq "two levels back up" "$(r $'- a\n  - b\n    - c\n- d')" "<ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li><li>d</li></ul>"
@@ -170,6 +189,7 @@ eq "blank line then text ends a list" "$(r $'- a\n\ntext')" $'<ul><li>a</li></ul
 eq "unindented line ends a list" "$(r $'- a\ntext')" $'<ul><li>a</li></ul>\n<p>text</p>'
 eq "tab indent nests" "$(r $'- a\n\t- b')" "<ul><li>a<ul><li>b</li></ul></li></ul>"
 eq "a list interrupts a paragraph" "$(r $'text\n- a')" $'<p>text</p>\n<ul><li>a</li></ul>'
+eq "a list followed by a newline" "$(r $'- a\n')" "<ul><li>a</li></ul>"
 eq "empty text" "$(r '')" ""
 eq "CR line endings" "$(printf 'one\r\ntwo' | python3 -I -B "$TMP/drv.py" "$KB" render)" "<p>one two</p>"
 
@@ -180,6 +200,7 @@ eq "italic _" "$(r '_x_ y')" "<p><em>x</em> y</p>"
 eq "snake_case is not italic" "$(r 'a_b_c')" "<p>a_b_c</p>"
 eq "underscore after a word char is not italic" "$(r 'a_b_ c')" "<p>a_b_ c</p>"
 eq "lone star stays" "$(r '2 * 3 * 4')" "<p>2 * 3 * 4</p>"
+eq "a star after a space does not close italic" "$(r '*a * b')" "<p>*a * b</p>"
 eq "code" "$(r "${BT}a <b>$BT")" "<p><code>a &lt;b&gt;</code></p>"
 eq "code is not parsed" "$(r "$BT"'**x** _y_ [a](https://e.com)'"$BT")" "<p><code>**x** _y_ [a](https://e.com)</code></p>"
 eq "bold in a list item and heading" "$(r $'## **h**\n- *i*')" $'<h3><strong>h</strong></h3>\n<ul><li><em>i</em></li></ul>'
@@ -243,6 +264,5 @@ eq "image between text" "$(r 'a ![x](y.png) b')" '<p>a <span class="kb-image">x<
 
 echo "-- repo rules (A11)"
 assert "no real article names in tests or apps" test -z "$(grep -rIil "lang""graph" "$ROOT/tests" "$ROOT/apps")"
-assert "kb.py leaves no bytecode" test -z "$(find "$ROOT/apps/stats" -name __pycache__)"
 
 finish

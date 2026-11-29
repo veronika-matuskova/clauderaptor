@@ -34,6 +34,8 @@
 #      PR_QUEUE_JUDGE=0 skips the judge: "needs changes" then fails the job as it is. The reviews and the
 #      judgements are saved in $REVIEW_DIR (default $PR_QUEUE_DIR/reviews), and the failure names them. A
 #      commit already reviewed (the code: at that level) or judged as ready isn't reviewed or judged again.
+#      The queue runs all three with REVIEW_BY=queue, so their sidecars say "by": "queue" and the stats count
+#      them apart from an agent's own review.sh runs ("by": "agent"); a cached review keeps the mark it has.
 #      A review may ask for a sniff of a claim it doubts: a line "Sniff: <claim> | <where> | <why>" (a list or
 #      emphasis prefix allowed). After both reviews end (a cached ready one too), before the judge, the queue
 #      checks them with sniff.sh at the reviewed commit, mechanically (no session; line k of its input is the k-th
@@ -562,13 +564,13 @@ process() {
     if [ -n "$level" ]; then
       echo "   reviewing $(git rev-parse --short HEAD) (/code-review $level)" | tee -a "$LOG"
       emit review_started kind=code level="$level"
-      REVIEW_DIR="$REVIEWS" REVIEW_SKIP_TESTS="${tests:+1}" REVIEW_BRIEF="$brief" "$HERE/review.sh" "$wt" "$level" >"$code_out" 2>&1 &
+      REVIEW_BY=queue REVIEW_DIR="$REVIEWS" REVIEW_SKIP_TESTS="${tests:+1}" REVIEW_BRIEF="$brief" "$HERE/review.sh" "$wt" "$level" >"$code_out" 2>&1 &
       code_pid=$!
     fi
     if [ -n "$tests" ]; then
       echo "   reviewing the tests of $(git rev-parse --short HEAD)" | tee -a "$LOG"
       emit review_started kind=tests level:opt=
-      REVIEW_DIR="$REVIEWS" REVIEW_BRIEF="$brief" "$HERE/review.sh" --tests "$wt" >"$tests_out" 2>&1 &
+      REVIEW_BY=queue REVIEW_DIR="$REVIEWS" REVIEW_BRIEF="$brief" "$HERE/review.sh" --tests "$wt" >"$tests_out" 2>&1 &
       tests_pid=$!
     fi
     if [ -n "$code_pid" ]; then wait "$code_pid"; review_rc=$?; review_result review "$code_out" "$review_rc" code "$level"; fi
@@ -599,7 +601,7 @@ process() {
       echo "   judging the findings (review.sh --judge)" | tee -a "$LOG"
       emit review_started kind=judge level:opt=
       judge_out="$(mktemp)"
-      env ${sniff_env[@]+"${sniff_env[@]}"} REVIEW_DIR="$REVIEWS" REVIEW_BRIEF="$brief" "$HERE/review.sh" --judge "$wt" "${found[@]}" >"$judge_out" 2>&1 &
+      env ${sniff_env[@]+"${sniff_env[@]}"} REVIEW_BY=queue REVIEW_DIR="$REVIEWS" REVIEW_BRIEF="$brief" "$HERE/review.sh" --judge "$wt" "${found[@]}" >"$judge_out" 2>&1 &
       wait $!; review_rc=$?
       trap - INT TERM HUP
       judged="$(cat "$judge_out")"; rm -f "$judge_out"; printf '%s\n' "$judged" >> "$LOG"

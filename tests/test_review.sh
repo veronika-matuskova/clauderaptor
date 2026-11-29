@@ -6,7 +6,7 @@ source "$(dirname "$0")/lib.sh"
 
 mkdir -p "$TMP/bin"
 unset REVIEW_TIMEOUT REVIEW_MODEL REVIEW_EFFORT REVIEW_CONFIG   # the documented overrides, if the user exported one
-unset REVIEW_SNIFF SNIFF_CONFIG SNIFF_IN_SESSION
+unset REVIEW_SNIFF SNIFF_CONFIG SNIFF_IN_SESSION REVIEW_BY   # REVIEW_BY: a queue's test review of this repo sets it
 # The user's rules: a stand-in for ~/.claude, which the tests never touch.
 export REVIEW_DIR="$TMP/reviews" STUB="$TMP/stub" CLAUDE_CONFIG_DIR="$TMP/claude-config"
 # rules is a link, as install.sh makes ~/.claude/rules.
@@ -656,7 +656,7 @@ full_json() {
 }
 # sc <file> <python expression of d, the sidecar>: prints the value as JSON (sorted keys)
 sc() { python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); print(json.dumps(eval(sys.argv[2]), sort_keys=True))' "$1" "$2" 2>&1; }
-keys='["branch", "cost_usd", "duration_api_ms", "duration_ms", "exit", "file", "finished", "kind", "level", "model_usage", "num_turns", "session_id", "sha", "tests_skipped", "usage", "v", "verdict"]'
+keys='["branch", "by", "cost_usd", "duration_api_ms", "duration_ms", "exit", "file", "finished", "kind", "level", "model_usage", "num_turns", "session_id", "sha", "tests_skipped", "usage", "v", "verdict"]'
 nums='[0.47, 477000, 401000, 12]'
 usage='{"cache_creation_input_tokens": 33, "cache_read_input_tokens": 44, "input_tokens": 11, "output_tokens": 22}'
 musage='{"claude-haiku": {"cacheCreationInputTokens": 4, "cacheReadInputTokens": 3, "costUSD": 0.07, "inputTokens": 1, "outputTokens": 2}, "claude-opus-5-5": {"cacheCreationInputTokens": 8, "cacheReadInputTokens": 7, "costUSD": 0.4, "inputTokens": 5, "outputTokens": 6}}'
@@ -672,6 +672,7 @@ assert_contains "sidecar: cost, times, turns" "$(sc "$j" "$nums_of")" "$nums"
 assert_contains "sidecar: usage, tokens only" "$(sc "$j" 'd["usage"]')" "$usage"
 assert_contains "sidecar: model usage, tokens and cost only" "$(sc "$j" 'd["model_usage"]')" "$musage"
 assert_contains "sidecar: verdict and exit"   "$(sc "$j" '[d["verdict"], d["exit"]]')" '["needs changes", 1]'
+assert_contains "A1 (24a-2): REVIEW_BY unset: the code sidecar is by agent" "$(sc "$j" 'd["by"]')" '"agent"'
 assert "sidecar: finished in UTC ISO 8601"    grep -qE '"finished": "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"' "$j"
 assert_not_contains "sidecar: not the review text" "$(cat "$j")" "CANARY"
 assert_not_contains "sidecar: nor the prompt" "$(cat "$j")" "code-review"
@@ -684,7 +685,11 @@ assert_contains "sidecar: tests ids"          "$(sc "$j" "$ids_of")" "[1, \"test
 assert_contains "sidecar: tests numbers"      "$(sc "$j" "$nums_of + [d[\"usage\"], d[\"model_usage\"]]")" "${nums%]}, $usage, $musage]"
 assert_contains "sidecar: tests verdict and exit" "$(sc "$j" '[d["verdict"], d["exit"]]')" '["ready", 0]'
 assert_not_contains "sidecar: tests: not the text" "$(cat "$j")" "CANARY"
-# A cached "already reviewed as ready" run writes no new sidecar.
+assert_contains "A1 (24a-2): REVIEW_BY unset: the tests sidecar is by agent" "$(sc "$j" 'd["by"]')" '"agent"'
+# A cached "already reviewed as ready" run writes no new sidecar: the queue's reuse of an agent's review keeps its mark.
+out="$(REVIEW_BY=queue rv --tests "$W")"
+assert_contains "sidecar: a cached run by the queue" "$out" "already reviewed as ready"
+assert_contains "sidecar: a cached run keeps the agent's mark" "$(sc "$j" 'd["by"]')" '"agent"'
 rm "$j"; out="$(rv --tests "$W")"
 assert_contains "sidecar: cached run"         "$out" "already reviewed as ready"
 assert "sidecar: cached run writes none"      test ! -e "$j"
@@ -695,6 +700,19 @@ assert_contains "sidecar: judge ids"          "$(sc "$j" "$ids_of")" "[1, \"judg
 assert_contains "sidecar: judge numbers"      "$(sc "$j" "$nums_of + [d[\"usage\"], d[\"model_usage\"]]")" "${nums%]}, $usage, $musage]"
 assert_contains "sidecar: judge verdict and exit" "$(sc "$j" '[d["verdict"], d["exit"]]')" '["escalate", 3]'
 assert_not_contains "sidecar: judge: not the text" "$(cat "$j")" "CANARY"
+assert_contains "A1 (24a-2): REVIEW_BY unset: the judge sidecar is by agent" "$(sc "$j" 'd["by"]')" '"agent"'
+# REVIEW_BY=queue (pr-queue.sh's) marks the review the queue's; empty or any other value (Queue) is an agent's.
+full_json $'x.\nVerdict: needs changes'; j="$REVIEW_DIR/feat-notes-$sha-medium.json"
+REVIEW_BY=queue rv "$W" >/dev/null
+assert_contains "A1 (24a-2): REVIEW_BY=queue: by queue" "$(sc "$j" 'd["by"]')" '"queue"'
+REVIEW_BY='' rv "$W" >/dev/null
+assert_contains "A1 (24a-2): REVIEW_BY empty: by agent" "$(sc "$j" 'd["by"]')" '"agent"'
+REVIEW_BY=Queue rv "$W" >/dev/null
+assert_contains "A1 (24a-2): REVIEW_BY=Queue: by agent" "$(sc "$j" 'd["by"]')" '"agent"'
+rm "$REVIEW_DIR/feat-notes-$sha-tests.md"; REVIEW_BY=queue rv --tests "$W" >/dev/null   # (the ready one would be reused)
+assert_contains "A1 (24a-2): REVIEW_BY=queue: the tests sidecar by queue" "$(sc "$REVIEW_DIR/feat-notes-$sha-tests.json" 'd["by"]')" '"queue"'
+REVIEW_BY=queue rv --judge "$W" "$TMP/code-review.md" >/dev/null
+assert_contains "A1 (24a-2): REVIEW_BY=queue: the judge sidecar by queue" "$(sc "$REVIEW_DIR/feat-notes-$sha-judge.json" 'd["by"]')" '"queue"'
 full_json $'CANARY-7f3a\nCounts: mutation 0, missing 0'
 msha="$(git -C "$M" rev-parse --short=12 HEAD)"; mfull="$(git -C "$M" rev-parse HEAD)"
 out="$(rv --suite "$M")"; j="$REVIEW_DIR/repo-suite-$msha.json"
@@ -702,6 +720,7 @@ assert_contains "sidecar: suite runs"         "$out" "exit=0"
 assert_contains "sidecar: suite ids"          "$(sc "$j" "$ids_of")" "[1, \"suite\", \"main\", \"$mfull\", null, \"repo-suite-$msha.md\", \"sess-1234\", null]"
 assert_contains "sidecar: suite numbers"      "$(sc "$j" "$nums_of + [d[\"usage\"], d[\"model_usage\"]]")" "${nums%]}, $usage, $musage]"
 assert_contains "sidecar: suite: no verdict, exit 0" "$(sc "$j" '[d["verdict"], d["exit"]]')" '[null, 0]'
+assert_contains "sidecar: suite: by agent" "$(sc "$j" 'd["by"]')" '"agent"'
 assert_not_contains "sidecar: suite: not the text" "$(cat "$j")" "CANARY"
 full_json 'CANARY-7f3a I looked around.'
 out="$(rv --suite "$M")"
@@ -817,6 +836,7 @@ assert_contains "plan: at that commit"        "$(cat "$STUB/sysprompt")" "the re
 assert_contains "plan: the repo's rules"      "$(cat "$STUB/sysprompt")" "Base rule: tests live in tests/."
 assert_contains "plan: the user's rules"      "$(cat "$STUB/sysprompt")" "User rule: keep changes minimal."
 assert_contains "plan: a sidecar"             "$(sc "${bfile%.md}.json" '[d["kind"], d["verdict"], d["exit"], d["level"]]')" '["plan", "ready", 0, null]'
+assert_contains "plan: a sidecar by agent"    "$(sc "${bfile%.md}.json" 'd["by"]')" '"agent"'
 assert "plan: not a review file"              test -z "$(find "$REVIEW_DIR" -name "repo-$msha-*")"
 assert "A14: no flags: exactly one claude call" test "$(cat "$STUB/calls/n")" = 1
 assert "A3: no flags and no requests: exactly one sniff session" test "$(cat "$STUB/sniffs/n")" = 1

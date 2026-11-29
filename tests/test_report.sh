@@ -984,6 +984,40 @@ INSERT INTO reviews (id, job_id, kind, mut_tried, mut_caught, mut_survived, fini
 report --db "$MR" --out "$TMP/o/msrow2.html" >/dev/null
 assert_contains "A7: row 2 (lower is better) going down is better" "$(cellh "$(qs "$TMP/o/msrow2.html")" 1 1)" \
   '<span class="chg better" title="better than the previous period">↓</span>'
+# Row 4 (code-review findings the judge kept): higher is better. Before: 5 code rulings, all kept (100%); after: 5, 2 kept (40%).
+# Equal at the shown precision, different underneath: no mark (A7), for each kind. Before the milestone: 6 test reviews
+# with 7 mutation findings (7/6 = 1.17), 60 mutants of which 10 survived (16.67%), 7 test rulings with 3 kept (42.86%);
+# after: 5 reviews with 6 (1.2), 100 mutants, 17 survived (17.0%), 23 rulings with 10 kept (43.48%): all show the same.
+ME="$TMP/out/mseq.db"; cp "$EMPTY" "$ME"
+sql "$ME" "
+INSERT INTO milestones (name, repo, sha, ts) VALUES ('m1', 'app', 'aaaaaaa', '2026-11-10T00:00:00.000Z');
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 6)
+INSERT INTO reviews (id, job_id, kind, mut_tried, mut_caught, mut_survived, finished)
+ SELECT 'e0t' || n, NULL, 'tests', 10, 10 - (CASE WHEN n <= 4 THEN 2 ELSE 1 END), CASE WHEN n <= 4 THEN 2 ELSE 1 END, '2026-11-05T10:00:00.000Z' FROM i;
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO reviews (id, job_id, kind, mut_tried, mut_caught, mut_survived, finished)
+ SELECT 'e1t' || n, NULL, 'tests', 20, 20 - (CASE WHEN n <= 2 THEN 4 ELSE 3 END), CASE WHEN n <= 2 THEN 4 ELSE 3 END, '2026-11-15T10:00:00.000Z' FROM i;
+INSERT INTO findings (review_id, n, sev_norm, category) SELECT id, 1, 'major', 'mutation' FROM reviews WHERE kind = 'tests';
+INSERT INTO findings (review_id, n, sev_norm, category) VALUES ('e0t1', 2, 'major', 'mutation'), ('e1t1', 2, 'major', 'mutation');
+INSERT INTO reviews (id, job_id, kind, finished) VALUES ('ej0', NULL, 'judge', '2026-11-05T10:00:00.000Z'), ('ej1', NULL, 'judge', '2026-11-15T10:00:00.000Z');
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 23)
+INSERT INTO findings (review_id, n, sev_norm, ruling, source) SELECT 'ej1', n, 'blocker', CASE WHEN n <= 10 THEN 'confirmed' ELSE 'rejected' END, 'tests' FROM i;
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 7)
+INSERT INTO findings (review_id, n, sev_norm, ruling, source) SELECT 'ej0', n, 'blocker', CASE WHEN n <= 3 THEN 'confirmed' ELSE 'rejected' END, 'tests' FROM i;
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO findings (review_id, n, sev_norm, ruling, source) SELECT 'ej0', n + 7, 'blocker', 'confirmed', 'code' FROM i;
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO findings (review_id, n, sev_norm, ruling, source) SELECT 'ej1', n + 23, 'blocker', CASE WHEN n <= 2 THEN 'confirmed' ELSE 'rejected' END, 'code' FROM i;"
+report --db "$ME" --out "$TMP/o/mseq.html" >/dev/null
+EQ="$(qs "$TMP/o/mseq.html")"
+assert_contains "A7: the shown values, equal in rows 1-3" "$(grid "$EQ")" "Weak tests found per test review (mutation findings) | 1.2 n=6 | 1.2 n=5
+Mutants the tests missed | 17% (10 of 60 mutants) n=6 | 17% (17 of 100 mutants) n=5
+Test-review findings the judge kept | 43% n=7 | 43% n=23"
+assert_not_contains "A7: per review, 1.17 and 1.2 both show 1.2: no mark" "$(cellh "$EQ" 0 1)" 'class="chg'
+assert_not_contains "A7: mutants missed, 16.67% and 17.0% both show 17%: no mark" "$(cellh "$EQ" 1 1)" 'class="chg'
+assert_not_contains "A7: a share, 42.86% and 43.48% both show 43%: no mark" "$(cellh "$EQ" 2 1)" 'class="chg'
+assert_contains "A7: a higher-better row going down (row 4, 100% to 40%) is worse, with its arrow and title" "$(cellh "$EQ" 3 1)" \
+  '<span class="chg worse" title="worse than the previous period">↓</span>'
 MG0="$TMP/out/msghost.db"; cp "$MS" "$MG0"
 sql "$MG0" "INSERT INTO jobs (job_id, repo, branch, round, outcome) VALUES ('g1', 'ghost', 'feat/g', 1, 'merged');"
 report --db "$MG0" --out "$TMP/o/msghost.html" >/dev/null

@@ -1,0 +1,408 @@
+# shellcheck shell=bash
+# Tests for tasks-sync.sh: real git against local bare remotes in $TMP, a stub systemctl on PATH, HOME and
+# XDG_CONFIG_HOME in $TMP. $ROOT/scripts/tasks-sync.sh only runs with a $TMP folder, --help or a bad argument;
+# runs without a folder use a copy under $TMP (its default would be the real tasks/).
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
+
+S="$ROOT/scripts/tasks-sync.sh"
+export HOME="$TMP/home"; mkdir -p "$HOME"
+export XDG_CONFIG_HOME="$TMP/config"
+UD="$XDG_CONFIG_HOME/systemd/user"
+BIN="$TMP/bin"; mkdir -p "$BIN"
+SCLOG="$TMP/systemctl.log"; : > "$SCLOG"
+# The stub logs its arguments. Like systemd, enable/disable fail for a unit file that isn't there. SC_FAIL=1 fails
+# every call, SC_FAIL_ON=<subcommand> only that one; a failure prints two lines.
+export SC_LOG="$SCLOG"
+cat > "$BIN/systemctl" <<'EOF2'
+#!/usr/bin/env bash
+echo "$*" >> "$SC_LOG"
+case "$2" in
+  enable|disable)
+    unit="${*: -1}"
+    [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$unit" ] || { echo "Failed to $2 unit: Unit file $unit does not exist."; exit 1; } ;;
+esac
+if [ -n "${SC_FAIL:-}" ] || [ "${SC_FAIL_ON:-}" = "$2" ]; then echo "Failed to connect to bus"; echo "Is the user manager running?"; exit 1; fi
+exit 0
+EOF2
+chmod +x "$BIN/systemctl"
+export PATH="$BIN:$PATH"
+
+# run <script> [args]: sets OUT, ERR, RC
+run() {
+  local script="$1"; shift
+  bash "$script" "$@" >"$TMP/out" 2>"$TMP/err"; RC=$?
+  OUT="$(cat "$TMP/out")"; ERR="$(cat "$TMP/err")"
+}
+# mk <name>: a tasks repo $TMP/t/<name> with one pushed commit, upstream origin/main, bare remote $TMP/rem/<name>.git
+mk() {
+  mkdir -p "$TMP/t" "$TMP/rem"
+  git init -q --bare -b main "$TMP/rem/$1.git"
+  git init -q -b main "$TMP/t/$1"
+  echo one > "$TMP/t/$1/a.txt"; echo two > "$TMP/t/$1/b.txt"; echo three > "$TMP/t/$1/c.txt"
+  git -C "$TMP/t/$1" add -A; git -C "$TMP/t/$1" commit -q -m init
+  git -C "$TMP/t/$1" remote add origin "$TMP/rem/$1.git"
+  git -C "$TMP/t/$1" push -q -u origin main 2>/dev/null
+}
+count() { git -C "$1" rev-list --count HEAD; }
+today="$(date +%F)"
+
+# --- A1, A2: changed + new + deleted file in one commit, pushed; .gitignore applies
+mk a1
+printf 'ignored.log\n' > "$TMP/t/a1/.gitignore"; git -C "$TMP/t/a1" add -A; git -C "$TMP/t/a1" commit -q -m ign; git -C "$TMP/t/a1" push -q
+echo changed > "$TMP/t/a1/a.txt"; echo new > "$TMP/t/a1/new.txt"; rm "$TMP/t/a1/b.txt"; echo x > "$TMP/t/a1/ignored.log"
+before="$(count "$TMP/t/a1")"
+run "$S" "$TMP/t/a1"
+assert "A1 exit 0" test "$RC" = 0
+assert "A1 one new commit" test "$(count "$TMP/t/a1")" = "$((before + 1))"
+assert "A1 commit has all three changes" test "$(git -C "$TMP/t/a1" show --name-status --format= HEAD | sort | tr '\n\t' ';;')" = "A;new.txt;D;b.txt;M;a.txt;"
+assert "A1 message exactly sync: date" test "$(git -C "$TMP/t/a1" log -1 --format=%B)" = "sync: $today"
+assert "A1 author is the test identity" test "$(git -C "$TMP/t/a1" log -1 --format='%an <%ae>')" = "t <t@t>"
+assert "A1 remote equals HEAD" test "$(git -C "$TMP/rem/a1.git" rev-parse main)" = "$(git -C "$TMP/t/a1" rev-parse HEAD)"
+assert_contains "A1 stdout committed 3" "$OUT" "tasks-sync: committed 3 file(s) as sync: $today"
+assert_contains "A1 stdout pushed 1" "$OUT" "tasks-sync: pushed 1 commit(s) to origin/main"
+assert "A2 ignored file not committed" test -z "$(git -C "$TMP/t/a1" ls-tree -r HEAD | grep ignored.log)"
+
+# --- A3: nothing changed, nothing ahead: no commit, no network (remote URL now missing)
+mk a3
+git -C "$TMP/t/a3" remote set-url origin "$TMP/missing.git"
+before="$(count "$TMP/t/a3")"
+run "$S" "$TMP/t/a3"
+assert "A3 exit 0" test "$RC" = 0
+assert "A3 no new commit" test "$(count "$TMP/t/a3")" = "$before"
+assert_contains "A3 nothing to commit" "$OUT" "tasks-sync: nothing to commit"
+assert_contains "A3 nothing to push" "$OUT" "tasks-sync: nothing to push"
+
+# --- A4: failed push keeps the commit; the next run pushes it
+mk a4
+echo change > "$TMP/t/a4/a.txt"
+printf '#!/bin/sh\nexit 1\n' > "$TMP/rem/a4.git/hooks/pre-receive"; chmod +x "$TMP/rem/a4.git/hooks/pre-receive"
+run "$S" "$TMP/t/a4"
+assert "A4 refused: exit 1" test "$RC" = 1
+assert_contains "A4 refused: push failed" "$ERR" "tasks-sync: push failed:"
+assert_contains "A4 refused: stays" "$ERR" "the commit stays and goes out on the next run"
+assert "A4 refused: commit in HEAD" test "$(git -C "$TMP/t/a4" log -1 --format=%s)" = "sync: $today"
+rm "$TMP/rem/a4.git/hooks/pre-receive"
+mk a4b
+echo change > "$TMP/t/a4b/a.txt"
+git -C "$TMP/t/a4b" remote set-url origin "$TMP/missing.git"
+run "$S" "$TMP/t/a4b"
+assert "A4 unreachable: exit 1" test "$RC" = 1
+assert_contains "A4 unreachable: push failed" "$ERR" "tasks-sync: push failed:"
+assert_contains "A4 unreachable: stays" "$ERR" "the commit stays and goes out on the next run"
+assert "A4 unreachable: commit in HEAD" test "$(git -C "$TMP/t/a4b" log -1 --format=%s)" = "sync: $today"
+git -C "$TMP/t/a4b" remote set-url origin "$TMP/rem/a4b.git"
+for n in a4 a4b; do
+  before="$(count "$TMP/t/$n")"
+  run "$S" "$TMP/t/$n"
+  assert "A4 $n retry exit 0" test "$RC" = 0
+  assert "A4 $n retry makes no commit" test "$(count "$TMP/t/$n")" = "$before"
+  assert_contains "A4 $n retry pushes" "$OUT" "pushed 1 commit(s)"
+  assert "A4 $n remote equals HEAD" test "$(git -C "$TMP/rem/$n.git" rev-parse main)" = "$(git -C "$TMP/t/$n" rev-parse HEAD)"
+done
+
+# --- upstream on a remote that is not origin: only that remote moves
+mk r3; git init -q --bare -b main "$TMP/rem/bk3.git"; git -C "$TMP/t/r3" remote add backup "$TMP/rem/bk3.git"
+git -C "$TMP/t/r3" push -q -u backup main 2>/dev/null; echo c > "$TMP/t/r3/new.txt"
+origin_before="$(git -C "$TMP/rem/r3.git" rev-parse main)"
+run "$S" "$TMP/t/r3"
+assert "upstream on backup: exit 0" test "$RC" = 0
+assert_contains "upstream on backup: names it" "$OUT" "pushed 1 commit(s) to backup/main"
+assert "upstream on backup: backup equals HEAD" test "$(git -C "$TMP/rem/bk3.git" rev-parse main)" = "$(git -C "$TMP/t/r3" rev-parse HEAD)"
+assert "upstream on backup: origin unchanged" test "$(git -C "$TMP/rem/r3.git" rev-parse main)" = "$origin_before"
+
+# --- A4: a multi-line push error is still one stderr line
+mk a4c; echo change > "$TMP/t/a4c/a.txt"
+printf '#!/bin/sh\necho first line >&2\necho second line >&2\nexit 1\n' > "$TMP/rem/a4c.git/hooks/pre-receive"; chmod +x "$TMP/rem/a4c.git/hooks/pre-receive"
+run "$S" "$TMP/t/a4c"
+assert "A4 multi-line: exit 1" test "$RC" = 1
+assert "A4 multi-line: exactly one stderr line" test "$(printf '%s\n' "$ERR" | wc -l)" = 1
+assert_contains "A4 multi-line: first line in it" "$ERR" "first line"
+assert_contains "A4 multi-line: second line in it" "$ERR" "second line"
+
+# --- A7: the whole no-upstream message in each fallback
+mk d7; git -C "$TMP/t/d7" checkout -q --detach
+run "$S" "$TMP/t/d7"
+assert "A7 detached: exit 1" test "$RC" = 1
+assert "A7 detached: message" test "$ERR" = "tasks-sync: HEAD has no upstream: run git -C $TMP/t/d7 push -u origin HEAD once; nothing committed"
+git init -q -b main "$TMP/t/n7"; echo x > "$TMP/t/n7/f"; git -C "$TMP/t/n7" add -A; git -C "$TMP/t/n7" commit -q -m init
+run "$S" "$TMP/t/n7"
+assert "A7 no remote: exit 1" test "$RC" = 1
+assert "A7 no remote: message" test "$ERR" = "tasks-sync: main has no upstream: run git -C $TMP/t/n7 push -u origin main once; nothing committed"
+mk b7; git -C "$TMP/t/b7" remote rename origin backup >/dev/null 2>&1; git -C "$TMP/t/b7" branch -q --unset-upstream
+run "$S" "$TMP/t/b7"
+assert "A7 only backup remote: exit 1" test "$RC" = 1
+assert "A7 only backup remote: message" test "$ERR" = "tasks-sync: main has no upstream: run git -C $TMP/t/b7 push -u backup main once; nothing committed"
+
+# --- A5: not the top of its own repo, or missing
+mkdir -p "$TMP/plain"; echo x > "$TMP/plain/f"
+mk outer; mkdir -p "$TMP/t/outer/sub"; echo y > "$TMP/t/outer/sub/f"
+ohead="$(git -C "$TMP/t/outer" rev-parse HEAD)"; ostat="$(git -C "$TMP/t/outer" status --porcelain)"
+run "$S" "$TMP/plain"
+assert "A5 plain: exit 1" test "$RC" = 1
+assert_contains "A5 plain: message" "$ERR" "tasks-sync: $TMP/plain is not the top of its own git repo; nothing committed"
+assert "A5 plain: no .git created" test ! -e "$TMP/plain/.git"
+run "$S" "$TMP/t/outer/sub"
+assert "A5 inside another repo: exit 1" test "$RC" = 1
+assert_contains "A5 inside another repo: message" "$ERR" "tasks-sync: $TMP/t/outer/sub is not the top of its own git repo; nothing committed"
+assert "A5 outer HEAD unchanged" test "$(git -C "$TMP/t/outer" rev-parse HEAD)" = "$ohead"
+assert "A5 outer status unchanged" test "$(git -C "$TMP/t/outer" status --porcelain)" = "$ostat"
+run "$S" "$TMP/nonexistent"
+assert "A5 missing: exit 1" test "$RC" = 1
+assert_contains "A5 missing: message" "$ERR" "tasks-sync: no folder $TMP/nonexistent"
+
+# --- A6, A6b: the repo the script is in, its worktree and its clones are refused
+R="$TMP/R6"; mkdir -p "$R/scripts"; git init -q -b main "$R"
+git init -q --bare -b main "$TMP/rem/O6.git"; git -C "$R" remote add origin "$TMP/rem/O6.git"
+cp "$S" "$R/scripts/tasks-sync.sh"; git -C "$R" add -A; git -C "$R" commit -q -m script; git -C "$R" push -q -u origin main 2>/dev/null
+git -C "$R" worktree add -q "$TMP/W6" -b wt
+rcount="$(count "$R")"; rstat="$(git -C "$R" status --porcelain)"
+echo more > "$R/untracked.txt"; rstat="$(git -C "$R" status --porcelain)"
+for d in "$R" "$TMP/W6"; do
+  run "$R/scripts/tasks-sync.sh" "$d"
+  assert "A6 $d: exit 1" test "$RC" = 1
+  assert_contains "A6 $d: message" "$ERR" "tasks-sync: $d is a checkout of the repo this script is in; nothing committed"
+  assert "A6 $d: no new commit" test "$(count "$R")" = "$rcount"
+  assert "A6 $d: R status unchanged" test "$(git -C "$R" status --porcelain)" = "$rstat"
+done
+git clone -q "$TMP/rem/O6.git" "$TMP/C6" 2>/dev/null
+echo change > "$TMP/C6/new.txt"
+cstat="$(git -C "$TMP/C6" status --porcelain)"; ccount="$(count "$TMP/C6")"; ocount="$(git -C "$TMP/rem/O6.git" rev-list --count main)"
+run "$R/scripts/tasks-sync.sh" "$TMP/C6"
+assert "A6b exit 1" test "$RC" = 1
+assert_contains "A6b message" "$ERR" "tasks-sync: $TMP/C6 is a clone of the repo this script is in (remote $TMP/rem/O6.git); nothing committed"
+assert "A6b no new commit in C" test "$(count "$TMP/C6")" = "$ccount"
+assert "A6b no new commit in O" test "$(git -C "$TMP/rem/O6.git" rev-list --count main)" = "$ocount"
+assert "A6b C status unchanged" test "$(git -C "$TMP/C6" status --porcelain)" = "$cstat"
+# the other side: a tasks repo with a different remote syncs from the same script copy
+mk other; echo c > "$TMP/t/other/new.txt"
+run "$R/scripts/tasks-sync.sh" "$TMP/t/other"
+assert "A6b other remote syncs" test "$RC" = 0
+# the matching URL is a non-origin remote on the script's side, or a non-first remote on the target's side
+git init -q --bare -b main "$TMP/rem/E6.git"; git -C "$R" remote add extra "$TMP/rem/E6.git"
+mk c4a; git -C "$TMP/t/c4a" remote set-url origin "$TMP/rem/E6.git"; echo c > "$TMP/t/c4a/new.txt"
+run "$R/scripts/tasks-sync.sh" "$TMP/t/c4a"
+assert "A6b script's second remote: exit 1" test "$RC" = 1
+assert_contains "A6b script's second remote: message" "$ERR" "tasks-sync: $TMP/t/c4a is a clone of the repo this script is in (remote $TMP/rem/E6.git); nothing committed"
+mk c4b; git -C "$TMP/t/c4b" remote add mirror "$TMP/rem/O6.git"; echo c > "$TMP/t/c4b/new.txt"
+run "$R/scripts/tasks-sync.sh" "$TMP/t/c4b"
+assert "A6b target's second remote: exit 1" test "$RC" = 1
+assert_contains "A6b target's second remote: message" "$ERR" "tasks-sync: $TMP/t/c4b is a clone of the repo this script is in (remote $TMP/rem/O6.git); nothing committed"
+assert "A6b second remotes: no commit" test "$(count "$TMP/t/c4a")$(count "$TMP/t/c4b")" = 11
+
+# --- A7: no upstream, refused before staging
+mk a7; git -C "$TMP/t/a7" checkout -q -b feature; echo c > "$TMP/t/a7/new.txt"
+before="$(count "$TMP/t/a7")"
+run "$S" "$TMP/t/a7"
+assert "A7 exit 1" test "$RC" = 1
+assert_contains "A7 message" "$ERR" "feature has no upstream: run git -C $TMP/t/a7 push -u origin feature once; nothing committed"
+assert "A7 no new commit" test "$(count "$TMP/t/a7")" = "$before"
+assert "A7 nothing staged" test -z "$(git -C "$TMP/t/a7" diff --cached)"
+
+# --- A8: failing add / commit
+mk a8a; echo s > "$TMP/t/a8a/secret"; chmod 000 "$TMP/t/a8a/secret"
+remote_before="$(git -C "$TMP/rem/a8a.git" rev-parse main)"
+run "$S" "$TMP/t/a8a"
+assert "A8 add: exit 1" test "$RC" = 1
+assert_contains "A8 add: message" "$ERR" "tasks-sync: add failed:"
+assert "A8 add: one stderr line" test "$(printf '%s\n' "$ERR" | wc -l)" = 1
+assert "A8 add: remote unchanged" test "$(git -C "$TMP/rem/a8a.git" rev-parse main)" = "$remote_before"
+chmod 644 "$TMP/t/a8a/secret"
+mk a8b; echo c > "$TMP/t/a8b/new.txt"
+printf '#!/bin/sh\necho hook says no\necho and again\nexit 1\n' > "$TMP/t/a8b/.git/hooks/pre-commit"; chmod +x "$TMP/t/a8b/.git/hooks/pre-commit"
+remote_before="$(git -C "$TMP/rem/a8b.git" rev-parse main)"
+run "$S" "$TMP/t/a8b"
+assert "A8 commit: exit 1" test "$RC" = 1
+assert_contains "A8 commit: message" "$ERR" "tasks-sync: commit failed: hook says no and again"
+assert "A8 commit: one stderr line" test "$(printf '%s\n' "$ERR" | wc -l)" = 1
+assert "A8 commit: remote unchanged" test "$(git -C "$TMP/rem/a8b.git" rev-parse main)" = "$remote_before"
+
+# --- A9: no <dir>: tasks/ next to the script's checkout (a copy in a folder that is not a git repo)
+D="$TMP/R9"; mkdir -p "$D/scripts"; cp "$S" "$D/scripts/tasks-sync.sh"
+U="$D/scripts/tasks-sync.sh"
+mk a9; mv "$TMP/t/a9" "$D/tasks"; echo c > "$D/tasks/new.txt"
+run "$D/scripts/tasks-sync.sh"
+assert "A9 exit 0" test "$RC" = 0
+assert "A9 new commit in R/tasks" test "$(git -C "$D/tasks" log -1 --format=%s)" = "sync: $today"
+assert "A9 pushed" test "$(git -C "$TMP/rem/a9.git" rev-parse main)" = "$(git -C "$D/tasks" rev-parse HEAD)"
+
+# --- an empty <dir> is a missing folder, not the default
+E="$TMP/R10"; mkdir -p "$E/scripts"; cp "$S" "$E/scripts/tasks-sync.sh"
+mk e10; mv "$TMP/t/e10" "$E/tasks"; echo c > "$E/tasks/new.txt"; before="$(count "$E/tasks")"
+run "$E/scripts/tasks-sync.sh" ""
+assert "empty folder: exit 1" test "$RC" = 1
+assert "empty folder: message" test "$ERR" = "tasks-sync: no folder "
+assert "empty folder: no new commit in tasks/" test "$(count "$E/tasks")" = "$before"
+
+# --- A10: arguments
+run "$S" --help
+assert "A10 help exit 0" test "$RC" = 0
+assert_contains "A10 help --install" "$OUT" "--install"
+assert_contains "A10 help --uninstall" "$OUT" "--uninstall"
+assert_contains "A10 help exit codes" "$OUT" "Exit codes: 0 success, 1 failure, 2 unknown argument"
+assert_contains "A10 help default folder" "$OUT" "defaults to the tasks/ folder"
+assert_contains "A10 help README" "$OUT" "Back up tasks/ to a private repo"
+run "$S" -h
+assert "A10 -h exit 0" test "$RC" = 0
+run "$S" --bogus
+assert "A10 bogus exit 2" test "$RC" = 2
+assert_contains "A10 bogus message" "$ERR" "tasks-sync: unknown argument: --bogus"
+run "$S" "$TMP/t/a3" "$TMP/t/a1"
+assert "A10 second folder exit 2" test "$RC" = 2
+assert_contains "A10 second folder message" "$ERR" "tasks-sync: unknown argument: $TMP/t/a1"
+run "$S" --uninstall "$TMP/t/a3"
+assert "A10 uninstall with folder exit 2" test "$RC" = 2
+run "$S" "$TMP/t/a3" --uninstall
+assert "A10 folder before --uninstall exit 2" test "$RC" = 2
+# a branch whose upstream has another name: pushed to the upstream's branch
+mk a10b; git -C "$TMP/t/a10b" checkout -q -b work; git -C "$TMP/t/a10b" push -q -u origin work:other 2>/dev/null
+echo c > "$TMP/t/a10b/new.txt"
+run "$S" "$TMP/t/a10b"
+assert "A10 other-named upstream exit 0" test "$RC" = 0
+assert_contains "A10 other-named upstream pushed" "$OUT" "pushed 1 commit(s) to origin/other"
+assert "A10 other-named upstream remote equals HEAD" test "$(git -C "$TMP/rem/a10b.git" rev-parse other)" = "$(git -C "$TMP/t/a10b" rev-parse HEAD)"
+
+# --- A11, A12: --install
+mk i1
+: > "$SCLOG"
+( cd "$TMP/t" && bash "$S" --install i1 >"$TMP/out" 2>"$TMP/err" ); RC=$?; OUT="$(cat "$TMP/out")"; ERR="$(cat "$TMP/err")"
+real="$(readlink -f "$S")"; abs="$(cd "$TMP/t/i1" && pwd -P)"
+assert "A11 install exit 0" test "$RC" = 0
+assert "A11 service Type" grep -qx 'Type=oneshot' "$UD/clauderaptor-tasks-sync.service"
+assert "A11 service timeout" grep -qx 'TimeoutStartSec=10min' "$UD/clauderaptor-tasks-sync.service"
+assert "A11 service ExecStart" grep -qxF "ExecStart=\"$real\" \"$abs\"" "$UD/clauderaptor-tasks-sync.service"
+assert "A11 timer OnCalendar" grep -qx 'OnCalendar=daily' "$UD/clauderaptor-tasks-sync.timer"
+assert "A11 timer Persistent" grep -qx 'Persistent=true' "$UD/clauderaptor-tasks-sync.timer"
+assert "A11 timer WantedBy" grep -qx 'WantedBy=timers.target' "$UD/clauderaptor-tasks-sync.timer"
+assert "A12 stub log" test "$(cat "$SCLOG")" = "--user daemon-reload
+--user enable --now clauderaptor-tasks-sync.timer"
+assert_contains "A12 names service" "$OUT" "$UD/clauderaptor-tasks-sync.service"
+assert_contains "A12 names timer" "$OUT" "$UD/clauderaptor-tasks-sync.timer"
+assert_contains "A12 journalctl hint" "$OUT" "journalctl --user -u clauderaptor-tasks-sync"
+sum1="$(cat "$UD"/*)"
+run "$S" --install "$TMP/t/i1"
+assert "A11 second install exit 0" test "$RC" = 0
+assert "A11 second install same files" test "$(cat "$UD"/*)" = "$sum1"
+assert "A11 only two files" test "$(find "$UD" -type f | wc -l)" = 2
+# XDG_CONFIG_HOME unset: files land in $HOME/.config/systemd/user
+( unset XDG_CONFIG_HOME; bash "$S" --install "$TMP/t/i1" >/dev/null 2>&1 ); RC=$?
+assert "A11 no XDG exit 0" test "$RC" = 0
+assert "A11 no XDG service in HOME" test -f "$HOME/.config/systemd/user/clauderaptor-tasks-sync.service"
+assert "A11 no XDG timer in HOME" test -f "$HOME/.config/systemd/user/clauderaptor-tasks-sync.timer"
+# No <dir>: A9's copy writes its tasks folder
+run "$D/scripts/tasks-sync.sh" --install
+assert "A11 default dir exit 0" test "$RC" = 0
+assert "A11 default dir ExecStart" grep -qxF "ExecStart=\"$(readlink -f "$D/scripts/tasks-sync.sh")\" \"$(cd "$D/tasks" && pwd -P)\"" "$UD/clauderaptor-tasks-sync.service"
+# ExecStart is the script's absolute real path, also when run by a relative path or through a symlink
+mkdir -p "$TMP/RP/scripts"; cp "$S" "$TMP/RP/scripts/tasks-sync.sh"; ln -s "$TMP/RP/scripts/tasks-sync.sh" "$TMP/lnk.sh"
+( cd "$TMP/RP" && bash scripts/tasks-sync.sh --install "$TMP/t/i1" >/dev/null 2>&1 ); RC=$?
+assert "A11 relative script path exit 0" test "$RC" = 0
+assert "A11 relative script path: absolute ExecStart" grep -qxF "ExecStart=\"$TMP/RP/scripts/tasks-sync.sh\" \"$(cd "$TMP/t/i1" && pwd -P)\"" "$UD/clauderaptor-tasks-sync.service"
+rm "$UD/clauderaptor-tasks-sync.service"
+run "$TMP/lnk.sh" --install "$TMP/t/i1"
+assert "A11 symlinked script exit 0" test "$RC" = 0
+assert "A11 symlinked script: real ExecStart" grep -qxF "ExecStart=\"$TMP/RP/scripts/tasks-sync.sh\" \"$(cd "$TMP/t/i1" && pwd -P)\"" "$UD/clauderaptor-tasks-sync.service"
+
+# a script path and a folder with a space and a %: quoted, % doubled
+mkdir -p "$TMP/my code%/scripts"; cp "$S" "$TMP/my code%/scripts/tasks-sync.sh"; mk "my tasks%1"
+run "$TMP/my code%/scripts/tasks-sync.sh" --install "$TMP/t/my tasks%1"
+assert "A11 space and %: exit 0" test "$RC" = 0
+assert "A11 space and %: exact ExecStart" grep -qxF "ExecStart=\"$TMP/my code%%/scripts/tasks-sync.sh\" \"$TMP/t/my tasks%%1\"" "$UD/clauderaptor-tasks-sync.service"
+assert "A11 space and %: still two files" test "$(find "$UD" -type f | wc -l)" = 2
+# a $ in the script path stays single; a folder with $, " and \ gets them escaped ($ doubled)
+# shellcheck disable=SC2016
+mkdir -p "$TMP/sd\$x/scripts"; cp "$S" "$TMP/sd\$x/scripts/tasks-sync.sh"
+# shellcheck disable=SC2016
+mk 'd$q"b\s'
+# shellcheck disable=SC2016
+run "$TMP/sd\$x/scripts/tasks-sync.sh" --install "$TMP/t/"'d$q"b\s'
+assert "A11 \$ \" in folder: exit 0" test "$RC" = 0
+# shellcheck disable=SC2016
+assert "A11 \$ \" in folder: exact ExecStart" grep -qxF 'ExecStart="'"$TMP"'/sd$x/scripts/tasks-sync.sh" "'"$TMP"'/t/d$$q\"b\\s"' "$UD/clauderaptor-tasks-sync.service"
+if command -v systemd-analyze >/dev/null 2>&1; then   # extra check, not required
+  systemd-analyze --user verify "$UD/clauderaptor-tasks-sync.service" >/dev/null 2>&1 || echo "  note: systemd-analyze verify complained (not a test)"
+fi
+
+# --- A14: --uninstall (after the install above)
+: > "$SCLOG"
+run "$U" --uninstall
+assert "A14 exit 0" test "$RC" = 0
+assert "A14 stub log" test "$(cat "$SCLOG")" = "--user disable --now clauderaptor-tasks-sync.timer
+--user daemon-reload"
+assert "A14 service removed" test ! -e "$UD/clauderaptor-tasks-sync.service"
+assert "A14 timer removed" test ! -e "$UD/clauderaptor-tasks-sync.timer"
+assert_contains "A14 removed service" "$OUT" "removed: $UD/clauderaptor-tasks-sync.service"
+assert_contains "A14 removed timer" "$OUT" "removed: $UD/clauderaptor-tasks-sync.timer"
+: > "$SCLOG"
+run "$U" --uninstall
+assert "A14 second exit 0" test "$RC" = 0
+assert_contains "A14 second says not installed" "$OUT" "not installed"
+assert "A14 second calls no systemctl" test ! -s "$SCLOG"
+
+# --- A13: --install on a refused folder writes nothing
+rm -rf "$UD" "$HOME/.config"; : > "$SCLOG"
+run "$S" --install "$TMP/plain"
+assert "A13 exit 1" test "$RC" = 1
+assert_contains "A13 message" "$ERR" "tasks-sync: $TMP/plain is not the top of its own git repo; nothing committed"
+assert "A13 no unit files" test ! -e "$UD"
+assert "A13 stub log empty" test ! -s "$SCLOG"
+
+# --- A14: a partial install (one unit file gone) is still uninstalled
+for gone in service timer; do
+  run "$S" --install "$TMP/t/i1"; rm "$UD/clauderaptor-tasks-sync.$gone"
+  [ "$gone" = service ] && left=timer || left=service
+  : > "$SCLOG"
+  run "$U" --uninstall
+  assert "A14 partial ($gone gone): exit 0" test "$RC" = 0
+  assert "A14 partial ($gone gone): removes the other" test "$OUT" = "removed: $UD/clauderaptor-tasks-sync.$left"
+  assert "A14 partial ($gone gone): other file removed" test ! -e "$UD/clauderaptor-tasks-sync.$left"
+  if [ "$gone" = timer ]; then want="--user daemon-reload"; else want="--user disable --now clauderaptor-tasks-sync.timer
+--user daemon-reload"; fi   # no disable --now for a timer unit file that is gone (systemd fails it)
+  assert "A14 partial ($gone gone): systemctl calls" test "$(cat "$SCLOG")" = "$want"
+done
+
+# --- the unit folder cannot be created
+echo x > "$TMP/xfile"; : > "$SCLOG"
+XDG_CONFIG_HOME="$TMP/xfile" run "$S" --install "$TMP/t/i1"
+assert "cannot create: exit 1" test "$RC" = 1
+assert "cannot create: message" test "$ERR" = "tasks-sync: cannot create $TMP/xfile/systemd/user"
+assert "cannot create: no systemctl calls" test ! -s "$SCLOG"
+
+# --- A13: --install on a branch with no upstream writes nothing, with the message of a run
+mk n13; git -C "$TMP/t/n13" checkout -q -b feature; rm -rf "$UD"; : > "$SCLOG"
+run "$S" --install "$TMP/t/n13"
+assert "A13 no upstream: exit 1" test "$RC" = 1
+assert "A13 no upstream: message" test "$ERR" = "tasks-sync: feature has no upstream: run git -C $TMP/t/n13 push -u origin feature once; nothing committed"
+assert "A13 no upstream: no unit files" test ! -e "$UD"
+assert "A13 no upstream: stub log empty" test ! -s "$SCLOG"
+
+# --- A15: failing systemctl
+: > "$SCLOG"
+SC_FAIL=1 run "$S" --install "$TMP/t/i1"
+assert "A15 install exit 1" test "$RC" = 1
+assert_contains "A15 install message" "$ERR" "tasks-sync: systemctl --user daemon-reload failed: Failed to connect to bus"
+assert "A15 install: one stderr line" test "$(printf '%s\n' "$ERR" | wc -l)" = 1
+run "$S" --install "$TMP/t/i1"   # files for the uninstall
+SC_FAIL=1 run "$U" --uninstall
+assert "A15 uninstall exit 1" test "$RC" = 1
+assert_contains "A15 uninstall message" "$ERR" "tasks-sync: systemctl --user disable --now clauderaptor-tasks-sync.timer failed: Failed to connect to bus"
+assert "A15 uninstall keeps files on failure" test -e "$UD/clauderaptor-tasks-sync.timer"
+# a later call failing: install's enable --now, uninstall's last daemon-reload
+rm -rf "$UD"
+SC_FAIL_ON=enable run "$S" --install "$TMP/t/i1"
+assert "A15 enable fails: exit 1" test "$RC" = 1
+assert_contains "A15 enable fails: message" "$ERR" "tasks-sync: systemctl --user enable --now clauderaptor-tasks-sync.timer failed: Failed to connect to bus"
+run "$S" --install "$TMP/t/i1"
+SC_FAIL_ON=daemon-reload run "$U" --uninstall
+assert "A15 last daemon-reload fails: exit 1" test "$RC" = 1
+assert_contains "A15 last daemon-reload fails: message" "$ERR" "tasks-sync: systemctl --user daemon-reload failed: Failed to connect to bus"
+assert "A15 last daemon-reload fails: files were removed" test ! -e "$UD/clauderaptor-tasks-sync.timer"
+
+# --- A17: the README documents it
+for pat in '### Back up tasks/ to a private repo' 'tasks-sync.sh --install' 'tasks-sync.sh --uninstall' 'gh repo create' \
+           'list-timers clauderaptor-tasks-sync' 'journalctl --user -u clauderaptor-tasks-sync' 'has no upstream'; do
+  assert "A17 README has: $pat" grep -qF -e "$pat" "$ROOT/README.md"
+done
+assert "A17 tasks bullet links to the subsection" grep -q 'Clone repos you work on.*(#back-up-tasks-to-a-private-repo)' "$ROOT/README.md"
+
+finish

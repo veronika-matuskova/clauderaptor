@@ -93,6 +93,39 @@ for n in a4 a4b; do
   assert "A4 $n remote equals HEAD" test "$(git -C "$TMP/rem/$n.git" rev-parse main)" = "$(git -C "$TMP/t/$n" rev-parse HEAD)"
 done
 
+# --- upstream on a remote that is not origin: only that remote moves
+mk r3; git init -q --bare -b main "$TMP/rem/bk3.git"; git -C "$TMP/t/r3" remote add backup "$TMP/rem/bk3.git"
+git -C "$TMP/t/r3" push -q -u backup main 2>/dev/null; echo c > "$TMP/t/r3/new.txt"
+origin_before="$(git -C "$TMP/rem/r3.git" rev-parse main)"
+run "$S" "$TMP/t/r3"
+assert "upstream on backup: exit 0" test "$RC" = 0
+assert_contains "upstream on backup: names it" "$OUT" "pushed 1 commit(s) to backup/main"
+assert "upstream on backup: backup equals HEAD" test "$(git -C "$TMP/rem/bk3.git" rev-parse main)" = "$(git -C "$TMP/t/r3" rev-parse HEAD)"
+assert "upstream on backup: origin unchanged" test "$(git -C "$TMP/rem/r3.git" rev-parse main)" = "$origin_before"
+
+# --- A4: a multi-line push error is still one stderr line
+mk a4c; echo change > "$TMP/t/a4c/a.txt"
+printf '#!/bin/sh\necho first line >&2\necho second line >&2\nexit 1\n' > "$TMP/rem/a4c.git/hooks/pre-receive"; chmod +x "$TMP/rem/a4c.git/hooks/pre-receive"
+run "$S" "$TMP/t/a4c"
+assert "A4 multi-line: exit 1" test "$RC" = 1
+assert "A4 multi-line: exactly one stderr line" test "$(printf '%s\n' "$ERR" | wc -l)" = 1
+assert_contains "A4 multi-line: first line in it" "$ERR" "first line"
+assert_contains "A4 multi-line: second line in it" "$ERR" "second line"
+
+# --- A7: the whole no-upstream message in each fallback
+mk d7; git -C "$TMP/t/d7" checkout -q --detach
+run "$S" "$TMP/t/d7"
+assert "A7 detached: exit 1" test "$RC" = 1
+assert "A7 detached: message" test "$ERR" = "tasks-sync: HEAD has no upstream: run git -C $TMP/t/d7 push -u origin HEAD once; nothing committed"
+git init -q -b main "$TMP/t/n7"; echo x > "$TMP/t/n7/f"; git -C "$TMP/t/n7" add -A; git -C "$TMP/t/n7" commit -q -m init
+run "$S" "$TMP/t/n7"
+assert "A7 no remote: exit 1" test "$RC" = 1
+assert "A7 no remote: message" test "$ERR" = "tasks-sync: main has no upstream: run git -C $TMP/t/n7 push -u origin main once; nothing committed"
+mk b7; git -C "$TMP/t/b7" remote rename origin backup >/dev/null 2>&1; git -C "$TMP/t/b7" branch -q --unset-upstream
+run "$S" "$TMP/t/b7"
+assert "A7 only backup remote: exit 1" test "$RC" = 1
+assert "A7 only backup remote: message" test "$ERR" = "tasks-sync: main has no upstream: run git -C $TMP/t/b7 push -u backup main once; nothing committed"
+
 # --- A5: not the top of its own repo, or missing
 mkdir -p "$TMP/plain"; echo x > "$TMP/plain/f"
 mk outer; mkdir -p "$TMP/t/outer/sub"; echo y > "$TMP/t/outer/sub/f"
@@ -137,6 +170,17 @@ assert "A6b C status unchanged" test "$(git -C "$TMP/C6" status --porcelain)" = 
 mk other; echo c > "$TMP/t/other/new.txt"
 run "$R/scripts/tasks-sync.sh" "$TMP/t/other"
 assert "A6b other remote syncs" test "$RC" = 0
+# the matching URL is a non-origin remote on the script's side, or a non-first remote on the target's side
+git init -q --bare -b main "$TMP/rem/E6.git"; git -C "$R" remote add extra "$TMP/rem/E6.git"
+mk c4a; git -C "$TMP/t/c4a" remote set-url origin "$TMP/rem/E6.git"; echo c > "$TMP/t/c4a/new.txt"
+run "$R/scripts/tasks-sync.sh" "$TMP/t/c4a"
+assert "A6b script's second remote: exit 1" test "$RC" = 1
+assert_contains "A6b script's second remote: message" "$ERR" "tasks-sync: $TMP/t/c4a is a clone of the repo this script is in (remote $TMP/rem/E6.git); nothing committed"
+mk c4b; git -C "$TMP/t/c4b" remote add mirror "$TMP/rem/O6.git"; echo c > "$TMP/t/c4b/new.txt"
+run "$R/scripts/tasks-sync.sh" "$TMP/t/c4b"
+assert "A6b target's second remote: exit 1" test "$RC" = 1
+assert_contains "A6b target's second remote: message" "$ERR" "tasks-sync: $TMP/t/c4b is a clone of the repo this script is in (remote $TMP/rem/O6.git); nothing committed"
+assert "A6b second remotes: no commit" test "$(count "$TMP/t/c4a")$(count "$TMP/t/c4b")" = 11
 
 # --- A7: no upstream, refused before staging
 mk a7; git -C "$TMP/t/a7" checkout -q -b feature; echo c > "$TMP/t/a7/new.txt"
@@ -163,6 +207,7 @@ assert "A8 commit: remote unchanged" test "$(git -C "$TMP/rem/a8b.git" rev-parse
 
 # --- A9: no <dir>: tasks/ next to the script's checkout (a copy in a folder that is not a git repo)
 D="$TMP/R9"; mkdir -p "$D/scripts"; cp "$S" "$D/scripts/tasks-sync.sh"
+U="$D/scripts/tasks-sync.sh"
 mk a9; mv "$TMP/t/a9" "$D/tasks"; echo c > "$D/tasks/new.txt"
 run "$D/scripts/tasks-sync.sh"
 assert "A9 exit 0" test "$RC" = 0
@@ -228,10 +273,19 @@ assert "A11 no XDG timer in HOME" test -f "$HOME/.config/systemd/user/clauderapt
 run "$D/scripts/tasks-sync.sh" --install
 assert "A11 default dir exit 0" test "$RC" = 0
 assert "A11 default dir ExecStart" grep -qxF "ExecStart=$(readlink -f "$D/scripts/tasks-sync.sh") $(cd "$D/tasks" && pwd -P)" "$UD/clauderaptor-tasks-sync.service"
+# ExecStart is the script's absolute real path, also when run by a relative path or through a symlink
+mkdir -p "$TMP/RP/scripts"; cp "$S" "$TMP/RP/scripts/tasks-sync.sh"; ln -s "$TMP/RP/scripts/tasks-sync.sh" "$TMP/lnk.sh"
+( cd "$TMP/RP" && bash scripts/tasks-sync.sh --install "$TMP/t/i1" >/dev/null 2>&1 ); RC=$?
+assert "A11 relative script path exit 0" test "$RC" = 0
+assert "A11 relative script path: absolute ExecStart" grep -qxF "ExecStart=$TMP/RP/scripts/tasks-sync.sh $(cd "$TMP/t/i1" && pwd -P)" "$UD/clauderaptor-tasks-sync.service"
+rm "$UD/clauderaptor-tasks-sync.service"
+run "$TMP/lnk.sh" --install "$TMP/t/i1"
+assert "A11 symlinked script exit 0" test "$RC" = 0
+assert "A11 symlinked script: real ExecStart" grep -qxF "ExecStart=$TMP/RP/scripts/tasks-sync.sh $(cd "$TMP/t/i1" && pwd -P)" "$UD/clauderaptor-tasks-sync.service"
 
 # --- A14: --uninstall (after the install above)
 : > "$SCLOG"
-run "$S" --uninstall
+run "$U" --uninstall
 assert "A14 exit 0" test "$RC" = 0
 assert "A14 stub log" test "$(cat "$SCLOG")" = "--user disable --now clauderaptor-tasks-sync.timer
 --user daemon-reload"
@@ -240,7 +294,7 @@ assert "A14 timer removed" test ! -e "$UD/clauderaptor-tasks-sync.timer"
 assert_contains "A14 removed service" "$OUT" "removed: $UD/clauderaptor-tasks-sync.service"
 assert_contains "A14 removed timer" "$OUT" "removed: $UD/clauderaptor-tasks-sync.timer"
 : > "$SCLOG"
-run "$S" --uninstall
+run "$U" --uninstall
 assert "A14 second exit 0" test "$RC" = 0
 assert_contains "A14 second says not installed" "$OUT" "not installed"
 assert "A14 second calls no systemctl" test ! -s "$SCLOG"
@@ -253,13 +307,33 @@ assert_contains "A13 message" "$ERR" "tasks-sync: $TMP/plain is not the top of i
 assert "A13 no unit files" test ! -e "$UD"
 assert "A13 stub log empty" test ! -s "$SCLOG"
 
+# --- A14: a partial install (one unit file gone) is still uninstalled
+for gone in service timer; do
+  run "$S" --install "$TMP/t/i1"; rm "$UD/clauderaptor-tasks-sync.$gone"
+  [ "$gone" = service ] && left=timer || left=service
+  : > "$SCLOG"
+  run "$U" --uninstall
+  assert "A14 partial ($gone gone): exit 0" test "$RC" = 0
+  assert "A14 partial ($gone gone): removes the other" test "$OUT" = "removed: $UD/clauderaptor-tasks-sync.$left"
+  assert "A14 partial ($gone gone): other file removed" test ! -e "$UD/clauderaptor-tasks-sync.$left"
+  assert "A14 partial ($gone gone): systemctl calls" test "$(cat "$SCLOG")" = "--user disable --now clauderaptor-tasks-sync.timer
+--user daemon-reload"
+done
+
+# --- the unit folder cannot be created
+echo x > "$TMP/xfile"; : > "$SCLOG"
+XDG_CONFIG_HOME="$TMP/xfile" run "$S" --install "$TMP/t/i1"
+assert "cannot create: exit 1" test "$RC" = 1
+assert "cannot create: message" test "$ERR" = "tasks-sync: cannot create $TMP/xfile/systemd/user"
+assert "cannot create: no systemctl calls" test ! -s "$SCLOG"
+
 # --- A15: failing systemctl
 : > "$SCLOG"
 SC_FAIL=1 run "$S" --install "$TMP/t/i1"
 assert "A15 install exit 1" test "$RC" = 1
 assert_contains "A15 install message" "$ERR" "tasks-sync: systemctl --user daemon-reload failed: Failed to connect to bus"
 run "$S" --install "$TMP/t/i1"   # files for the uninstall
-SC_FAIL=1 run "$S" --uninstall
+SC_FAIL=1 run "$U" --uninstall
 assert "A15 uninstall exit 1" test "$RC" = 1
 assert_contains "A15 uninstall message" "$ERR" "tasks-sync: systemctl --user disable --now clauderaptor-tasks-sync.timer failed: Failed to connect to bus"
 assert "A15 uninstall keeps files on failure" test -e "$UD/clauderaptor-tasks-sync.timer"

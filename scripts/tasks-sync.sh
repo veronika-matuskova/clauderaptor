@@ -101,7 +101,7 @@ do_sync() {
 
 do_install() {
   check_dir
-  mkdir -p "$UNIT_DIR" || die "cannot create $UNIT_DIR"
+  mkdir -p "$UNIT_DIR" 2>/dev/null || die "cannot create $UNIT_DIR"
   cat > "$SERVICE" <<UNITEOF
 [Unit]
 Description=Commit and push the private tasks repo

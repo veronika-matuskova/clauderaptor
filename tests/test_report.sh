@@ -716,46 +716,110 @@ INSERT INTO findings (review_id, n, sev_norm, ruling, source) VALUES ('j2', 1, '
  ('j2', 2, 'blocker', 'confirmed', 'tests'), ('j2', 3, 'blocker', 'rejected', 'code');
 INSERT INTO milestones (name, repo, sha, ts, note) VALUES
  ('<script>alert(9)</script>', 'app', 'abcdef1234567890', '2026-11-10T12:00:00.000Z', 'what <i>x</i> changed'),
- ('later', 'app', '1234567abc', NULL, 'not merged yet');"
+ ('later', '<b>m</b>', '1234567abc', NULL, 'not merged yet');"
 # msec <html file>: the visible text of the Before and after section, and nothing else
 msec() { python3 -I -B -c 'import html, re, sys
 s = re.search(r"<section id=\"milestones\".*?</section>", open(sys.argv[1]).read(), flags=re.S).group(0)
 print(html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", s))).strip())' "$1"; }
-# subs <html file>: how many <p class="sub"> the Before and after section has (its intro and the notes)
-subs() { python3 -I -B -c 'import re, sys
+# grid <html file> [repo|-] [marks]: a table of the section as lines "cell | cell | ...", its header first; the
+# All repos table (the first), or a repo's (the folded one under its name). The marks' arrows are left out unless
+# the third argument is "marks".
+grid() { python3 -I -B -c 'import html, re, sys
 s = re.search(r"<section id=\"milestones\".*?</section>", open(sys.argv[1]).read(), flags=re.S).group(0)
-print(s.count("<p class=\"sub\">"))' "$1"; }
-# heads <html file>: the Before and after section's table headings (a repo's name, or All repos), in order
-heads() { python3 -I -B -c 'import html, re, sys
+repo = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] != "-" else None
+if repo:
+    m = re.search(r"<details><summary>" + re.escape(html.escape(repo)) + r"</summary>(<table>.*?</table>)", s, flags=re.S)
+else:
+    m = re.search(r"<table>.*?</table>", s, flags=re.S)
+t = m.group(m.lastindex or 0)
+txt = lambda c: html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", c))).strip()
+for row in re.findall(r"<tr>(.*?)</tr>", t, flags=re.S):
+    cells = re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", row, flags=re.S)
+    if not (len(sys.argv) > 3 and sys.argv[3] == "marks"):
+        cells = [re.sub(r"<span class=\"chg.*?</span>", "", c) for c in cells]
+    print(" | ".join(txt(c) for c in cells))' "$@"; }
+# cellh <html file> <body row 0-5> <period column 0-n>: the HTML of a cell of the All repos table
+cellh() { python3 -I -B -c 'import re, sys
 s = re.search(r"<section id=\"milestones\".*?</section>", open(sys.argv[1]).read(), flags=re.S).group(0)
-print(" | ".join(html.unescape(h) for h in re.findall(r"<h4>(.*?)</h4>", s)))' "$1"; }
+t = re.search(r"<table>.*?</table>", s, flags=re.S).group(0)
+row = re.findall(r"<tr>(.*?)</tr>", t, flags=re.S)[int(sys.argv[2]) + 1]
+print(re.findall(r"<td[^>]*>(.*?)</td>", row, flags=re.S)[int(sys.argv[3]) + 1])' "$@"; }
+# repos <html file>: the names of the folded repo tables of the section, in order
+repos() { python3 -I -B -c 'import html, re, sys
+s = re.search(r"<section id=\"milestones\".*?</section>", open(sys.argv[1]).read(), flags=re.S).group(0)
+print(" ".join(html.unescape(r) for r in re.findall(r"<details><summary>([^<]*)</summary><table>", s)))' "$1"; }
+# notes <html file>: how many milestones in the list have a note
+notes() { grep -o '<summary>Note</summary>' "$1" | wc -l; }
 out="$(report --db "$MS" --out "$TMP/o/ms.html")"; rc=$?
 assert "milestones: exits 0" test "$rc" -eq 0
-MT="$(msec "$(qs "$TMP/o/ms.html")")"; MH="$(cat "$(qs "$TMP/o/ms.html")")"
-assert_contains "fair A15: the intro says per repo, All repos and what first-pass yield counts" "$MT" \
-  "Before and after A milestone (apps/stats/milestones.json) is a commit on a repo's main. A branch counts by when its first round started, a review by its branch's first round (or its own time, without a job). Each repo with data on either side has its own table (a review's repo, else its branch's); All repos sums them, with the reviews that have no repo. First-pass yield: of the branches whose first round has finished, the share whose first round merged (or ended ready), so a failed first round is not first-pass even when a later round merges. Before: from the previous milestone (or the start); after: to the next one (or now)."
-assert_contains "A7: the milestone, its repo, short commit and time; note A7: its note after them, before the tables" "$MT" \
-  "<script>alert(9)</script> app abcdef1, 2026-11-10 12:00 what <i>x</i> changed app Before After"
-assert "fair A5, A8: a table per repo, by name, then All repos; none for trA, which has no repo" \
-  test "$(heads "$(qs "$TMP/o/ms.html")")" = "app | tool | All repos"
+MF="$(qs "$TMP/o/ms.html")"; MT="$(msec "$MF")"; MH="$(cat "$MF")"; MG="$(grid "$MF")"
+assert "A1, A3: the columns, oldest to newest: Start, then the milestone's name and date; none for the one not on main yet" \
+  test "$(echo "$MG" | head -1)" = "All repos | Start | <script>alert(9)</script> 2026-11-10 12:00"
+assert "A3: 2 period columns plus the label column" test "$(echo "$MG" | head -1 | awk -F' [|] ' '{print NF}')" -eq 3
+assert_contains "A3: a milestone not on main yet is listed as such, with its note folded" "$MT" "later <b>m</b> 1234567 not on main yet Note not merged yet"
+# The list is the <ul> of the milestones section: a hostile repo name shows escaped, and the raw tag is not there.
+MLIST="$(python3 -I -B -c 'import re, sys
+s = re.search(r"<section id=\"milestones\".*?</section>", open(sys.argv[1]).read(), flags=re.S).group(0)
+print(s[s.index("<h3>Milestones</h3>"):])' "$MF")"
+assert_contains "A10: the list escapes a milestone's repo name" "$MLIST" "&lt;b&gt;m&lt;/b&gt;"
+assert_not_contains "A10: the raw tag of a milestone's repo name is not in the list" "$MLIST" "<b>m</b>"
+assert_contains "A10: the milestone, its repo, short commit and time, then its note" "$MT" \
+  "<script>alert(9)</script> app abcdef1, 2026-11-10 12:00 Note what <i>x</i> changed"
+assert "A5: the six rows have the plain names, in order" test "$(echo "$MG" | tail -n +2 | awk -F' [|] ' '{print $1}')" = "Weak tests found per test review (mutation findings)
+Mutants the tests missed
+Test-review findings the judge kept
+Code-review findings the judge kept
+Branches through on the first try
+Share of test-review findings that are mutations"
+assert "A8: the repos with a counted row follow in name order (none for trA, which has no repo)" \
+  test "$(repos "$MF")" = "app tool"
+assert "A8: the All repos table comes first, before any repo's table" \
+  test "$(python3 -I -B -c 'import sys; s = open(sys.argv[1]).read(); print(s.index("<th>All repos</th>") < s.index("<details><summary>app</summary>"))' "$MF")" = True
+assert "A8: the repo tables are closed (no open attribute): its summary is the name" \
+  test "$(grep -c '<details open><summary>app' "$MF")" -eq 0
 # app: before b1, b3 and b7 (by their failed round 1) and tr6 (b3's cycle); after b2 and j2 (of b2).
-assert_contains "fair A5: app's own table" "$MT" \
-  "app Before After Mutation findings per test review not enough data (n=1) not enough data (n=0) Surviving mutations, of those the test review tried not enough data (n=0) not enough data (n=0) Judge confirms: test-review findings not enough data (n=0) not enough data (n=2) Judge confirms: code-review findings not enough data (n=0) not enough data (n=1) First-pass yield not enough data (n=3) not enough data (n=1) Mutation share of finding kinds (test reviews) not enough data (n=2) not enough data (n=0) tool Before After"
+APPG="$(grid "$MF" app)"
+assert_contains "A2: app's own table: the period before is the old Before, the next the old After" "$APPG" \
+  "Weak tests found per test review (mutation findings) | – n=1 | – n=0
+Mutants the tests missed | – n=0 | – n=0
+Test-review findings the judge kept | – n=0 | – n=2
+Code-review findings the judge kept | – n=0 | – n=1
+Branches through on the first try | – n=3 | – n=1
+Share of test-review findings that are mutations | – n=2 | – n=0"
 # tool: b4, b5, b6 and b6's reviews (tr1-tr5, j1; reviews.repo is empty: their job's repo), all before.
-assert_contains "fair A5: tool's own table, a review's repo from its job" "$MT" \
-  "tool Before After Mutation findings per test review 3.0 (n=5) not enough data (n=0) Surviving mutations, of those the test review tried not enough data (n=0) not enough data (n=0) Judge confirms: test-review findings 50% (n=6) not enough data (n=0) Judge confirms: code-review findings 20% (n=5) not enough data (n=0) First-pass yield not enough data (n=3) not enough data (n=0) Mutation share of finding kinds (test reviews) 75% (n=20) not enough data (n=0) All repos Before After"
+assert_contains "A2: tool's own table, a review's repo from its job" "$(grid "$MF" tool)" \
+  "Weak tests found per test review (mutation findings) | 3.0 n=5 | – n=0
+Mutants the tests missed | – n=0 | – n=0
+Test-review findings the judge kept | 50% n=6 | – n=0
+Code-review findings the judge kept | 20% n=5 | – n=0
+Branches through on the first try | – n=3 | – n=0
+Share of test-review findings that are mutations | 75% n=20 | – n=0"
 # All repos: before 17 mutation of 22 categorised findings in 6 test reviews, first-pass b1, b4, b5, b6 of 6
 # (b3, b7 not); after trA (no repo: only here, 2 mutation of 3) and b2.
-assert_contains "fair A7, A8, A12: All repos, its six rows in order, the mutation share last; trA only here" "$MT" \
-  "All repos Before After Mutation findings per test review 2.8 (n=6) not enough data (n=1) Surviving mutations, of those the test review tried not enough data (n=0) not enough data (n=0) Judge confirms: test-review findings 50% (n=6) not enough data (n=2) Judge confirms: code-review findings 20% (n=5) not enough data (n=1) First-pass yield 67% (n=6) not enough data (n=1) Mutation share of finding kinds (test reviews) 77% (n=22) not enough data (n=3) later"
-assert_contains "A9: a milestone not on main yet; note A9: with its note" "$MT" "later app 1234567 not merged yet not on main yet"
-assert_contains "the section comes after Review value" "$(grep -o '<section id="[a-z-]*"' "$(qs "$TMP/o/ms.html")" | tr '\n' ' ')" \
-  '<section id="review-value" <section id="milestones" <section id="tokens"'
+assert_contains "A2: All repos, its six rows in order, trA only here" "$MG" \
+  "Weak tests found per test review (mutation findings) | 2.8 n=6 | – n=1
+Mutants the tests missed | – n=0 | – n=0
+Test-review findings the judge kept | 50% n=6 | – n=2
+Code-review findings the judge kept | 20% n=5 | – n=1
+Branches through on the first try | 67% n=6 | – n=1
+Share of test-review findings that are mutations | 77% n=22 | – n=3"
+assert "A9: no text between the section's title and its first table" \
+  test "$(echo "$MT" | cut -c1-30)" = "Before and after All repos Sta"
+# A9: the definitions come under the last table, short, and before the milestone list
+assert_contains "A9: the definitions: how the periods are cut, then a line per row" "$MT" \
+  "Each column is a period between two milestones (a commit on a repo's main, from apps/stats/milestones.json): it runs from the milestone in its heading to the next one, or to now. A branch counts in the period its first round started in, a review in its branch's, or by its own time without a branch; a start at a milestone's time is in the period it opens. Weak tests found per test review (mutation findings): Mutation findings per test review, over the test reviews counted in the period. Mutants the tests missed: Of the mutants the test reviews tried, the share that survived (over the test reviews that report counts; \"no mutants tried\" when they tried none). Test-review findings the judge kept: Of the judge's rulings on test-review findings, the share it confirmed. Code-review findings the judge kept: Of the judge's rulings on code-review findings, the share it confirmed. Branches through on the first try: Of the branches whose first round has finished, the share whose first round merged (or ended ready): a failed first round is not first-pass even when a later round merges. Share of test-review findings that are mutations: Of the test reviews' findings with a category, the share of kind mutation. Milestones"
+assert "A9: the definitions come after the last table and before the milestone list" test "$(python3 -I -B -c 'import sys
+s = open(sys.argv[1]).read(); a = s.index("<section id=\"milestones\""); s = s[a:s.index("</section>", a)]
+print(s.rindex("</table>") < s.index("Each column is a period") < s.index("<h3>Milestones</h3>"))' "$MF")" = True
+assert_not_contains "A6: the visible text never says not enough data (it is a tooltip)" "$MT" "not enough data"
 assert_not_contains "A10: the name's tag is escaped" "$MH" "<script>alert(9)"
 assert_contains "A10: as text" "$MH" "&lt;script&gt;alert(9)&lt;/script&gt;"
-assert_not_contains "note A8: the note's tag is escaped" "$MH" "<i>x</i>"
-assert_contains "note A8: as text" "$MH" "&lt;i&gt;x&lt;/i&gt;"
-assert "note A10: the intro and one note per milestone with one" test "$(subs "$(qs "$TMP/o/ms.html")")" -eq 3
+assert_not_contains "A10: the note's tag is escaped" "$MH" "<i>x</i>"
+assert_contains "A10: as text" "$MH" "&lt;i&gt;x&lt;/i&gt;"
+assert_contains "A10: the note sits in a closed details" "$MH" '<details><summary>Note</summary><p class="sub">what &lt;i&gt;x&lt;/i&gt; changed</p></details>'
+assert "A10: one note details per milestone with a note" test "$(notes "$MF")" -eq 2
+assert_contains "the section comes after Review value" "$(grep -o '<section id="[a-z-]*"' "$MF" | tr '\n' ' ')" \
+  '<section id="review-value" <section id="milestones" <section id="tokens"'
 # A db whose milestones have no note column (schema 6, not ingested since): the milestones, without notes.
 MN="$TMP/out/msnonote.db"; cp "$MS" "$MN"
 sql "$MN" "ALTER TABLE milestones RENAME TO m7; CREATE TABLE milestones (name TEXT NOT NULL, repo TEXT NOT NULL,
@@ -763,78 +827,213 @@ sql "$MN" "ALTER TABLE milestones RENAME TO m7; CREATE TABLE milestones (name TE
 assert "the copy has no note column" test "$(python3 -I -B -c 'import sqlite3, sys
 print(sqlite3.connect(sys.argv[1]).execute("SELECT COUNT(*) FROM pragma_table_info(\"milestones\") WHERE name = \"note\"").fetchone()[0])' "$MN")" -eq 0
 out="$(report --db "$MN" --out "$TMP/o/msnonote.html")"; rc=$?
-assert "note A11: no note column: exits 0" test "$rc" -eq 0
+assert "A10: no note column: exits 0" test "$rc" -eq 0
 MNT="$(msec "$(qs "$TMP/o/msnonote.html")")"
-assert_contains "note A11: the milestone, without a note" "$MNT" "<script>alert(9)</script> app abcdef1, 2026-11-10 12:00 app Before After"
-assert_contains "note A11: the one not on main yet, without a note" "$MNT" "later app 1234567 not on main yet"
-assert "note A11: no note element" test "$(subs "$(qs "$TMP/o/msnonote.html")")" -eq 1
-# fp <db>: the first-pass yield row of its first milestone's All repos table
-fp() { report --db "$1" --out "$TMP/o/fp.html" >/dev/null
-  msec "$(qs "$TMP/o/fp.html")" | grep -o 'All repos Before After .*' | grep -o 'First-pass yield [^A-Z]*' | head -1; }
-assert_contains "fair A2: b3 and b7 (round 1 failed, round 2 merged) count once each, not first-pass: 4 of 6" \
-  "$(fp "$MS")" "First-pass yield 67% (n=6) not enough data (n=1)"
+assert_contains "A10: the milestones are listed, without notes" "$MNT" \
+  "Milestones <script>alert(9)</script> app abcdef1, 2026-11-10 12:00 later <b>m</b> 1234567 not on main yet"
+assert "A10: no note element" test "$(notes "$(qs "$TMP/o/msnonote.html")")" -eq 0
+# fp <db>: the first-pass row of its All repos table (marks left out)
+fp() { report --db "$1" --out "$TMP/o/fp.html" >/dev/null; grid "$(qs "$TMP/o/fp.html")" | grep '^Branches through'; }
+assert_contains "A2: b3 and b7 (round 1 failed, round 2 merged) count once each, not first-pass: 4 of 6" \
+  "$(fp "$MS")" "Branches through on the first try | 67% n=6 | – n=1"
 # fp_one <outcome as SQL> <started>: fp of the fixture with one more round-1 job (app), and nothing else changed
 fp_one() { cp "$MS" "$TMP/out/fp1.db"; sql "$TMP/out/fp1.db" "INSERT INTO jobs (job_id, repo, branch, round, started, outcome)
  VALUES ('n1', 'app', 'feat/n1', 1, '$2', $1);"; fp "$TMP/out/fp1.db"; }
 AFTER=2026-11-10T13:00:00.000Z BEFORE=2026-11-10T11:00:00.000Z
-assert_contains "fair A1, A3: a round 1 failed after the milestone, no later round: counted (n=2, not 1)" \
-  "$(fp_one "'failed'" "$AFTER")" "First-pass yield 67% (n=6) not enough data (n=2)"
-assert_contains "fair A3: the same job with no outcome yet (queued or running): not counted" \
-  "$(fp_one NULL "$AFTER")" "First-pass yield 67% (n=6) not enough data (n=1)"
-assert_contains "fair A1: a round 1 failed before: counted, not first-pass (4 of 7)" \
-  "$(fp_one "'failed'" "$BEFORE")" "First-pass yield 57% (n=7) not enough data (n=1)"
-assert_contains "fair A3: with no outcome, before: not counted (4 of 6)" "$(fp_one NULL "$BEFORE")" "First-pass yield 67% (n=6) not enough data (n=1)"
-assert_contains "fair A4: a round 1 that ended ready: counted, first-pass (5 of 7)" \
-  "$(fp_one "'ready'" "$BEFORE")" "First-pass yield 71% (n=7) not enough data (n=1)"
-assert_contains "fair: a round 1 escalated: counted, not first-pass (4 of 7)" \
-  "$(fp_one "'escalated'" "$BEFORE")" "First-pass yield 57% (n=7) not enough data (n=1)"
-assert_contains "fair: a round 1 merged: counted, first-pass (5 of 7)" \
-  "$(fp_one "'merged'" "$BEFORE")" "First-pass yield 71% (n=7) not enough data (n=1)"
+assert_contains "A2: a round 1 failed after the milestone, no later round: counted (n=2, not 1)" \
+  "$(fp_one "'failed'" "$AFTER")" "Branches through on the first try | 67% n=6 | – n=2"
+assert_contains "A2: the same job with no outcome yet (queued or running): not counted" \
+  "$(fp_one NULL "$AFTER")" "Branches through on the first try | 67% n=6 | – n=1"
+assert_contains "A2: a round 1 failed before: counted, not first-pass (4 of 7)" \
+  "$(fp_one "'failed'" "$BEFORE")" "Branches through on the first try | 57% n=7 | – n=1"
+assert_contains "A2: with no outcome, before: not counted (4 of 6)" "$(fp_one NULL "$BEFORE")" "Branches through on the first try | 67% n=6 | – n=1"
+assert_contains "A2: a round 1 that ended ready: counted, first-pass (5 of 7)" \
+  "$(fp_one "'ready'" "$BEFORE")" "Branches through on the first try | 71% n=7 | – n=1"
+assert_contains "A2: a round 1 escalated: counted, not first-pass (4 of 7)" \
+  "$(fp_one "'escalated'" "$BEFORE")" "Branches through on the first try | 57% n=7 | – n=1"
+assert_contains "A2: a round 1 merged: counted, first-pass (5 of 7)" \
+  "$(fp_one "'merged'" "$BEFORE")" "Branches through on the first try | 71% n=7 | – n=1"
 cp "$MS" "$TMP/out/ms5.db"; sql "$TMP/out/ms5.db" "UPDATE jobs SET started = '2026-11-10T12:00:00.001Z' WHERE job_id = 'b2';"
-assert_contains "A5: started 1 ms after: still after" "$(fp "$TMP/out/ms5.db")" "First-pass yield 67% (n=6) not enough data (n=1)"
+assert_contains "A2: started 1 ms after the milestone: in the column it opens" "$(fp "$TMP/out/ms5.db")" "Branches through on the first try | 67% n=6 | – n=1"
 sql "$TMP/out/ms5.db" "UPDATE jobs SET started = '2026-11-10T11:59:59.999Z' WHERE job_id = 'b2';"
-assert_contains "A5: started 1 ms before: before" "$(fp "$TMP/out/ms5.db")" "First-pass yield 71% (n=7) not enough data (n=0)"
+assert_contains "A2: started 1 ms before it: in the column before" "$(fp "$TMP/out/ms5.db")" "Branches through on the first try | 71% n=7 | – n=0"
 cp "$MS" "$TMP/out/ms6.db"; sql "$TMP/out/ms6.db" "UPDATE jobs SET queued = '2026-11-10T12:10:00.000Z' WHERE job_id = 'b4';
 UPDATE jobs SET ended = '2026-11-10T12:20:00.000Z' WHERE job_id = 'b5';"
-assert_contains "A6: queued and ended after: both after" "$(fp "$TMP/out/ms6.db")" "First-pass yield not enough data (n=4) not enough data (n=3)"
+assert_contains "A2: queued and ended after: both after" "$(fp "$TMP/out/ms6.db")" "Branches through on the first try | – n=4 | – n=3"
 cp "$MS" "$TMP/out/ms6r.db"; sql "$TMP/out/ms6r.db" "UPDATE reviews SET finished = '2026-11-10T11:00:00.000Z' WHERE id = 'trA';"
 report --db "$TMP/out/ms6r.db" --out "$TMP/o/ms6r.html" >/dev/null
-MT6="$(msec "$(qs "$TMP/o/ms6r.html")")"
-assert_contains "A6: a review without a job written before: before" "$MT6" \
-  "All repos Before After Mutation findings per test review 2.7 (n=7) not enough data (n=0)"
-assert_contains "A6: its findings too" "$MT6" "Mutation share of finding kinds (test reviews) 76% (n=25) not enough data (n=0) later"
+MG6="$(grid "$(qs "$TMP/o/ms6r.html")")"
+assert_contains "A2: a review without a job written before: before" "$MG6" "Weak tests found per test review (mutation findings) | 2.7 n=7 | – n=0"
+assert_contains "A2: its findings too" "$MG6" "Share of test-review findings that are mutations | 76% n=25 | – n=0"
 cp "$MS" "$TMP/out/msq.db"; sql "$TMP/out/msq.db" "INSERT INTO jobs (job_id, repo, branch, round, queued, started, ended, outcome) VALUES
  ('q1', 'app', 'feat/q1', 1, '2026-11-10T11:00:00.000Z', '2026-11-10T12:00:00.000Z', '2026-11-10T12:50:00.000Z', 'merged');"
-assert_contains "A6: queued before the milestone, started at it: after (started comes before queued)" "$(fp "$TMP/out/msq.db")" \
-  "First-pass yield 67% (n=6) not enough data (n=2)"
+assert_contains "A2: queued before the milestone, started at it: after (started comes before queued)" "$(fp "$TMP/out/msq.db")" \
+  "Branches through on the first try | 67% n=6 | – n=2"
 # A branch merged before the milestone and made again under the same name: its new round 1 starts a new cycle.
 cp "$MS" "$TMP/out/msre.db"; sql "$TMP/out/msre.db" "INSERT INTO jobs (job_id, repo, branch, round, started, ended, outcome) VALUES
  ('x1', 'app', 'feat/x', 1, '2026-11-09T08:00:00.000Z', '2026-11-09T09:00:00.000Z', 'merged'),
  ('x2', 'app', 'feat/x', 1, '2026-11-10T13:30:00.000Z', '2026-11-10T14:00:00.000Z', 'merged');"
-assert_contains "a branch merged, then started again after the milestone: its second cycle is after" "$(fp "$TMP/out/msre.db")" \
-  "First-pass yield 71% (n=7) not enough data (n=2)"
+assert_contains "A2: a branch merged, then started again after the milestone: its second cycle is after" "$(fp "$TMP/out/msre.db")" \
+  "Branches through on the first try | 71% n=7 | – n=2"
 echo "-- before and after: two milestones"
 M2="$TMP/out/ms2.db"; cp "$MS" "$M2"
 sql "$M2" "INSERT INTO jobs (job_id, repo, branch, round, started, ended, outcome) VALUES
  ('b8', 'app', 'feat/b8', 1, '2026-11-10T15:00:00.000Z', '2026-11-10T15:30:00.000Z', 'merged');"
-assert_contains "A8: one milestone: a branch started later is in its after" "$(fp "$M2")" "First-pass yield 67% (n=6) not enough data (n=2)"
+assert_contains "A2: one milestone: a branch started later is in its column" "$(fp "$M2")" "Branches through on the first try | 67% n=6 | – n=2"
 # A second milestone, and a test review of a repo lib (its reviews.repo, no job) after it. tool's rows are all
 # before the first.
 sql "$M2" "INSERT INTO milestones (name, repo, sha, ts) VALUES ('second', 'tool', 'fedcba9876', '2026-11-10T14:00:00.000Z');
 INSERT INTO reviews (id, job_id, repo, kind, finished) VALUES ('trL', NULL, 'lib', 'tests', '2026-11-10T15:00:00.000Z');"
 report --db "$M2" --out "$TMP/o/ms2.html" >/dev/null
-M2T="$(msec "$(qs "$TMP/o/ms2.html")")"
-assert "note A10: a milestone without a note has no note element" test "$(subs "$(qs "$TMP/o/ms2.html")")" -eq 3
-assert_contains "A8: the first's after ends at the second" "$M2T" \
-  "First-pass yield 67% (n=6) not enough data (n=1) Mutation share of finding kinds (test reviews) 77% (n=22) not enough data (n=3) second"
-assert "fair A6: tool, with rows only before the first, isn't under the second; lib, after the second, only there" \
-  test "$(heads "$(qs "$TMP/o/ms2.html")")" = "app | tool | All repos | app | lib | All repos"
-assert_contains "fair A6: lib, with data only after, shows n=0 before" "$M2T" \
-  "lib Before After Mutation findings per test review not enough data (n=0) not enough data (n=1) Surviving mutations, of those the test review tried not enough data (n=0) not enough data (n=0) Judge confirms: test-review findings not enough data (n=0) not enough data (n=0) Judge confirms: code-review findings not enough data (n=0) not enough data (n=0) First-pass yield not enough data (n=0) not enough data (n=0) Mutation share of finding kinds (test reviews) not enough data (n=0) not enough data (n=0) All repos"
-assert_contains "A8: the second's before starts at the first (b2, j2, trA), its after has the later branch b8" "$M2T" \
-  "second tool fedcba9, 2026-11-10 14:00 app Before After Mutation findings per test review not enough data (n=0) not enough data (n=0) Surviving mutations, of those the test review tried not enough data (n=0) not enough data (n=0) Judge confirms: test-review findings not enough data (n=2) not enough data (n=0) Judge confirms: code-review findings not enough data (n=1) not enough data (n=0) First-pass yield not enough data (n=1) not enough data (n=1) Mutation share of finding kinds (test reviews) not enough data (n=0) not enough data (n=0) lib"
-assert_contains "A8: the second's All repos" "$M2T" \
-  "All repos Before After Mutation findings per test review not enough data (n=1) not enough data (n=1) Surviving mutations, of those the test review tried not enough data (n=0) not enough data (n=0) Judge confirms: test-review findings not enough data (n=2) not enough data (n=0) Judge confirms: code-review findings not enough data (n=1) not enough data (n=0) First-pass yield not enough data (n=1) not enough data (n=1) Mutation share of finding kinds (test reviews) not enough data (n=3) not enough data (n=0) later"
+M2F="$(qs "$TMP/o/ms2.html")"
+assert "A1: Start, the first milestone with its date, and second with its date" test "$(grid "$M2F" | head -1)" \
+  = "All repos | Start | <script>alert(9)</script> 2026-11-10 12:00 | second 2026-11-10 14:00"
+assert_contains "A2: each period once: the first's after is the second's before" "$(grid "$M2F")" \
+  "Weak tests found per test review (mutation findings) | 2.8 n=6 | – n=1 | – n=1
+Mutants the tests missed | – n=0 | – n=0 | – n=0
+Test-review findings the judge kept | 50% n=6 | – n=2 | – n=0
+Code-review findings the judge kept | 20% n=5 | – n=1 | – n=0
+Branches through on the first try | 67% n=6 | – n=1 | – n=1
+Share of test-review findings that are mutations | 77% n=22 | – n=3 | – n=0"
+assert "A8: one table per repo with a counted row, by name: lib (only the last period), tool (only the first)" \
+  test "$(repos "$M2F")" = "app lib tool"
+assert_contains "A2: lib, with data only in the last period" "$(grid "$M2F" lib)" \
+  "Weak tests found per test review (mutation findings) | – n=0 | – n=0 | – n=1"
+assert_contains "A2: app's last two periods" "$(grid "$M2F" app)" "Branches through on the first try | – n=3 | – n=1 | – n=1"
+assert "A10: a milestone without a note has no details" test "$(python3 -I -B -c 'import re, sys
+print(re.findall(r"<li>second .*?</li>", open(sys.argv[1]).read())[0].count("<details"))' "$M2F")" -eq 0
+assert "A10: the others still have theirs" test "$(notes "$M2F")" -eq 2
+echo "-- before and after: boundaries"
+# A start exactly at the boundary is in the column it opens, one second before it in the previous one.
+MB="$TMP/out/msb.db"; cp "$EMPTY" "$MB"
+sql "$MB" "INSERT INTO jobs (job_id, repo, branch, round, started, outcome) VALUES
+ ('e1', 'app', 'feat/e1', 1, '2026-11-10T11:59:59.000Z', 'merged'), ('e2', 'app', 'feat/e2', 1, '2026-11-10T12:00:00.000Z', 'failed');
+INSERT INTO milestones (name, repo, sha, ts) VALUES ('edge', 'app', 'abcdef1', '2026-11-10T12:00:00.000Z');"
+report --db "$MB" --out "$TMP/o/msb.html" >/dev/null
+assert_contains "A2: one second before: in Start; exactly at it: in the milestone's column" "$(grid "$(qs "$TMP/o/msb.html")")" \
+  "Branches through on the first try | – n=1 | – n=1"
+# A4: two milestones with the same time make one boundary and one column
+cp "$MS" "$TMP/out/mstwin.db"; sql "$TMP/out/mstwin.db" "INSERT INTO milestones (name, repo, sha, ts) VALUES ('twin', 'tool', 'aaaaaaa', '2026-11-10T12:00:00.000Z');"
+report --db "$TMP/out/mstwin.db" --out "$TMP/o/mstwin.html" >/dev/null
+TWG="$(grid "$(qs "$TMP/o/mstwin.html")")"
+assert "A4: two milestones at one time: 2 period columns, not 3" test "$(echo "$TWG" | head -1 | awk -F' [|] ' '{print NF}')" -eq 3
+assert "A4: the header names both, with the date" test "$(echo "$TWG" | head -1)" = "All repos | Start | <script>alert(9)</script>, twin 2026-11-10 12:00"
+assert_contains "A4: both are in the list" "$(msec "$(qs "$TMP/o/mstwin.html")")" "twin tool aaaaaaa, 2026-11-10 12:00"
+echo "-- before and after: better and worse marks"
+# Three periods (2026-11-10 and 2026-11-20 are the milestones), 5 test reviews each without a job: period 1 with 2 of 4
+# findings mutation (2.0 per review, 50%), periods 2 and 3 with 1 of 4 (1.0, 25%: row 1 equal in 2 and 3). Round-1
+# jobs, 5 each: 3, 4 and 2 merged (60%, 80%, 40%). Judge rulings on test-review findings: 4 (below MIN_N), 5 (all
+# kept), 5 (2 kept).
+MK="$TMP/out/marks.db"; cp "$EMPTY" "$MK"
+sql "$MK" "
+INSERT INTO milestones (name, repo, sha, ts) VALUES ('m1', 'app', 'aaaaaaa', '2026-11-10T00:00:00.000Z'),
+ ('m2', 'app', 'bbbbbbb', '2026-11-20T00:00:00.000Z');
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 15)
+INSERT INTO jobs (job_id, repo, branch, round, started, outcome) SELECT 'k' || n, 'app', 'feat/k' || n, 1,
+ CASE WHEN n <= 5 THEN '2026-11-05T10:00:00.000Z' WHEN n <= 10 THEN '2026-11-15T10:00:00.000Z' ELSE '2026-11-25T10:00:00.000Z' END,
+ CASE WHEN n IN (1, 2, 3, 6, 7, 8, 9, 11, 12) THEN 'merged' ELSE 'failed' END FROM i;
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO reviews (id, job_id, kind, finished) SELECT 'p1t' || n, NULL, 'tests', '2026-11-05T10:00:00.000Z' FROM i;
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO reviews (id, job_id, kind, finished) SELECT 'p2t' || n, NULL, 'tests', '2026-11-15T10:00:00.000Z' FROM i;
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO reviews (id, job_id, kind, finished) SELECT 'p3t' || n, NULL, 'tests', '2026-11-25T10:00:00.000Z' FROM i;
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 4)
+INSERT INTO findings (review_id, n, sev_norm, category) SELECT r.id, i.n, 'major',
+ CASE WHEN i.n <= (CASE WHEN r.id LIKE 'p1t%' THEN 2 ELSE 1 END) THEN 'mutation' ELSE 'empty' END
+ FROM i, reviews r WHERE r.kind = 'tests';
+INSERT INTO reviews (id, job_id, kind, finished) VALUES ('pj1', NULL, 'judge', '2026-11-05T10:00:00.000Z'),
+ ('pj2', NULL, 'judge', '2026-11-15T10:00:00.000Z'), ('pj3', NULL, 'judge', '2026-11-25T10:00:00.000Z');
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO findings (review_id, n, sev_norm, ruling, source) SELECT 'pj1', n, 'blocker', 'confirmed', 'tests' FROM i WHERE n <= 4;
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO findings (review_id, n, sev_norm, ruling, source) SELECT 'pj2', n, 'blocker', 'confirmed', 'tests' FROM i;
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO findings (review_id, n, sev_norm, ruling, source) SELECT 'pj3', n, 'blocker',
+ CASE WHEN n <= 2 THEN 'confirmed' ELSE 'rejected' END, 'tests' FROM i;"
+report --db "$MK" --out "$TMP/o/marks.html" >/dev/null
+KF="$(qs "$TMP/o/marks.html")"
+assert_contains "A7: the 3 periods' values" "$(grid "$KF")" \
+  "Weak tests found per test review (mutation findings) | 2.0 n=5 | 1.0 n=5 | 1.0 n=5
+Mutants the tests missed | – n=0 | – n=0 | – n=0
+Test-review findings the judge kept | – n=4 | 100% n=5 | 40% n=5
+Code-review findings the judge kept | – n=0 | – n=0 | – n=0
+Branches through on the first try | 60% n=5 | 80% n=5 | 40% n=5
+Share of test-review findings that are mutations | 50% n=20 | 25% n=20 | 25% n=20"
+assert_contains "A7: a lower-better row going down is better, with its arrow and its title" "$(cellh "$KF" 0 1)" \
+  '<span class="chg better" title="better than the previous period">↓</span>'
+assert_contains "A7: a higher-better row going up is better" "$(cellh "$KF" 4 1)" \
+  '<span class="chg better" title="better than the previous period">↑</span>'
+assert_contains "A7: a higher-better row going down is worse" "$(cellh "$KF" 4 2)" \
+  '<span class="chg worse" title="worse than the previous period">↓</span>'
+assert_not_contains "A7: equal values (row 1, periods 2 and 3): no mark" "$(cellh "$KF" 0 2)" 'class="chg'
+assert_not_contains "A7: the previous cell below MIN_N (n=4): no mark" "$(cellh "$KF" 2 1)" 'class="chg'
+assert_contains "A7: and with both numbers, a mark again" "$(cellh "$KF" 2 2)" 'class="chg worse"'
+assert_not_contains "A7: the first column has no mark (row 5)" "$(cellh "$KF" 4 0)" 'class="chg'
+assert_not_contains "A7: row 6 never has a mark, though it went from 50% to 25%" "$(cellh "$KF" 5 1)" 'class="chg'
+assert "A7: 4 marks in the All repos table, 2 more in app's (its first-try row): 6 in all" test "$(grep -o 'class="chg ' "$KF" | wc -l)" -eq 6
+assert_contains "A6: a value with its n in small text" "$(cellh "$KF" 0 0)" '2.0<span class="n">n=5</span>'
+assert_contains "A6: n=4 (below MIN_N): a dash, the reason as its title, the n small" "$(cellh "$KF" 2 0)" \
+  '<span title="not enough data (n=4)">–</span><span class="n">n=4</span>'
+assert_contains "A6: n=5 (MIN_N): its value, the n small" "$(cellh "$KF" 2 1)" '100%<span class="n">n=5</span>'
+# Row 2 (mutants the tests missed): lower is better. 5 test reviews before the milestone with 2 of 10 mutants surviving
+# (20%), 5 after with 1 of 10 (10%): better. A repo whose rows have no start time at all has no table.
+MR="$TMP/out/msrow2.db"; cp "$EMPTY" "$MR"
+sql "$MR" "
+INSERT INTO milestones (name, repo, sha, ts) VALUES ('m1', 'app', 'aaaaaaa', '2026-11-10T00:00:00.000Z');
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO reviews (id, job_id, kind, mut_tried, mut_caught, mut_survived, finished)
+ SELECT 'a' || n, NULL, 'tests', 10, 8, 2, '2026-11-05T10:00:00.000Z' FROM i;
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO reviews (id, job_id, kind, mut_tried, mut_caught, mut_survived, finished)
+ SELECT 'b' || n, NULL, 'tests', 10, 9, 1, '2026-11-15T10:00:00.000Z' FROM i;"
+report --db "$MR" --out "$TMP/o/msrow2.html" >/dev/null
+assert_contains "A7: row 2 (lower is better) going down is better" "$(cellh "$(qs "$TMP/o/msrow2.html")" 1 1)" \
+  '<span class="chg better" title="better than the previous period">↓</span>'
+# Row 4 (code-review findings the judge kept): higher is better. Before: 5 code rulings, all kept (100%); after: 5, 2 kept (40%).
+# Equal at the shown precision, different underneath: no mark (A7), for each kind. Before the milestone: 6 test reviews
+# with 7 mutation findings (7/6 = 1.17), 60 mutants of which 10 survived (16.67%), 7 test rulings with 3 kept (42.86%);
+# after: 5 reviews with 6 (1.2), 100 mutants, 17 survived (17.0%), 23 rulings with 10 kept (43.48%): all show the same.
+ME="$TMP/out/mseq.db"; cp "$EMPTY" "$ME"
+sql "$ME" "
+INSERT INTO milestones (name, repo, sha, ts) VALUES ('m1', 'app', 'aaaaaaa', '2026-11-10T00:00:00.000Z');
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 6)
+INSERT INTO reviews (id, job_id, kind, mut_tried, mut_caught, mut_survived, finished)
+ SELECT 'e0t' || n, NULL, 'tests', 10, 10 - (CASE WHEN n <= 4 THEN 2 ELSE 1 END), CASE WHEN n <= 4 THEN 2 ELSE 1 END, '2026-11-05T10:00:00.000Z' FROM i;
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO reviews (id, job_id, kind, mut_tried, mut_caught, mut_survived, finished)
+ SELECT 'e1t' || n, NULL, 'tests', 20, 20 - (CASE WHEN n <= 2 THEN 4 ELSE 3 END), CASE WHEN n <= 2 THEN 4 ELSE 3 END, '2026-11-15T10:00:00.000Z' FROM i;
+INSERT INTO findings (review_id, n, sev_norm, category) SELECT id, 1, 'major', 'mutation' FROM reviews WHERE kind = 'tests';
+INSERT INTO findings (review_id, n, sev_norm, category) VALUES ('e0t1', 2, 'major', 'mutation'), ('e1t1', 2, 'major', 'mutation');
+INSERT INTO reviews (id, job_id, kind, finished) VALUES ('ej0', NULL, 'judge', '2026-11-05T10:00:00.000Z'), ('ej1', NULL, 'judge', '2026-11-15T10:00:00.000Z');
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 23)
+INSERT INTO findings (review_id, n, sev_norm, ruling, source) SELECT 'ej1', n, 'blocker', CASE WHEN n <= 10 THEN 'confirmed' ELSE 'rejected' END, 'tests' FROM i;
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 7)
+INSERT INTO findings (review_id, n, sev_norm, ruling, source) SELECT 'ej0', n, 'blocker', CASE WHEN n <= 3 THEN 'confirmed' ELSE 'rejected' END, 'tests' FROM i;
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO findings (review_id, n, sev_norm, ruling, source) SELECT 'ej0', n + 7, 'blocker', 'confirmed', 'code' FROM i;
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO findings (review_id, n, sev_norm, ruling, source) SELECT 'ej1', n + 23, 'blocker', CASE WHEN n <= 2 THEN 'confirmed' ELSE 'rejected' END, 'code' FROM i;"
+report --db "$ME" --out "$TMP/o/mseq.html" >/dev/null
+EQ="$(qs "$TMP/o/mseq.html")"
+assert_contains "A7: the shown values, equal in rows 1-3" "$(grid "$EQ")" "Weak tests found per test review (mutation findings) | 1.2 n=6 | 1.2 n=5
+Mutants the tests missed | 17% (10 of 60 mutants) n=6 | 17% (17 of 100 mutants) n=5
+Test-review findings the judge kept | 43% n=7 | 43% n=23"
+assert_not_contains "A7: per review, 1.17 and 1.2 both show 1.2: no mark" "$(cellh "$EQ" 0 1)" 'class="chg'
+assert_not_contains "A7: mutants missed, 16.67% and 17.0% both show 17%: no mark" "$(cellh "$EQ" 1 1)" 'class="chg'
+assert_not_contains "A7: a share, 42.86% and 43.48% both show 43%: no mark" "$(cellh "$EQ" 2 1)" 'class="chg'
+assert_contains "A7: a higher-better row going down (row 4, 100% to 40%) is worse, with its arrow and title" "$(cellh "$EQ" 3 1)" \
+  '<span class="chg worse" title="worse than the previous period">↓</span>'
+MG0="$TMP/out/msghost.db"; cp "$MS" "$MG0"
+sql "$MG0" "INSERT INTO jobs (job_id, repo, branch, round, outcome) VALUES ('g1', 'ghost', 'feat/g', 1, 'merged');"
+report --db "$MG0" --out "$TMP/o/msghost.html" >/dev/null
+assert "A8: a repo whose only row has no start time (in no period) has no table" test "$(repos "$(qs "$TMP/o/msghost.html")")" = "app tool"
+echo "-- before and after: only milestones not on main yet"
+MP="$TMP/out/msnull.db"; cp "$MS" "$MP"; sql "$MP" "UPDATE milestones SET ts = NULL;"
+out="$(report --db "$MP" --out "$TMP/o/msnull.html")"; rc=$?
+assert "A11: only milestones not on main yet: exits 0" test "$rc" -eq 0
+assert "A11: a single Start column" test "$(grid "$(qs "$TMP/o/msnull.html")" | head -1)" = "All repos | Start"
+assert "A11: and no marks" test "$(grep -c 'class="chg' "$(qs "$TMP/o/msnull.html")")" -eq 0
 echo "-- before and after: surviving mutations, per repo"
 # One milestone at 2026-11-10 12:00. Before: 5 test reviews of app without a job that report counts, 12 of 60
 # mutants survived (m1-m4: 2 of 10, m5: 4 of 20); tn, which reports none, of tool's branch jt but with app as its
@@ -857,43 +1056,50 @@ INSERT INTO findings (review_id, n, sev_norm, ruling, source) VALUES ('jn', 1, '
 INSERT INTO milestones (name, repo, sha, ts) VALUES ('mut', 'app', 'aaaaaaa1', '2026-11-10T12:00:00.000Z');"
 out="$(report --db "$MM" --out "$TMP/o/mut.html")"; rc=$?
 assert "surviving mutations: exits 0" test "$rc" -eq 0
-MMT="$(msec "$(qs "$TMP/o/mut.html")")"; MMH="$(cat "$(qs "$TMP/o/mut.html")")"
-assert "fair A8, A13: the repos by name; none for jn (no repo) or zz (a ruling with no source counts nowhere)" \
-  test "$(heads "$(qs "$TMP/o/mut.html")")" = "<b>r</b> | app | tool | All repos"
-assert_contains "fair A9: 12 of 60 mutants survived, n: the 5 reviews with counts (tn, without, left out)" "$MMT" \
-  "app Before After Mutation findings per test review 0.0 (n=6) not enough data (n=0) Surviving mutations, of those the test review tried 20% (12 of 60 mutants, n=5) not enough data (n=0) Judge"
-assert_contains "fair: a review's repo is reviews.repo before its job's: tn under app, not tool; jt's round 1 under tool" "$MMT" \
-  "tool Before After Mutation findings per test review not enough data (n=0) not enough data (n=0) Surviving mutations, of those the test review tried not enough data (n=0) not enough data (n=0) Judge confirms: test-review findings not enough data (n=0) not enough data (n=0) Judge confirms: code-review findings not enough data (n=0) not enough data (n=0) First-pass yield not enough data (n=1) not enough data (n=0)"
-assert_contains "fair A8: jn's ruling (no repo) only in All repos" "$MMT" \
-  "All repos Before After Mutation findings per test review 0.0 (n=6) not enough data (n=1) Surviving mutations, of those the test review tried 20% (12 of 60 mutants, n=5) not enough data (n=0) Judge confirms: test-review findings not enough data (n=1) not enough data (n=0) Judge confirms: code-review findings not enough data (n=0) not enough data (n=0) First-pass yield not enough data (n=1) not enough data (n=0)"
-assert_not_contains "fair A13: the repo name's tag is escaped" "$MMH" "<b>r</b>"
-assert_contains "fair A13: as text" "$MMH" "<h4>&lt;b&gt;r&lt;/b&gt;</h4>"
-# surv <db>: the Surviving mutations row of its first milestone's All repos table
-surv() { report --db "$1" --out "$TMP/o/surv.html" >/dev/null
-  msec "$(qs "$TMP/o/surv.html")" | grep -o 'All repos Before After .*' | grep -o 'Surviving mutations, of those the test review tried [^A-Z]*' | head -1; }
+MMF="$(qs "$TMP/o/mut.html")"; MMH="$(cat "$MMF")"
+assert "A8: the repos by name; none for jn (no repo) or zz (a ruling with no source counts nowhere)" \
+  test "$(repos "$MMF")" = "<b>r</b> app tool"
+assert_contains "A2: 12 of 60 mutants survived, n: the 5 reviews with counts (tn, without, left out)" "$(grid "$MMF" app)" \
+  "Weak tests found per test review (mutation findings) | 0.0 n=6 | – n=0
+Mutants the tests missed | 20% (12 of 60 mutants) n=5 | – n=0"
+assert_contains "A2: a review's repo is reviews.repo before its job's: tn under app, not tool; jt's round 1 under tool" "$(grid "$MMF" tool)" \
+  "Weak tests found per test review (mutation findings) | – n=0 | – n=0
+Mutants the tests missed | – n=0 | – n=0
+Test-review findings the judge kept | – n=0 | – n=0
+Code-review findings the judge kept | – n=0 | – n=0
+Branches through on the first try | – n=1 | – n=0"
+assert_contains "A2: jn's ruling (no repo) only in All repos" "$(grid "$MMF")" \
+  "Weak tests found per test review (mutation findings) | 0.0 n=6 | – n=1
+Mutants the tests missed | 20% (12 of 60 mutants) n=5 | – n=0
+Test-review findings the judge kept | – n=1 | – n=0
+Code-review findings the judge kept | – n=0 | – n=0
+Branches through on the first try | – n=1 | – n=0"
+assert_not_contains "A10: the repo name's tag is escaped" "$MMH" "<b>r</b>"
+assert_contains "A10: as text" "$MMH" "<summary>&lt;b&gt;r&lt;/b&gt;</summary>"
+# surv <db>: the Mutants the tests missed row of its All repos table
+surv() { report --db "$1" --out "$TMP/o/surv.html" >/dev/null; grid "$(qs "$TMP/o/surv.html")" | grep '^Mutants the tests missed'; }
 cp "$MM" "$TMP/out/mut4.db"; sql "$TMP/out/mut4.db" "DELETE FROM reviews WHERE id = 'm5';"
-assert_contains "fair A10: 4 reviews with counts: not enough data" "$(surv "$TMP/out/mut4.db")" \
-  "Surviving mutations, of those the test review tried not enough data (n=4) not enough data (n=0)"
+assert_contains "A6: 4 reviews with counts: a dash" "$(surv "$TMP/out/mut4.db")" "Mutants the tests missed | – n=4 | – n=0"
+assert_contains "A6: its title says not enough data, with the n" "$(cat "$(qs "$TMP/o/surv.html")")" 'title="not enough data (n=4)">–</span><span class="n">n=4</span>'
 cp "$MM" "$TMP/out/mut0.db"; sql "$TMP/out/mut0.db" "UPDATE reviews SET mut_tried = 0, mut_caught = 0, mut_survived = 0 WHERE mut_tried IS NOT NULL;"
 out="$(report --db "$TMP/out/mut0.db" --out "$TMP/o/mut0.html")"; rc=$?
-assert "fair A11: 5 reviews with counts, 0 mutants tried: exits 0" test "$rc" -eq 0
-assert_contains "fair A11: and says no mutants tried, with the n" "$(surv "$TMP/out/mut0.db")" \
-  "Surviving mutations, of those the test review tried no mutants tried (n=5) not enough data (n=0)"
+assert "A6: 5 reviews with counts, 0 mutants tried: exits 0" test "$rc" -eq 0
+assert_contains "A6: a dash with the n" "$(surv "$TMP/out/mut0.db")" "Mutants the tests missed | – n=5 | – n=0"
+assert_contains "A6: 'no mutants tried' is its title" "$(cat "$(qs "$TMP/o/surv.html")")" 'title="no mutants tried (n=5)">–</span><span class="n">n=5</span>'
 sql "$TMP/out/mut0.db" "UPDATE reviews SET mut_tried = 1 WHERE id = 'm1';"
-assert_contains "fair A11: 1 mutant tried, none survived: a share" "$(surv "$TMP/out/mut0.db")" \
-  "Surviving mutations, of those the test review tried 0% (0 of 1 mutants, n=5) not enough data (n=0)"
+assert_contains "A2: 1 mutant tried, none survived: a share" "$(surv "$TMP/out/mut0.db")" "Mutants the tests missed | 0% (0 of 1 mutants) n=5 | – n=0"
 sql "$TMP/out/mut0.db" "UPDATE reviews SET mut_tried = 0 WHERE id = 'm1'; DELETE FROM reviews WHERE id = 'm5';"
-assert_contains "fair A10, A11: 4 reviews, none tried: not enough data comes first" "$(surv "$TMP/out/mut0.db")" \
-  "Surviving mutations, of those the test review tried not enough data (n=4) not enough data (n=0)"
+assert_contains "A6: 4 reviews, none tried: not enough data comes first" "$(surv "$TMP/out/mut0.db")" "Mutants the tests missed | – n=4 | – n=0"
+assert_contains "A6: as the title" "$(cat "$(qs "$TMP/o/surv.html")")" 'title="not enough data (n=4)"'
 echo "-- before and after: no milestones, an old db"
 out="$(report --db "$EMPTY" --out "$TMP/o/nomil.html")"; rc=$?
-assert "A9: no milestones: exits 0" test "$rc" -eq 0
-assert "A9: no milestones: says where to add one, in one line" test "$(msec "$(qs "$TMP/o/nomil.html")")" \
+assert "A11: no milestones: exits 0" test "$rc" -eq 0
+assert "A11: no milestones: says where to add one, in one line" test "$(msec "$(qs "$TMP/o/nomil.html")")" \
   = "Before and after No milestones yet: add one to apps/stats/milestones.json."
 cp "$EMPTY" "$TMP/out/nomt.db"; sql "$TMP/out/nomt.db" "DROP TABLE milestones;"
 out="$(report --db "$TMP/out/nomt.db" --out "$TMP/o/nomt.html")"; rc=$?
-assert "A9: a db without the milestones table: exits 0" test "$rc" -eq 0
-assert "A9: and says no data yet, in one line" test "$(msec "$(qs "$TMP/o/nomt.html")")" = "Before and after no data yet"
+assert "A11: a db without the milestones table: exits 0" test "$rc" -eq 0
+assert "A11: and says no data yet, in one line" test "$(msec "$(qs "$TMP/o/nomt.html")")" = "Before and after no data yet"
 
 echo "-- file URLs"
 py() { python3 -I -B -c 'import importlib.util, sys
@@ -1081,6 +1287,8 @@ assert "pages: the sidebar stays in view (sticky)" test "$(decl nav position)" =
 assert "pages: at top:0" test "$(decl nav top)" = 0
 assert "pages A8: its declared width is all of it (border-box)" test "$(decl nav box-sizing)" = border-box
 assert "pages A8: and doesn't shrink" test "$(decl nav flex)" = none
+assert "A13: the better mark's colour is a theme variable" test "$(decl '.chg.better' color)" = "var(--series-3)"
+assert "A13: the worse mark's colour is a theme variable" test "$(decl '.chg.worse' color)" = "var(--warn)"
 assert "A15: the section heading is a flex row, its chevron at the right" test "$(decl 'section>details>summary' display)" = flex
 assert "A15: with no margin of its own" test "$(decl 'section>details>summary h2' margin)" = 0
 assert "A4: forced colors: the links are LinkText" grep -q '@media (forced-colors:active){[^@]*nav a{color:LinkText}' <<<"$CSSX"
@@ -1110,7 +1318,7 @@ assert_contains "A8: a 16px row gap" "$(rule .sections "$MQ")" "row-gap:16px"
 assert "A8: no section margins in the grid" test "$(rule '.sections>section' "$MQ")" = "margin:0;min-width:0"
 assert "A8: wide sections span both columns, in the grid" test "$(rule .wide "$MQ")" = "grid-column:1/-1"
 assert "A8: outside it, the wrapper is no grid" test -z "$(rule .sections "${CSSX/"$MQ"/}")$(rule .wide "${CSSX/"$MQ"/}")"
-assert "A8: the wide sections" test "$(ids_of "$HN$H" '<section id="[a-z-]*" class="wide"' '<section id="')" = "queue-now headline tokens timeline repos"
+assert "A8: the wide sections" test "$(ids_of "$HN$H" '<section id="[a-z-]*" class="wide"' '<section id="')" = "queue-now headline milestones tokens timeline repos"
 assert "A8: the header and the sidebar are outside the wrapper" grep -q '</header><main><div class="sections"><section id="queue-now"' "$OUT"
 assert "A9: .chart is capped at 722px" test "$(decl .chart max-width)" = 722px
 assert "A9: .pair is capped at 722px" test "$(decl .pair max-width)" = 722px

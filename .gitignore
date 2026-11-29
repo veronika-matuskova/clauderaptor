@@ -2,11 +2,13 @@
 settings.local.json
 *.bak.*
 
-# Local work: cloned repos and task folders are never committed
+# Local work: cloned repos and the private repo are never committed. The private repo (clauderaptor-private) is
+# cloned at private/ and holds tasks/ and kb/; tasks and kb here are links into it.
 repos/*
 !repos/.gitkeep
-tasks/*
-!tasks/.gitkeep
+/private/
+/tasks
+/kb
 
 # Skills synced from claude.ai (written by Claude Code via the skills symlink)
 claude/skills/synced/

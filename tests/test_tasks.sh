@@ -177,7 +177,8 @@ assert "worktree has none" test ! -e "$TMP/wt/tasks/tasks.json"
 rm "$M/tasks/tasks.json"; rm -rf "$CLAUDERAPTOR_TASKS_STATE_DIR"
 OUT="$(env -u CLAUDERAPTOR_TASKS_DIR python3 -I -B "$M/apps/stats/tasks.py" add-epic w 2>&1)"; RC=$?
 assert "main's own copy writes the same file" test -f "$M/tasks/tasks.json"
-assert "the repo's tasks.json is gitignored" git -C "$ROOT" check-ignore -q tasks/tasks.json
+# tasks itself, not tasks/tasks.json: git refuses a path beyond a link, and tasks may be a link into private/
+assert "the repo's tasks folder (and its tasks.json) is gitignored" git -C "$ROOT" check-ignore -q tasks
 
 echo "-- db inside a git work tree (A15)"
 fresh; git init -q "$TMP/repo"

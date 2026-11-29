@@ -27,23 +27,26 @@ Windows user's %LOCALAPPDATA%\\clauderaptor-stats\\stats-profile). The Windows u
 /mnt/c/Users with an Edge folder; with several, name yours (--windows-user or $CLAUDERAPTOR_WINDOWS_USER).
 Outside WSL it prints the report's path instead. $STATS_EDGE overrides msedge.exe's path and
 $STATS_WINDOWS_USERS_DIR /mnt/c/Users (for tests).
-"Before and after" (s_milestones) compares, for each milestone (stats.py's milestones table, from
-apps/stats/milestones.json), the period before it with the one after it, each with its n: mutation findings per
-test review; surviving mutations, of the mutants the test reviews tried (over the test reviews that report counts,
-mut_tried not NULL; n is those reviews, and with none tried "no mutants tried"); the share of the judge's rulings
-it confirms for test-review and for code-review findings (findings.source); first-pass yield; and the mutation
-share of the test reviews' finding kinds (categorised findings). First-pass yield counts each cycle whose round-1
-job has finished (merged, ready, failed or escalated; one still queued or running isn't counted) and passes it
-when that job merged or ended ready, so a failed round 1 is not first-pass even when a later round merges. Each
-repo with a counted row on either side has its own table (a job's repo is jobs.repo, a review's or ruling's
-reviews.repo, else its job's), and a last table, All repos, sums them, with the reviews and rulings that have no
-repo. A branch counts by its cycle's start (its jobs since its last merge: the round-1 job's started,
-else queued, else ended), and so do its reviews; a review without a job counts by its finished time. A start at
-or after the milestone's time is after. Milestones are sorted by time: before runs from the previous milestone
-(or the beginning of the data), after to the next one (or now). A milestone not on main yet is listed without
-numbers; a db without the milestones table shows "no data yet". A milestone's note (milestones.note, from its
-"note" in milestones.json) is shown as text under its heading; a db whose milestones table has no note column yet
-(schema 6, not ingested since) shows the milestones without notes.
+"Before and after" (s_milestones) shows the periods between the milestones (stats.py's milestones table, from
+apps/stats/milestones.json) as columns: Start, then one per milestone with a time, sorted by time, each running to
+the next milestone (or now); milestones with the same time share one column. Each column has six rows, each with
+its n in small text: mutation findings per test review; mutants the tests missed, of those the test reviews
+tried (over the test reviews that report counts, mut_tried not NULL; n is those reviews, and with none tried "no
+mutants tried"); the share of the judge's rulings it confirms for test-review and for code-review findings
+(findings.source); first-pass yield; and the mutation share of the test reviews' finding kinds (categorised
+findings). Below MIN_N a cell shows a dash, with "not enough data (n=...)" as its tooltip. From the second column
+on, a cell gets an arrow, green (better) or red (worse than the previous period), when it and the previous
+column's cell are both numbers and differ as shown; the last row never gets one. First-pass yield counts each cycle
+whose round-1 job has finished (merged, ready, failed or escalated; one still queued or running isn't counted) and
+passes it when that job merged or ended ready, so a failed round 1 is not first-pass even when a later round
+merges. The All repos table comes first, then a folded table per repo with a counted row in any period (a job's
+repo is jobs.repo, a review's or ruling's reviews.repo, else its job's; All repos sums them, with the reviews and
+rulings that have no repo). A branch counts by its cycle's start (its jobs since its last merge: the round-1 job's
+started, else queued, else ended), and so do its reviews; a review without a job counts by its finished time. A
+start at or after a milestone's time is in the period it opens. Under the tables: the definitions, and the list of
+milestones, each with its note (milestones.note, from "note" in milestones.json) folded; a milestone not on main
+yet has no column and is listed as such. A db without the milestones table shows "no data yet"; one whose
+milestones table has no note column yet (schema 6, not ingested since) lists the milestones without notes.
 The cost-and-tokens section reads stats.py's transcript views (v_tokens_by_role, v_cache_hit_rate,
 v_subagent_share, v_cost_per_merged_branch) and says "no data yet" while a db doesn't have them.
 The Queue now page's section isn't from the db: at render time it reads the queue's own files in $PR_QUEUE_DIR
@@ -290,10 +293,11 @@ def meter(value, label):
 
 
 def table(head, rows, num_cols=()):
-    out = ['<table><thead><tr>%s</tr></thead><tbody>' % "".join("<th>%s</th>" % e(h) for h in head)]
+    out = ['<table><thead><tr>%s</tr></thead><tbody>' % "".join("<th>%s</th>" % (h if isinstance(h, Html) else e(h)) for h in head)]
     for r in rows:
         out.append("<tr>%s</tr>" % "".join(
-            '<td%s>%s</td>' % (' class="num"' if i in num_cols else "", e(c)) for i, c in enumerate(r)))
+            '<td%s>%s</td>' % (' class="num"' if i in num_cols else "", c if isinstance(c, Html) else e(c))
+            for i, c in enumerate(r)))
     out.append("</tbody></table>")
     return "".join(out) if rows else '<p class="empty">no data yet</p>'
 
@@ -385,8 +389,8 @@ def hints(m):
 # --- sections -------------------------------------------------------------------------------------------------
 
 # Sections that span both columns of the two-column layout (from a 1420px window: 1200px plus the sidebar); the
-# others sit side by side.
-WIDE = ("queue-now", "headline", "tokens", "timeline", "repos")
+# others sit in the two columns.
+WIDE = ("queue-now", "headline", "milestones", "tokens", "timeline", "repos")
 
 
 class Section(str):
@@ -547,36 +551,113 @@ def in_period(t, lo, hi):
     return t is not None and (lo is None or t >= lo) and (hi is None or t < hi)
 
 
+DASH = "–"
+
+
+def cell_share(num, den):
+    """A share's (value, text, n_text): value is the shown percentage (None below MIN_N), so equal shown values
+    compare equal."""
+    if not den or den < MIN_N:
+        return None, DASH, "n=%d" % (den or 0)
+    return float("%.0f" % (100.0 * num / den)), "%.0f%%" % (100.0 * num / den), "n=%d" % den
+
+
 def period_cells(nums, lo, hi, repo=None):
-    """The table's cells (MILESTONE_ROWS) for the period lo <= start < hi, of one repo (None: all repos)."""
+    """One (value, text, n_text) per MILESTONE_ROWS row for the period lo <= start < hi, of one repo (None: all
+    repos). value is the number as shown (a float; None: below MIN_N, or no mutants tried: no mark possible);
+    text is the value as text, or DASH below MIN_N, or "no mutants tried"; n_text is "n=<n>"."""
     firsts, tests, rulings = nums
     inside = lambda t, r: in_period(t, lo, hi) and (repo is None or r == repo)  # noqa: E731
     tr = [x[2:] for x in tests if inside(*x[:2])]
     cat, mut = sum(x[0] for x in tr), sum(x[1] for x in tr)
-    per = "not enough data (n=%d)" % len(tr) if len(tr) < MIN_N else "%.1f (n=%d)" % (mut / len(tr), len(tr))
+    if len(tr) < MIN_N:
+        per = (None, DASH, "n=%d" % len(tr))
+    else:
+        per = (float("%.1f" % (mut / len(tr))), "%.1f" % (mut / len(tr)), "n=%d" % len(tr))
     counts = [(tried, survived) for _, _, tried, survived in tr if tried is not None]
     tried, survived = sum(x[0] for x in counts), sum(x[1] for x in counts)
+    n_text = "n=%d" % len(counts)
     if len(counts) < MIN_N:
-        surv = "not enough data (n=%d)" % len(counts)
+        surv = (None, DASH, n_text)
     elif not tried:
-        surv = "no mutants tried (n=%d)" % len(counts)
+        surv = (None, "no mutants tried", n_text)
     else:
-        surv = "%.0f%% (%d of %d mutants, n=%d)" % (100.0 * survived / tried, survived, tried, len(counts))
+        surv = (float("%.0f" % (100.0 * survived / tried)), "%.0f%% (%d of %d mutants)" % (
+            100.0 * survived / tried, survived, tried), n_text)
     cells = [per, surv]
     for src in ("tests", "code"):
         rs = [ok for t, r, s, ok in rulings if s == src and inside(t, r)]
-        cells.append(share(sum(rs), len(rs)))
+        cells.append(cell_share(sum(rs), len(rs)))
     fp = [ok for t, r, ok in firsts if inside(t, r)]
-    return cells + [share(sum(fp), len(fp)), share(mut, cat)]
+    return cells + [cell_share(sum(fp), len(fp)), cell_share(mut, cat)]
 
 
-MILESTONE_ROWS = ("Mutation findings per test review", "Surviving mutations, of those the test review tried",
-                  "Judge confirms: test-review findings", "Judge confirms: code-review findings", "First-pass yield",
-                  "Mutation share of finding kinds (test reviews)")
+# (name, better): "lower" or "higher" is better; None: no better or worse (a share of kinds, 17f)
+MILESTONE_ROWS = (
+    ("Weak tests found per test review (mutation findings)", "lower"),
+    ("Mutants the tests missed", "lower"),
+    ("Test-review findings the judge kept", "higher"),
+    ("Code-review findings the judge kept", "higher"),
+    ("Branches through on the first try", "higher"),
+    ("Share of test-review findings that are mutations", None))
+
+MILESTONE_DEFS = (
+    "Mutation findings per test review, over the test reviews counted in the period.",
+    "Of the mutants the test reviews tried, the share that survived (over the test reviews that report counts; "
+    "\"no mutants tried\" when they tried none).",
+    "Of the judge's rulings on test-review findings, the share it confirmed.",
+    "Of the judge's rulings on code-review findings, the share it confirmed.",
+    "Of the branches whose first round has finished, the share whose first round merged (or ended ready): a failed "
+    "first round is not first-pass even when a later round merges.",
+    "Of the test reviews' findings with a category, the share of kind mutation.")
+
+
+class Html(str):
+    """A cell or heading that is already escaped HTML: table() leaves it as it is."""
+
+
+def milestone_periods(ms):
+    """[(lo, hi, names)] for the periods between the timed milestones (rows of name, repo, sha, ts, note; ts not
+    NULL), by time: the first, lo None, is the start (no names); milestones with the same time share a boundary."""
+    times = sorted({m[3] for m in ms if m[3]})
+    names = {t: sorted(m[0] for m in ms if m[3] == t) for t in times}
+    los = [None] + times
+    return [(lo, hi, tuple(names.get(lo, ()))) for lo, hi in zip(los, times + [None])]
+
+
+def mark(prev, cur, better):
+    """The change mark (an arrow, better or worse than the previous period) as HTML, or "": nothing when either
+    value is missing, they are equal as shown, or the row has no better or worse."""
+    if better is None or prev is None or cur is None or prev == cur:
+        return ""
+    good = (cur < prev) == (better == "lower")
+    return '<span class="chg %s" title="%s than the previous period">%s</span>' % (
+        "better" if good else "worse", "better" if good else "worse", "↑" if cur > prev else "↓")
+
+
+def period_table(cols, periods, corner=""):
+    """One scope's table: a column per period (cols: period_cells of each), the rows MILESTONE_ROWS."""
+    head = [Html(e(corner))]
+    for lo, hi, names in periods:
+        head.append(Html("%s<span class=\"n\">%s</span>" % (e(", ".join(names)), e(lo[:16].replace("T", " ")))
+                         if lo else "Start"))
+    rows = []
+    for i, (label, better) in enumerate(MILESTONE_ROWS):
+        row = [label]
+        for j, col in enumerate(cols):
+            value, text, n_text = col[i]
+            if text == DASH or text == "no mutants tried":
+                why = "not enough data" if text == DASH else text
+                inner = '<span title="%s (%s)">%s</span>' % (e(why), e(n_text), DASH)
+            else:
+                inner = e(text) + (mark(cols[j - 1][i][0], value, better) if j else "")
+            row.append(Html('%s<span class="n">%s</span>' % (inner, e(n_text))))
+        rows.append(row)
+    return table(head, rows, range(1, len(periods) + 1))
 
 
 def s_milestones(db):
-    """Before and after each milestone (stats.py's milestones, from apps/stats/milestones.json)."""
+    """Before and after: the periods between milestones (stats.py's milestones, from apps/stats/milestones.json)."""
     if not db.has("milestones"):
         return section("Before and after", '<p class="empty">no data yet</p>', "milestones")
     # A schema 6 db has no note column until its next ingest: its milestones, without notes.
@@ -585,30 +666,25 @@ def s_milestones(db):
     if not ms:
         return section("Before and after", '<p class="empty">No milestones yet: add one to '
                        'apps/stats/milestones.json.</p>', "milestones")
-    body = ['<p class="sub">A milestone (apps/stats/milestones.json) is a commit on a repo\'s main. A branch counts '
-            'by when its first round started, a review by its branch\'s first round (or its own time, without a '
-            'job). Each repo with data on either side has its own table (a review\'s repo, else its branch\'s); '
-            'All repos sums them, with the reviews that have no repo. First-pass yield: of the branches whose '
-            'first round has finished, the share whose first round merged (or ended ready), so a failed first '
-            'round is not first-pass even when a later round merges. Before: from the previous milestone (or the '
-            'start); after: to the next one (or now).</p>']
     nums = milestone_numbers(db)
-    timed = [m[3] for m in ms if m[3]]
+    periods = milestone_periods(ms)
+    repos = sorted({x[1] for rows in nums for x in rows if x[1] and any(in_period(x[0], lo, hi) for lo, hi, _ in periods)})
+    body = [period_table([period_cells(nums, lo, hi) for lo, hi, _ in periods], periods, "All repos")]
+    for rp in repos:
+        body.append(details(period_table([period_cells(nums, lo, hi, rp) for lo, hi, _ in periods], periods), rp))
+    body.append('<p class="sub">Each column is a period between two milestones (a commit on a repo\'s main, from '
+                'apps/stats/milestones.json): it runs from the milestone in its heading to the next one, or to '
+                'now. A branch counts in the period its first round started in, a review in its branch\'s, or '
+                'by its own time without a branch; a start at a milestone\'s time is in the period it opens.</p>')
+    body.append('<ul class="sub">%s</ul>' % "".join(
+        "<li><b>%s:</b> %s</li>" % (e(label), e(d)) for (label, _), d in zip(MILESTONE_ROWS, MILESTONE_DEFS)))
+    items = []
     for name, repo, sha, ts, note in ms:
-        note_p = '<p class="sub">%s</p>' % e(note) if note else ""
-        if not ts:
-            body.append('<h3>%s <span class="n">%s %s</span></h3>%s<p class="empty">not on main yet</p>'
-                        % (e(name), e(repo), e(sha[:7]), note_p))
-            continue
-        lo = max((t for t in timed if t < ts), default=None)
-        hi = min((t for t in timed if t > ts), default=None)
-        body.append('<h3>%s <span class="n">%s %s, %s</span></h3>%s' % (
-            e(name), e(repo), e(sha[:7]), e(ts[:16].replace("T", " ")), note_p))
-        repos = sorted({x[1] for rows in nums for x in rows if x[1] and in_period(x[0], lo, hi)})
-        for head, rp in [(r, r) for r in repos] + [("All repos", None)]:
-            before, after = period_cells(nums, lo, ts, rp), period_cells(nums, ts, hi, rp)
-            body.append('<h4>%s</h4>' % e(head))
-            body.append(table(["", "Before", "After"], [(r, b, a) for r, b, a in zip(MILESTONE_ROWS, before, after)]))
+        when = e(ts[:16].replace("T", " ")) if ts else "not on main yet"
+        items.append('<li>%s <span class="n">%s %s%s</span>%s%s</li>' % (
+            e(name), e(repo), e(sha[:7]), ", " + when if ts else "", "" if ts else " not on main yet",
+            "<details><summary>Note</summary><p class=\"sub\">%s</p></details>" % e(note) if note else ""))
+    body.append("<h3>Milestones</h3><ul>%s</ul>" % "".join(items))
     return section("Before and after", "".join(body), "milestones")
 
 
@@ -1051,6 +1127,8 @@ align-items:start;margin:16px 0}.sections>section{margin:0;min-width:0}.wide{gri
 .sub,.empty,.legend{color:var(--text-secondary)}.empty{font-style:italic}
 .n{display:inline-flex;align-items:center;height:20px;padding:0 8px;margin-left:8px;border:1px solid var(--border);
 border-radius:999px;background:var(--tint);color:var(--text-secondary);font-size:12px;font-weight:500;vertical-align:1px}
+td .n,th .n{display:block;height:auto;padding:0;margin:0;border:0;background:none;font-size:12px;font-weight:400}
+.chg{margin-left:4px;font-weight:600}.chg.better{color:var(--series-3)}.chg.worse{color:var(--warn)}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:16px}
 .tile{background:var(--surface-1);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);padding:16px 18px}
 .tl{color:var(--text-secondary);font-size:12px;font-weight:500}

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tasks-sync.sh: commit everything changed in the private tasks repo and push it (a daily backup).
+# tasks-sync.sh: commit everything changed in the private repo (tasks/ and kb/) and push it (a daily backup).
 #
 # Usage:
 #   scripts/tasks-sync.sh [<dir>]             sync <dir>: git add -A, commit "sync: <YYYY-MM-DD>" if
@@ -10,14 +10,15 @@
 #   scripts/tasks-sync.sh --uninstall         disable the timer and remove both unit files
 #   scripts/tasks-sync.sh -h | --help         this text
 #
-# <dir> defaults to the tasks/ folder of the checkout this script is in. It must be the top of its own git
-# repo, with an upstream on the current branch. It is refused (nothing committed) when it is not its own repo,
-# a checkout or worktree of the repo this script is in, or a clone of it (same remote URL).
+# <dir> defaults to the private/ folder of the checkout this script is in: the private repo, with tasks/ and kb/
+# in it (tasks and kb at the top are links into it). It must be the top of its own git repo, with an upstream on
+# the current branch. It is refused (nothing committed) when it is not its own repo, a checkout or worktree of the
+# repo this script is in, or a clone of it (same remote URL).
 # Output: "tasks-sync: committed <n> file(s) as sync: <date>" or "nothing to commit", then
 # "pushed <k> commit(s) to <upstream>" or "nothing to push". A failure prints one "tasks-sync: <reason>" line
 # on stderr; run by the timer, it shows in: journalctl --user -u clauderaptor-tasks-sync.
 # Exit codes: 0 success, 1 failure, 2 unknown argument.
-# Setup and troubleshooting: README.md, "Back up tasks/ to a private repo".
+# Setup and troubleshooting: README.md, "Back up tasks/ and kb/ to a private repo".
 set -uo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -39,7 +40,7 @@ for arg in "$@"; do
   esac
 done
 if [ "$mode" = uninstall ] && [ "$have_dir" = 1 ]; then echo "tasks-sync: unknown argument: $dir" >&2; exit 2; fi
-[ "$have_dir" = 1 ] || dir="$SELF_DIR/../tasks"
+[ "$have_dir" = 1 ] || dir="$SELF_DIR/../private"
 
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 SERVICE="$UNIT_DIR/$UNIT.service"

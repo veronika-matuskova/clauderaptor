@@ -319,8 +319,9 @@ that names it (e.g. A2) and says what is missing."
     if [ -n "$brief" ]; then
       task+="
 - The change's brief (requirements and acceptance criteria, approved by the user; read it with cat): $brief.
-  For each acceptance criterion with no test that checks it (where its Check names a test or a command a test
-  could run), add a must-fix finding of category missing that names it (e.g. A2)."
+  For each acceptance criterion whose Check names a test, with no test that checks it,
+  add a must-fix finding of category missing that names it (e.g. A2).
+  A criterion whose Check is a command and its output, or a manual check, needs no test of its own."
     fi
     ask="$(asking)"; if [ -n "$ask" ]; then task+="
 - $ask"; fi

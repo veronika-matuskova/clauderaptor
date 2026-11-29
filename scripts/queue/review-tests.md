@@ -24,6 +24,19 @@ your scratch folder, the e2e lock command and the cap command.
 
 ## What to check
 In a change review: the tests the change adds or changes, and the existing tests of the code it changes.
+
+What needs tests, for every kind of finding below and in the suite audit:
+- Only the rules under "Rules for this review" in your system prompt decide which files must have tests (e.g.
+  "every script has tests in tests/"). If they don't say which files, the files that must have tests are code
+  that runs: scripts, app code, CSS that changes behaviour, config the code reads. Docs, prompts, rule files and
+  skill files are not.
+- A file that doesn't have to have tests (e.g. a README, a rule file, a SKILL.md or a prompt): no mutation, and
+  no finding of any kind that asks for a test of it. A change to it that breaks a repo rule is still a `[rule]`
+  finding (item 6).
+- An acceptance criterion whose Check is a command and its expected output (e.g. `git grep -c <pattern>` prints
+  1), or a manual check, is not a missing-test finding because of that Check alone. Changed code in a file that
+  must have tests still needs its tests, as items 1 and 2 say.
+
 1. Mutation: break the code on purpose and check that a test fails.
    - Break only code that isn't a test and that the change adds or changes. Use one mutation at a time: negate a
      condition, move a boundary (`<` to `<=`), delete a statement or call, return early or a constant, drop an
@@ -103,6 +116,7 @@ The report goes back to the session that asked for it. Keep it short, and make t
 ## Suite audit
 A suite audit has no change: look at the whole suite.
 - Read every test file. Run the fast tests once in the copy. Don't run e2e tests.
+- "What needs tests" (under "What to check") holds here too, for mutations and missing tests.
 - Mutation: up to 10 mutations, in code you suspect is weakly tested (few or no asserts reach it).
 - Missing tests: modules, functions or error paths that no test reaches.
 - Report every finding, not only the worst ones: the whole report is saved to a file. Use this format, with no

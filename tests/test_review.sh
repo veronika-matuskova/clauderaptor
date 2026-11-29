@@ -104,6 +104,20 @@ assert_contains "names the saved file"    "$out" "(saved to $REVIEW_DIR/feat-not
 assert_contains "runs in the worktree"    "$(cat "$STUB/cwd")" "$W"
 args="$(cat "$STUB/args")"
 assert_contains "asks for the level and branch" "$args" 'args "high feat/notes"'
+# The code review runs no tests (the test review and the judge do), and says so before the skill's findings.
+norun="Don't run the repo's test suites or test files"
+assert_contains "A1 (29): code: runs no test suites or test files" "$args" "$norun"
+assert_contains "A1 (29): any repo's suite runner or single test file" "$args" \
+  "runs a suite runner (e.g. tests/run.sh, npm test, pytest) or a single test file (e.g. tests/test_<name>.sh)."
+assert_contains "A2 (29): nor do the skill's agents" "$args" "neither you nor any agent the skill starts (tell each one so in its task) runs"
+assert_contains "request 29: reviews by reading the code and the diff" "$args" "Review by reading the code and the diff;"
+assert_contains "A3 (29): a finding that needs a test run is noted" "$args" "could only be confirmed by running tests, report it and say it was not run: the test review and the judge run the tests."
+assert_contains "A4 (29): short commands that are not tests" "$args" \
+  "you may still run short commands that are not tests (git, reading files, bash -n, a one-off call of a function), never a test file or a suite runner."
+assert_contains "A6 (29): code: asks to print the findings" "$args" \
+  "When the skill is done, print every finding as plain text (severity, file:line, summary, failure scenario)."
+pre_norun="${args%%"$norun"*}"; pre_print="${args%%print every finding as plain text*}"
+assert "A6 (29): before the instruction to print the findings" test "${#pre_norun}" -lt "${#pre_print}"
 assert_contains "headless JSON"           "$args" "--output-format"
 assert_contains "no edit tools"           "$args" "Edit,Write,NotebookEdit"
 assert_contains "loads none of the branch's config" "$args" "--safe-mode"
@@ -313,6 +327,7 @@ assert_contains "tests: gives the cap command" "$args" "Cap command: $ROOT/scrip
 assert_contains "tests: no edit tools"        "$args" "Edit,Write,NotebookEdit"
 assert_contains "tests: loads none of the branch's config" "$args" "--safe-mode"
 assert_contains "tests: on Sonnet"        "$(flag --model)" "sonnet"
+assert_not_contains "A7 (29): tests: runs tests, not told not to" "$args" "$norun"
 # The old path, scripts/review.sh, is a link (runners and rules from before the move use it): it still finds the
 # instructions, the config and capped.sh.
 commit 30; out="$(PATH="$TMP/bin:$PATH" bash "$ROOT/scripts/review.sh" --tests "$W" 2>&1)"; args="$(cat "$STUB/args")"
@@ -396,6 +411,7 @@ done
 # A review that left the tests out is saved apart, and it counts only for another one that does.
 commit 17; out="$(REVIEW_SKIP_TESTS=1 rv "$W")"
 assert_contains "REVIEW_SKIP_TESTS=1: tests left out" "$(cat "$STUB/args")" "a separate test review covers them"
+assert_contains "A5 (29): REVIEW_SKIP_TESTS=1: runs no tests either" "$(cat "$STUB/args")" "$norun"
 assert_contains "REVIEW_SKIP_TESTS=1: saved apart" "$out" "(saved to $REVIEW_DIR/feat-notes-$sha-medium-notests.md)"
 rv "$W" >/dev/null
 assert "it doesn't count for a full review"   test -f "$STUB/args"
@@ -422,6 +438,7 @@ assert_contains "suite: names the file"       "$out" "(saved to $REVIEW_DIR/repo
 assert "suite: every finding saved"           grep -q "asserts nothing" "$REVIEW_DIR/repo-suite-$msha.md"
 assert_contains "suite: the task"             "$(cat "$STUB/args")" "Audit the whole test suite of one repo"
 assert_contains "suite: the instructions"     "$(cat "$STUB/args")" "## Suite audit"
+assert_not_contains "A7 (29): suite: runs tests, not told not to" "$(cat "$STUB/args")" "$norun"
 assert_contains "suite: stopped after 3600 s" "$(cat "$STUB/timeout")" "-k 30 3600"
 assert_contains "suite: rules from the audited commit" "$(cat "$STUB/sysprompt")" "The rules to audit by are"
 assert_contains "suite: at that commit"       "$(cat "$STUB/sysprompt")" "the repo's at the audited commit $msha"
@@ -480,6 +497,7 @@ assert_not_contains "judge: not the test review's" "$args" "Mutation: break the 
 assert_contains "judge: gives the lock command" "$args" "$ROOT/scripts/queue/pr-queue.sh lock <command>"
 assert_contains "judge: gives the cap command" "$args" "Cap command: $ROOT/scripts/capped.sh <command>"
 assert_contains "judge: runs test commands under it" "$args" "Run every test command under the cap command"
+assert_not_contains "A7 (29): judge: runs tests, not told not to" "$args" "$norun"
 assert_contains "judge: loads none of the branch's config" "$args" "--safe-mode"
 assert_contains "judge: no edit tools"        "$args" "Edit,Write,NotebookEdit"
 assert_contains "judge: base rules"           "$(cat "$STUB/sysprompt")" "Base rule: tests live in tests/."
@@ -1199,6 +1217,7 @@ commit brief1; printf 'x.\nVerdict: ready\n' > "$STUB/result"
 REVIEW_BRIEF="$TMP/the-brief.md" rv "$W" >/dev/null
 assert_contains "brief: the code review reads it" "$(cat "$STUB/args")" "read the change's brief with cat: $TMP/the-brief.md"
 assert_contains "brief: each criterion not met is a finding" "$(cat "$STUB/args")" "For each acceptance criterion the change doesn't meet, add an important finding"
+assert_contains "A5 (29): brief: runs no tests either" "$(cat "$STUB/args")" "$norun"
 REVIEW_BRIEF="$TMP/the-brief.md" rv --tests "$W" >/dev/null
 assert_contains "brief: the test review reads it" "$(cat "$STUB/args")" "The change's brief (requirements and acceptance criteria, approved by the user; read it with cat): $TMP/the-brief.md"
 assert_contains "brief: an untested criterion is missing" "$(cat "$STUB/args")" "add a must-fix finding of category missing"
@@ -1238,6 +1257,7 @@ for bad in 'max_sniff_requests=x' 'other=1' 'max_sniff_requests=-1'; do
 done
 commit sniffnoconf; SNIFF_CONFIG="$TMP/nope.conf" rv "$W" >/dev/null
 assert_not_contains "A15 (4a): no config file: not told to ask" "$(cat "$STUB/args")" "Sniff: <claim>"
+assert_contains "A5 (29): no sniff lines: runs no tests either" "$(cat "$STUB/args")" "$norun"
 # The branch's earlier sniff files: of commits HEAD descends from, oldest first; not of a commit off the branch
 # or of another repo's branch of the same name.
 printf 'Flags: 0 hard, 0 soft\n' | tee "$REVIEW_DIR/feat-notes-$p0-sniff.md" > "$REVIEW_DIR/feat-notes-$p1-sniff.md"
@@ -1251,6 +1271,7 @@ assert_contains "A14 (4a): the code review gets the earlier sniff files, oldest 
   "Earlier sniff results on this branch, oldest first (read each with cat): $REVIEW_DIR/feat-notes-$p0-sniff.md $REVIEW_DIR/feat-notes-$p1-sniff.md."
 assert_not_contains "A14 (4a): the code review: not a commit off the branch" "$args" "$sside"
 assert_not_contains "A14 (4a): the code review: not another repo's" "$args" "$sother"
+assert_contains "A5 (29): earlier sniffs: runs no tests either" "$args" "$norun"
 rv --tests "$W" >/dev/null; args="$(cat "$STUB/args")"
 assert_contains "A14 (4a): the test review gets them too" "$args" \
   "- Earlier sniff results on this branch, oldest first (read each with cat): $REVIEW_DIR/feat-notes-$p0-sniff.md $REVIEW_DIR/feat-notes-$p1-sniff.md."

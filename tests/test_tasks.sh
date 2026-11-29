@@ -493,6 +493,8 @@ fresh; t import "$TMP/a7.json"; assert "no tasks.json: other file imported" test
 fresh; echo '{"version": 1, "epics": []}' > "$TJ"; t import "$TMP/a7.json"; assert "empty backup: other file imported" test "$RC" -eq 0
 fresh; echo '{"version": 1, "epics": []}' > "$TMP/empty.json"; t import "$TMP/empty.json"
 assert "empty file into a fresh store" test "$OUT" = "imported 0 epics, 0 stories from $TMP/empty.json"
+fresh; ln -s "$TMP/nowhere.json" "$TJ"; t import "$TMP/a7.json"
+fails "dangling tasks.json link: not the same file, guard refuses" "$(guard)"; assert "link kept" test -L "$TJ"
 
 echo "-- import, move and edit: options and paths (A13)"
 fresh; mkdir -p "$TMP/A13a" "$TMP/A13b"; cp "$TMP/a7.json" "$TMP/A13a/tasks.json"

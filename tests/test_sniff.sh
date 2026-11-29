@@ -491,6 +491,8 @@ bs "$(brief $'- Changes: none\n- Change `export()` in `a.js`.' "$CH_CRIT")"
 assert "A5 (30b): Changes: none gives no changed names" test "$out" = "Flags: 0 hard, 0 soft"
 bs "$(brief $'- Changes: the docs\n- Change `export()` in `a.js`.' "$CH_CRIT")"
 assert "A5 (30b): a Changes line with no names gives none" test "$out" = "Flags: 0 hard, 0 soft"
+bs "$(brief $'- Changes: the docs (not `x = export()`)' "$CH_CRIT")" --commit "$C1"
+assert "30b fix 2: a call inside a longer code span on the Changes line isn't a bare f()" test "$out" = "Flags: 0 hard, 0 soft"
 bs "$(brief $'- Changes: `export()`\n- Changes: `a.js`' "$CH_CRIT")"
 assert_contains "two Changes lines (30b fix 1): the first line's name is changed" "$out" "hard left out (line 7): \`export()\` — \`export()\` is also called from \`b.js:12\`"
 assert_contains "two Changes lines (30b fix 1): the second line's name is changed" "$out" "hard left out (line 8): \`a.js\` — \`a.js\` is also used by the test \`tests/test_a.sh:2\`"
@@ -509,7 +511,7 @@ GR="$TMP/grepo"; git init -q -b main "$GR"; mkdir -p "$GR/tests"
 printf 'function rules() {}\n' > "$GR/lib.js"
 for e in md txt json yml yaml toml; do printf 'the rules apply, see lib.js\n' > "$GR/n.$e"; done
 printf 'rules();\n' > "$GR/g.js"; printf 'rules()\n' > "$GR/hook"
-printf 'see lib.js\n' > "$GR/tests/n2.md"
+printf 'see lib.js\n' > "$GR/tests/n2.md"; printf 'the rules apply, see lib.js\n' > "$GR/N.MD"
 git -C "$GR" add -A; git -C "$GR" commit -q -m g
 gs() { local t="$1"; shift; printf '%s\n' "$t" > "$TMP/brief.md"; out="$(bash "$S" "$TMP/brief.md" --brief --repo "$GR" "$@" 2>&1)"; rc=$?; }
 for r in '- Changes: `rules()`' '- Change `rules()`.'; do
@@ -519,6 +521,7 @@ for r in '- Changes: `rules()`' '- Change `rules()`.'; do
   for e in md txt json yml yaml toml; do
     assert_not_contains "A7 (30b): $r: n.$e isn't a hit" "$out" "n.$e"
   done
+  assert_not_contains "A7 (30b): $r: an upper-case N.MD isn't a hit (the extension match ignores case)" "$out" "N.MD"
   assert_contains "A7 (30b): $r: two flags" "$out" "Flags: 2 hard, 0 soft"
 done
 gs "$(brief '- Changes: `lib.js`' "$CH_CRIT")"

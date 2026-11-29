@@ -104,8 +104,9 @@ assert "themes: iris-neon-dark is tracked" bash -c "! git -C '$G' check-ignore -
 assert "themes: iris-neon-light is tracked" bash -c "! git -C '$G' check-ignore -q claude/themes/iris-neon-light.json"
 
 # The private repo is cloned at private/; tasks and kb are links into it: all three ignored, only at the top
-mkdir -p "$G/private/tasks" "$G/private/kb" "$G/apps/stats" "$G/docs/kb" "$G/docs/tasks"
-touch "$G/private/tasks/ideas.md" "$G/private/kb/a.md" "$G/apps/stats/tasks.py" "$G/docs/kb/b.md" "$G/docs/tasks/c.md"
+mkdir -p "$G/private/tasks" "$G/private/kb" "$G/apps/stats" "$G/docs/kb" "$G/docs/tasks" "$G/docs/private"
+touch "$G/private/tasks/ideas.md" "$G/private/kb/a.md" "$G/apps/stats/tasks.py" "$G/docs/kb/b.md" "$G/docs/tasks/c.md" \
+  "$G/docs/private/d.md"
 ln -s private/tasks "$G/tasks"; ln -s private/kb "$G/kb"
 assert "private: the private repo is ignored" git -C "$G" check-ignore -q private/tasks/ideas.md
 assert "private: the tasks link is ignored" git -C "$G" check-ignore -q tasks
@@ -113,6 +114,7 @@ assert "private: the kb link is ignored" git -C "$G" check-ignore -q kb
 assert "private: apps/stats/tasks.py is tracked" bash -c "! git -C '$G' check-ignore -q apps/stats/tasks.py"
 assert "private: a kb folder below the top is tracked" bash -c "! git -C '$G' check-ignore -q docs/kb/b.md"
 assert "private: a tasks folder below the top is tracked" bash -c "! git -C '$G' check-ignore -q docs/tasks/c.md"
+assert "private: a private folder below the top is tracked" bash -c "! git -C '$G' check-ignore -q docs/private/d.md"
 assert "private: tasks/.gitkeep is no longer an exception" bash -c "! grep -q 'tasks/.gitkeep' '$G/.gitignore'"
 # A tracked file under the tasks link shows as deleted, and then the queue won't pull the main checkout
 assert "private: nothing under tasks/ is tracked" test -z "$(git -C "$ROOT" ls-files tasks)"

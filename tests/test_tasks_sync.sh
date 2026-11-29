@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Tests for tasks-sync.sh: real git against local bare remotes in $TMP, a stub systemctl on PATH, HOME and
 # XDG_CONFIG_HOME in $TMP. $ROOT/scripts/tasks-sync.sh only runs with a $TMP folder, --help or a bad argument;
-# runs without a folder use a copy under $TMP (its default would be the real tasks/).
+# runs without a folder use a copy under $TMP (its default would be the real private/).
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/lib.sh"
 
@@ -217,22 +217,34 @@ assert_contains "A8 commit: message" "$ERR" "tasks-sync: commit failed: hook say
 assert "A8 commit: one stderr line" test "$(printf '%s\n' "$ERR" | wc -l)" = 1
 assert "A8 commit: remote unchanged" test "$(git -C "$TMP/rem/a8b.git" rev-parse main)" = "$remote_before"
 
-# --- A9: no <dir>: tasks/ next to the script's checkout (a copy in a folder that is not a git repo)
+# --- A9: no <dir>: private/ next to the script's checkout (a copy in a folder that is not a git repo), with the
+# tasks and kb links into it
 D="$TMP/R9"; mkdir -p "$D/scripts"; cp "$S" "$D/scripts/tasks-sync.sh"
 U="$D/scripts/tasks-sync.sh"
-mk a9; mv "$TMP/t/a9" "$D/tasks"; echo c > "$D/tasks/new.txt"
+mk a9; mv "$TMP/t/a9" "$D/private"; mkdir -p "$D/private/tasks" "$D/private/kb"
+ln -s private/tasks "$D/tasks"; ln -s private/kb "$D/kb"
+echo c > "$D/tasks/new.txt"; echo d > "$D/kb/a.md"
 run "$D/scripts/tasks-sync.sh"
 assert "A9 exit 0" test "$RC" = 0
-assert "A9 new commit in R/tasks" test "$(git -C "$D/tasks" log -1 --format=%s)" = "sync: $today"
-assert "A9 pushed" test "$(git -C "$TMP/rem/a9.git" rev-parse main)" = "$(git -C "$D/tasks" rev-parse HEAD)"
+assert_contains "A9 both files committed" "$OUT" "tasks-sync: committed 2 file(s) as sync: $today"
+assert "A9 new commit in R/private" test "$(git -C "$D/private" log -1 --format=%s)" = "sync: $today"
+assert "A9 tasks/ and kb/ in the commit" test "$(git -C "$D/private" show --name-only --format= HEAD | sort | tr '\n' ' ')" = "kb/a.md tasks/new.txt "
+assert "A9 pushed" test "$(git -C "$TMP/rem/a9.git" rev-parse main)" = "$(git -C "$D/private" rev-parse HEAD)"
+# A tasks/ repo next to the script (the layout before private/) is no longer the default
+O="$TMP/R9old"; mkdir -p "$O/scripts"; cp "$S" "$O/scripts/tasks-sync.sh"
+mk a9old; mv "$TMP/t/a9old" "$O/tasks"; echo c > "$O/tasks/new.txt"; before="$(count "$O/tasks")"
+run "$O/scripts/tasks-sync.sh"
+assert "A9 old layout: exit 1" test "$RC" = 1
+assert "A9 old layout: names private/" test "$ERR" = "tasks-sync: no folder $O/scripts/../private"
+assert "A9 old layout: no new commit in tasks/" test "$(count "$O/tasks")" = "$before"
 
 # --- an empty <dir> is a missing folder, not the default
 E="$TMP/R10"; mkdir -p "$E/scripts"; cp "$S" "$E/scripts/tasks-sync.sh"
-mk e10; mv "$TMP/t/e10" "$E/tasks"; echo c > "$E/tasks/new.txt"; before="$(count "$E/tasks")"
+mk e10; mv "$TMP/t/e10" "$E/private"; echo c > "$E/private/new.txt"; before="$(count "$E/private")"
 run "$E/scripts/tasks-sync.sh" ""
 assert "empty folder: exit 1" test "$RC" = 1
 assert "empty folder: message" test "$ERR" = "tasks-sync: no folder "
-assert "empty folder: no new commit in tasks/" test "$(count "$E/tasks")" = "$before"
+assert "empty folder: no new commit in private/" test "$(count "$E/private")" = "$before"
 
 # --- A10: arguments
 run "$S" --help
@@ -240,8 +252,8 @@ assert "A10 help exit 0" test "$RC" = 0
 assert_contains "A10 help --install" "$OUT" "--install"
 assert_contains "A10 help --uninstall" "$OUT" "--uninstall"
 assert_contains "A10 help exit codes" "$OUT" "Exit codes: 0 success, 1 failure, 2 unknown argument"
-assert_contains "A10 help default folder" "$OUT" "defaults to the tasks/ folder"
-assert_contains "A10 help README" "$OUT" "Back up tasks/ to a private repo"
+assert_contains "A10 help default folder" "$OUT" "defaults to the private/ folder"
+assert_contains "A10 help README" "$OUT" "Back up tasks/ and kb/ to a private repo"
 run "$S" -h
 assert "A10 -h exit 0" test "$RC" = 0
 run "$S" --bogus
@@ -289,10 +301,10 @@ assert "A11 only two files" test "$(find "$UD" -type f | wc -l)" = 2
 assert "A11 no XDG exit 0" test "$RC" = 0
 assert "A11 no XDG service in HOME" test -f "$HOME/.config/systemd/user/clauderaptor-tasks-sync.service"
 assert "A11 no XDG timer in HOME" test -f "$HOME/.config/systemd/user/clauderaptor-tasks-sync.timer"
-# No <dir>: A9's copy writes its tasks folder
+# No <dir>: A9's copy writes its private folder
 run "$D/scripts/tasks-sync.sh" --install
 assert "A11 default dir exit 0" test "$RC" = 0
-assert "A11 default dir ExecStart" grep -qxF "ExecStart=\"$(readlink -f "$D/scripts/tasks-sync.sh")\" \"$(cd "$D/tasks" && pwd -P)\"" "$UD/clauderaptor-tasks-sync.service"
+assert "A11 default dir ExecStart" grep -qxF "ExecStart=\"$(readlink -f "$D/scripts/tasks-sync.sh")\" \"$(cd "$D/private" && pwd -P)\"" "$UD/clauderaptor-tasks-sync.service"
 # ExecStart is the script's absolute real path, also when run by a relative path or through a symlink
 mkdir -p "$TMP/RP/scripts"; cp "$S" "$TMP/RP/scripts/tasks-sync.sh"; ln -s "$TMP/RP/scripts/tasks-sync.sh" "$TMP/lnk.sh"
 ( cd "$TMP/RP" && bash scripts/tasks-sync.sh --install "$TMP/t/i1" >/dev/null 2>&1 ); RC=$?
@@ -399,10 +411,11 @@ assert_contains "A15 last daemon-reload fails: message" "$ERR" "tasks-sync: syst
 assert "A15 last daemon-reload fails: files were removed" test ! -e "$UD/clauderaptor-tasks-sync.timer"
 
 # --- A17: the README documents it
-for pat in '### Back up tasks/ to a private repo' 'tasks-sync.sh --install' 'tasks-sync.sh --uninstall' 'gh repo create' \
-           'list-timers clauderaptor-tasks-sync' 'journalctl --user -u clauderaptor-tasks-sync' 'has no upstream'; do
+for pat in '### Back up tasks/ and kb/ to a private repo' 'tasks-sync.sh --install' 'tasks-sync.sh --uninstall' 'gh repo create' \
+           'list-timers clauderaptor-tasks-sync' 'journalctl --user -u clauderaptor-tasks-sync' 'has no upstream' \
+           'ln -s private/tasks tasks' 'ln -s private/kb kb' "defaults to the \`private/\`"; do
   assert "A17 README has: $pat" grep -qF -e "$pat" "$ROOT/README.md"
 done
-assert "A17 tasks bullet links to the subsection" grep -q 'Clone repos you work on.*(#back-up-tasks-to-a-private-repo)' "$ROOT/README.md"
+assert "A17 tasks bullet links to the subsection" grep -q 'Clone repos you work on.*(#back-up-tasks-and-kb-to-a-private-repo)' "$ROOT/README.md"
 
 finish

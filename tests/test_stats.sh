@@ -319,7 +319,16 @@ assert_contains "judge rulings: confirmed" "$got" "confirmed|2|0.5|0.5"
 assert_contains "judge rulings: downgraded" "$got" "downgraded|1|0.25|0.5"
 assert_contains "judge rulings: rejected" "$got" "rejected|1|0.25|0.5"
 assert_contains "cost by kind and level" "$(q "SELECT kind, level, reviews, cost_usd FROM v_cost_by_kind_level WHERE kind = 'code' AND level = 'high'")" "code|high|1|1.3"
-assert "schema version recorded once" test "$(q "SELECT COUNT(*) || ':' || MAX(version) FROM schema_version")" = "1:7"
+assert "schema version recorded once" test "$(q "SELECT COUNT(*) || ':' || MAX(version) FROM schema_version")" = "1:8"
+
+# An agent's own test review (its sidecar says "by": "agent"), in $DB's ingest state like the other files: an
+# older db reads it again and fills its run_by.
+# shellcheck disable=SC2016  # literal dollar sign, not an expansion
+printf '# Test review of feat/ag at 555555555555 (cost $0.30, 40 s)\nVerdict: ready\n' > "$R/feat-ag-555555555555-tests.md"
+printf '{"v":1,"kind":"tests","branch":"feat/ag","file":"feat-ag-555555555555-tests.md","cost_usd":0.3,"by":"agent"}\n' \
+  > "$R/feat-ag-555555555555-tests.json"
+ingest >/dev/null
+assert "an agent's review: run_by agent" test "$(q "SELECT run_by FROM reviews WHERE id = 'feat-ag-555555555555-tests.md'")" = agent
 
 echo "-- a version 1 db is migrated"
 DB2="$TMP/out/v1.db"
@@ -342,11 +351,15 @@ d = sqlite3.connect(sys.argv[2])
 c.executemany("INSERT INTO ingest_state VALUES (?, ?, ?, ?, ?)", d.execute("SELECT * FROM ingest_state"))
 c.commit()' "$DB2" "$DB"
 ingest "$DB2" >/dev/null
-assert "migrated: version 7" test "$(q "SELECT group_concat(version) FROM schema_version")" = 7
+assert "migrated: version 8" test "$(q "SELECT group_concat(version) FROM schema_version")" = 8
 assert "migrated: jobs.found added and filled" test "$(q "SELECT COUNT(*) FROM jobs WHERE found = 'code,tests'")" -eq 1
 assert "migrated: review files read again, rulings filled" test "$(q "SELECT COUNT(*) FROM findings WHERE ruling = 'confirmed'")" -eq 2
 assert "migrated: tests_skipped filled" test "$(q "SELECT tests_skipped FROM reviews WHERE id = 'feat-c-444444444444-low.md'")" = 1
 assert "migrated: the views are the new ones" test "$(q "SELECT group_concat(DISTINCT kind) FROM v_findings_by_severity")" = "code,tests"
+assert "A6 (24a-2): migrated from 1: MAX(version) is 8" test "$(q "SELECT MAX(version) FROM schema_version")" = 8
+assert "A6 (24a-2): the agent's review read again, its run_by filled: agent" \
+  test "$(q "SELECT run_by FROM reviews WHERE id = 'feat-ag-555555555555-tests.md'")" = agent
+assert "A6 (24a-2): a review without a sidecar: queue" test "$(q "SELECT run_by FROM reviews WHERE id = 'feat-b-222222222222-high.md'")" = queue
 unset DB2
 
 echo "-- a version 5 db is migrated: the judge's sources filled"
@@ -358,7 +371,7 @@ c.executescript("ALTER TABLE findings DROP COLUMN source; DROP TABLE milestones;
 c.commit()' "$DB5"
 assert "the v5 db has no source column" test "$(DB2="$DB5" q "SELECT COUNT(*) FROM pragma_table_info('findings') WHERE name = 'source'")" -eq 0
 ingest "$DB5" >/dev/null
-assert "A2: migrated from 5: version 7" test "$(DB2="$DB5" q "SELECT group_concat(version) FROM schema_version")" = 7
+assert "A2: migrated from 5: version 8" test "$(DB2="$DB5" q "SELECT group_concat(version) FROM schema_version")" = 8
 assert "A2: findings.source exists" test "$(DB2="$DB5" q "SELECT COUNT(*) FROM pragma_table_info('findings') WHERE name = 'source'")" -eq 1
 assert "A2: the judge file read again, its sources filled" test "$(DB2="$DB5" q "SELECT group_concat(n || ':' || ifnull(source, '-'), ' ') FROM (SELECT * FROM findings WHERE review_id = 'feat-a-111111111111-judge.md' ORDER BY n)")" = "1:code 2:tests 3:code 4:tests"
 assert "A2: and the milestones table made" test "$(DB2="$DB5" q "SELECT COUNT(*) FROM milestones")" -eq 0
@@ -375,10 +388,27 @@ assert "the v6 db has no note column" test "$(DB2="$DB6" q "SELECT COUNT(*) FROM
 echo '[{"name": "six", "repo": "app", "commit": "abcdef1", "note": "six to seven"}]' > "$TMP/m6.json"
 out="$(STATS_MILESTONES_FILE="$TMP/m6.json" ingest "$DB6")"; rc=$?
 assert "note A5: migrated from 6: exit 0" test "$rc" -eq 0
-assert "note A5: migrated from 6: version 7" test "$(DB2="$DB6" q "SELECT group_concat(version) FROM schema_version")" = 7
+assert "note A5: migrated from 6: version 8" test "$(DB2="$DB6" q "SELECT group_concat(version) FROM schema_version")" = 8
 assert "note A5: milestones.note exists" test "$(DB2="$DB6" q "SELECT COUNT(*) FROM pragma_table_info('milestones') WHERE name = 'note'")" -eq 1
 assert "note A5: the milestones file's note is filled" test "$(DB2="$DB6" q "SELECT ifnull(note, '-') FROM milestones WHERE name = 'six'")" = "six to seven"
 assert "note A5: the review files read again, the judge's sources filled" test "$(DB2="$DB6" q "SELECT group_concat(n || ':' || ifnull(source, '-'), ' ') FROM (SELECT * FROM findings WHERE review_id = 'feat-a-111111111111-judge.md' ORDER BY n)")" = "1:code 2:tests 3:code 4:tests"
+
+echo "-- a version 7 db is migrated: reviews.run_by added and filled"
+# A row whose review files are gone isn't read again: it is the queue's, like every review from before the mark.
+DB7="$TMP/out/v7.db"; cp "$DB" "$DB7"
+python3 -I -B -c 'import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.executescript("DROP VIEW v_findings_by_severity; DROP VIEW v_cost_by_kind_level; ALTER TABLE reviews DROP COLUMN run_by; "
+  "DELETE FROM schema_version; INSERT INTO schema_version VALUES (7);")
+c.execute("INSERT INTO reviews (id, kind, cost_usd) VALUES (?, ?, ?)", ("gone-777777777777-tests.md", "tests", 0.1))
+c.commit()' "$DB7"
+Q7() { DB2="$DB7" q "$1"; }
+assert "the v7 db has no run_by column" test "$(Q7 "SELECT COUNT(*) FROM pragma_table_info('reviews') WHERE name = 'run_by'")" -eq 0
+ingest "$DB7" >/dev/null
+assert "migrated from 7: version 8" test "$(Q7 "SELECT group_concat(version) FROM schema_version")" = 8
+assert "migrated from 7: the agent's review: agent" test "$(Q7 "SELECT run_by FROM reviews WHERE id = 'feat-ag-555555555555-tests.md'")" = agent
+assert "migrated from 7: a row whose files are gone: queue" test "$(Q7 "SELECT ifnull(run_by, 'null') FROM reviews WHERE id = 'gone-777777777777-tests.md'")" = queue
+assert "migrated from 7: the views count it" test "$(Q7 "SELECT reviews FROM v_cost_by_kind_level WHERE kind = 'tests'")" -eq 2
 
 echo "-- linking reviews to jobs, sidecar-only reviews, a branch in two repos"
 S2="$TMP/state2"; R2="$S2/reviews"; DB2="$TMP/out/links.db"
@@ -426,6 +456,63 @@ assert_contains "a review with only a sidecar is stored" \
 assert_contains "a branch in two repos' job files: no repo" "$(q "SELECT ifnull(repo,'none') FROM jobs WHERE branch = 'feat/dup'")" "none"
 assert_contains "a branch in one repo's job files: that repo" "$(q "SELECT ifnull(repo,'none') FROM jobs WHERE branch = 'feat/solo'")" "one"
 unset DB2
+
+echo "-- an agent's own reviews, apart from the queue's (run_by)"
+SA="$TMP/state-agents"; RA="$SA/reviews"; DBA="$TMP/out/agents.db"
+mkdir -p "$RA" "$SA/repos/app/done"
+QA() { DB2="$DBA" q "$1"; }
+# review_file <name> <title line> [finding line]: a review's .md in $RA, ending with its verdict
+review_file() { { echo "$2"; [ -z "${3:-}" ] || echo "$3"; echo "Verdict: ready"; } > "$RA/$1"; }
+# sidecar_file <name> <branch> <kind> <cost> <finished> [by]: its sidecar, with "by" when given
+sidecar_file() {
+  printf '{"v":1,"kind":"%s","branch":"%s","file":"%s.md","cost_usd":%s,"finished":"%s"%s}\n' \
+    "$3" "$2" "$1" "$4" "$5" "${6:+,\"by\":\"$6\"}" > "$RA/$1.json"
+}
+# feat/ag: an agent's test review, then the queue reuses it 60 s later (job j-ag); feat/qu: a queue test review with
+# its own run's event 60 s after it (job j-qu); they differ in cost and findings.
+review_file feat-ag-a00000000001-tests.md '# Test review of feat/ag at a00000000001 (60 s)' '1. [nit] [mutation] t/a.sh:1: synthetic.'
+sidecar_file feat-ag-a00000000001-tests feat/ag tests 0.25 2026-06-01T10:00:00.000Z agent
+review_file feat-qu-a00000000002-tests.md '# Test review of feat/qu at a00000000002 (60 s)' \
+  $'1. [should-fix] [mutation] t/b.sh:1: synthetic.\n2. [should-fix] [empty] t/b.sh:9: synthetic.'
+sidecar_file feat-qu-a00000000002-tests feat/qu tests 0.75 2026-06-01T10:00:00.000Z queue
+# Code reviews whose sidecar has no "by", that have no sidecar, or whose "by" is another value.
+review_file feat-nb-a00000000003-low.md '# Review of feat/nb at a00000000003 (/code-review low, 5 s)'
+sidecar_file feat-nb-a00000000003-low feat/nb code 0.1 2026-06-01T10:00:00.000Z
+review_file feat-ns-a00000000004-low.md '# Review of feat/ns at a00000000004 (/code-review low, 5 s)'
+review_file feat-xx-a00000000005-low.md '# Review of feat/xx at a00000000005 (/code-review low, 5 s)'
+sidecar_file feat-xx-a00000000005-low feat/xx code 0.1 2026-06-01T10:00:00.000Z x
+# feat/mg: an agent's test review at 09:00, with no event and before its branch's job (09:30), then the queue's
+# code review in that job; the job merges at 10:00. Its job file names the branch's repo.
+review_file feat-mg-a00000000006-tests.md '# Test review of feat/mg at a00000000006 (60 s)'
+sidecar_file feat-mg-a00000000006-tests feat/mg tests 0.4 2026-06-01T09:00:00.000Z agent
+review_file feat-mg-a00000000007-medium.md '# Review of feat/mg at a00000000007 (/code-review medium, 60 s)'
+sidecar_file feat-mg-a00000000007-medium feat/mg code 0.6 2026-06-01T09:40:00.000Z queue
+printf 'worktree=/x/app-mg\nbranch=feat/mg\n' > "$SA/repos/app/done/1-feat-mg.job"
+{ ev2 2026-06-01T10:01:00.000Z review_finished j-ag feat/ag '"kind":"tests","review_file":"feat-ag-a00000000001-tests.md"'
+  ev2 2026-06-01T10:01:00.000Z review_finished j-qu feat/qu '"kind":"tests","review_file":"feat-qu-a00000000002-tests.md"'
+  ev2 2026-06-01T09:30:00.000Z job_started j-mg feat/mg
+  ev2 2026-06-01T09:40:30.000Z review_finished j-mg feat/mg '"kind":"code","review_file":"feat-mg-a00000000007-medium.md"'
+  ev2 2026-06-01T10:00:00.000Z merged j-mg feat/mg '"pr":3'; } | sed 's/"repo":"one"/"repo":"app"/' > "$SA/events.jsonl"
+PR_QUEUE_DIR="$SA" ingest "$DBA" >/dev/null
+RB="SELECT ifnull(run_by, 'null') FROM reviews WHERE id"
+assert "A5 (24a-2): a sidecar's \"by\": \"agent\": run_by agent" test "$(QA "$RB = 'feat-ag-a00000000001-tests.md'")" = agent
+assert "A5 (24a-2): \"by\": \"queue\": queue" test "$(QA "$RB = 'feat-qu-a00000000002-tests.md'")" = queue
+assert "A5 (24a-2): a sidecar without by: queue" test "$(QA "$RB = 'feat-nb-a00000000003-low.md'")" = queue
+assert "A5 (24a-2): an .md with no sidecar: queue" test "$(QA "SELECT sidecar || ':' || run_by FROM reviews WHERE id = 'feat-ns-a00000000004-low.md'")" = 0:queue
+assert "A5 (24a-2): another by (x): queue" test "$(QA "$RB = 'feat-xx-a00000000005-low.md'")" = queue
+L="SELECT ifnull(job_id, 'none') || '|' || ifnull(cached, 'null') FROM reviews WHERE id"
+assert "A7 (24a-2): an agent's review with an event 60 s after it: reused once, linked to that job" \
+  test "$(QA "$L = 'feat-ag-a00000000001-tests.md'")" = "j-ag|1"
+assert "A7 (24a-2): a queue review with the same 60-s event: its own run, not cached" \
+  test "$(QA "$L = 'feat-qu-a00000000002-tests.md'")" = "j-qu|0"
+assert "A8 (24a-2): cost by kind and level: tests, only the queue's review and its cost" \
+  test "$(QA "SELECT reviews || '|' || cost_usd FROM v_cost_by_kind_level WHERE kind = 'tests'")" = "1|0.75"
+assert "A8 (24a-2): findings by severity: only the queue review's findings" \
+  test "$(QA "SELECT group_concat(sev_norm || ':' || findings) FROM v_findings_by_severity WHERE kind = 'tests'")" = "major:2"
+assert "A9 (24a-2): the agent's review before the job: no job, its branch's repo" \
+  test "$(QA "$L = 'feat-mg-a00000000006-tests.md'")|$(QA "SELECT repo FROM reviews WHERE id = 'feat-mg-a00000000006-tests.md'")" = "none|null|app"
+assert "A9 (24a-2): its branch's review cost counts it with the queue's (0.4 + 0.6)" \
+  test "$(QA "SELECT review_cost_usd FROM v_cost_per_merged_branch WHERE branch = 'feat/mg'")" = 1.0
 
 echo "-- a job replaced in the queue is no round"
 S3="$TMP/state3"; mkdir -p "$S3/reviews"; DB2="$TMP/out/replaced.db"
@@ -778,7 +865,7 @@ c.execute("DELETE FROM ingest_state WHERE path LIKE ?", ("transcript:%",))
 c.commit()' "$DB3"
 PR_QUEUE_DIR="$S4" ingest "$DB3" >/dev/null
 DB2="$DB3"
-assert "migrated: version 7" test "$(q "SELECT group_concat(version) FROM schema_version")" = 7
+assert "migrated: version 8" test "$(q "SELECT group_concat(version) FROM schema_version")" = 8
 assert "migrated: the sessions are read" test "$(q "SELECT COUNT(*) FROM sessions")" -eq 22
 assert_contains "migrated: the views work" "$(q "SELECT agent_cost_usd_est FROM v_cost_per_merged_branch")" "11.6"
 unset DB2 PROJ
@@ -848,7 +935,7 @@ c.executescript("DROP VIEW v_cost_per_merged_branch; DROP VIEW v_escaped_defects
   "DROP TABLE main_commit_files; DROP TABLE rule_changes; DELETE FROM schema_version; INSERT INTO schema_version VALUES (4);")
 c.commit()' "$DB4"
 PROJ="$P8" PR_QUEUE_DIR="$S8" ingest "$DB4" >/dev/null
-assert "migrated from 4: version 7" test "$(DB2="$DB4" q "SELECT group_concat(version) FROM schema_version")" = 7
+assert "migrated from 4: version 8" test "$(DB2="$DB4" q "SELECT group_concat(version) FROM schema_version")" = 8
 assert_contains "migrated from 4: branch_eff filled, the view works" \
   "$(DB2="$DB4" q "SELECT group_concat(branch || ':' || agent_sessions, ' ') FROM (SELECT * FROM v_cost_per_merged_branch ORDER BY branch)")" "feat/e:1 feat/q:1"
 

@@ -42,7 +42,8 @@
 # An audit is saved as <repo>-suite-<sha>.md with every finding. It prints only its summary and the file,
 # and exits 0, or 2 if it didn't run.
 # Each review saved gets a sidecar <review>.json next to it, for stats: the session's ids, cost, time and tokens,
-# its verdict and exit code, never its text (a cached review gets none).
+# its verdict and exit code, never its text (a cached review gets none, so a reused one keeps its own), and who ran
+# it: "by": "queue" when REVIEW_BY is exactly queue (pr-queue.sh sets it), else "agent" (an agent's own review).
 # A judge gets the review files (the ones that need changes) and the branch's earlier judgements, decides for
 # each blocking finding whether it is real and worth fixing, and lists what the agent must fix. It is saved
 # as <branch>-<sha>-judge.md, with the paths of the reviews it judged; a commit already judged ready on the same
@@ -496,7 +497,7 @@ sidecar() {
   rm -f -- "${out%.md}.json"
   python3 -I -c '
 import datetime, json, os, sys, tempfile
-src, dst, kind, branch, sha, level, skipped, verdict, rc = sys.argv[1:]
+src, dst, kind, branch, sha, level, skipped, verdict, rc, by = sys.argv[1:]
 with open(src) as f: d = json.load(f)
 if not isinstance(d, dict): d = {}
 num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
@@ -508,7 +509,7 @@ s = {"v": 1, "kind": kind, "branch": branch or None, "sha": sha or None, "level"
      "session_id": d["session_id"] if isinstance(d.get("session_id"), str) else None,
      "cost_usd": num(d.get("total_cost_usd")), "duration_ms": num(d.get("duration_ms")),
      "duration_api_ms": num(d.get("duration_api_ms")), "num_turns": num(d.get("num_turns")),
-     "verdict": verdict or None, "exit": int(rc),
+     "verdict": verdict or None, "exit": int(rc), "by": by,
      "usage": pick(d.get("usage"), ("input_tokens", "output_tokens", "cache_creation_input_tokens",
                                     "cache_read_input_tokens")),
      "model_usage": {str(m): pick(u, ("inputTokens", "outputTokens", "cacheReadInputTokens",
@@ -523,7 +524,8 @@ except BaseException:
     os.unlink(tmp); raise
 ' "$json" "${out%.md}.json" "$mode" "$branch" "$(git -C "$wt" rev-parse -q --verify "$sha^{commit}")" \
     "$([ "$mode" != code ] || echo "$level")" \
-    "$(if [ "$mode" = code ]; then if [ -n "$suffix" ]; then echo true; else echo false; fi; fi)" "$(verdict "$out")" "$1"
+    "$(if [ "$mode" = code ]; then if [ -n "$suffix" ]; then echo true; else echo false; fi; fi)" "$(verdict "$out")" "$1" \
+    "$(if [ "${REVIEW_BY:-}" = queue ]; then echo queue; else echo agent; fi)"
 }
 trap 'rc=$?; { sidecar "$rc"; } >/dev/null 2>&1; rm -rf ${json:+"$json"} ${sysprompt:+"$sysprompt"} ${scratch:+"$scratch"}' EXIT
 

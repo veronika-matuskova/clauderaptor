@@ -278,6 +278,9 @@ assert "A2: lib's header" test "$(qcard lib head "$QOUT")" = "lib 1 running"
 assert "A2: web's header" test "$(qcard web head "$QOUT")" = "web 1 running"
 assert "A2: idle's header is just its name" test "$(qcard idle head "$QOUT")" = idle
 assert_contains "A2: the run badge holds the dot and the count" "$(qcard app raw "$QOUT")" '<span class="badge run"><i class="dot"></i>1 running</span>'
+assert_contains "A2: the decision badge is badge warn" "$(qcard app raw "$QOUT")" '<span class="badge warn">1 needs your decision</span>'
+assert_contains "A9: app's Running group is a ul.q" "$(qcard app raw "$QOUT")" '<h4>Running</h4><ul class="q">'
+assert_contains "A9: and its Needs attention group" "$(qcard app raw "$QOUT")" '<h4>Needs attention</h4><ul class="q">'
 for r in app idle lib web; do assert_not_contains "A2: no zero count in $r's header" "$(qcard $r head) " " 0 "; done
 # A3: the decision count counts the rows shown, so at most 5; A5: a queued job with no time in its name has no wait
 Qsave="$Q"; Q="$TMP/q3"; mkdir -p "$Q"
@@ -1390,6 +1393,9 @@ assert "queue A6: the reason breaks onto its own line" test "$(decl .why flex-ba
 assert "queue A5: queued rows are numbered by a CSS counter" test "$(decl 'ol.q li::before' content)" = "counter(q)"
 assert "queue A5: at 12px" test "$(decl 'ol.q li::before' font-size)" = 12px
 assert "queue A5: the counter is reset on the list" test "$(decl 'ul.q,ol.q' counter-reset)" = q
+assert "queue A5: and counted up by each numbered row" test "$(decl 'ol.q li::before' counter-increment)" = q
+assert "queue A9: a row is a flex row" test "$(decl '.q li' display)" = flex
+assert "queue A9: that wraps" test "$(decl '.q li' flex-wrap)" = wrap
 assert "queue A9: .repos is a grid" test "$(decl .repos display)" = grid
 assert "queue A9: of auto-fit columns that keep a card inside a narrow container" test "$(decl .repos grid-template-columns)" = "repeat(auto-fit,minmax(min(100%,440px),1fr))"
 assert "queue A9: .repo has a 1px border" grep -q '^1px solid' <<<"$(decl .repo border)"

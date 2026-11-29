@@ -1093,13 +1093,15 @@ WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
 INSERT INTO reviews (id, kind, mut_tried, mut_caught, mut_survived, finished, run_by)
  SELECT 'q' || n, 'tests', 10, 8, 2, '2026-11-15T10:00:00.000Z', 'queue' FROM i;
 INSERT INTO findings (review_id, n, sev_norm, category) SELECT id, 1, 'major', 'mutation' FROM reviews;"
-report --db "$MA" --out "$TMP/o/ms-q.html" >/dev/null
+mkdir -p "$TMP/o/ms-q" "$TMP/o/ms-a"   # each its own folder: the Queue stats page is queue-stats.html next to --out
+report --db "$MA" --out "$TMP/o/ms-q/r.html" >/dev/null; rq=$?
 sql "$MA" "INSERT INTO reviews (id, kind, mut_tried, mut_caught, mut_survived, finished, run_by) VALUES
  ('ag', 'tests', 10, 0, 10, '2026-11-15T10:00:00.000Z', 'agent');
 INSERT INTO findings (review_id, n, sev_norm, category) VALUES ('ag', 1, 'major', 'mutation'), ('ag', 2, 'major', 'mutation'),
  ('ag', 3, 'major', 'empty');"
-report --db "$MA" --out "$TMP/o/ms-a.html" >/dev/null
-MAQ="$(grid "$(qs "$TMP/o/ms-q.html")")"; MAA="$(grid "$(qs "$TMP/o/ms-a.html")")"
+report --db "$MA" --out "$TMP/o/ms-a/r.html" >/dev/null; ra=$?
+MAQ="$(grid "$(qs "$TMP/o/ms-q/r.html")")"; MAA="$(grid "$(qs "$TMP/o/ms-a/r.html")")"
+assert "A11 (24a-2): both pages are written (exit 0)" test "$rq:$ra" = 0:0
 assert_contains "A11 (24a-2): the queue's test reviews: n=5" "$MAQ" \
   "Weak tests found per test review (mutation findings) | – n=0 | 1.0 n=5
 Mutants the tests missed | – n=0 | 20% (10 of 50 mutants) n=5"

@@ -255,6 +255,23 @@ assert "A1: Queue now is the first section" test "$(grep -o '<section id="[a-z-]
 assert "A1: the As of time is HH:MM:SS, then the grid with the first card" grep -qE '<h2>Queue now</h2></summary><p class="sub">As of [0-2][0-9]:[0-5][0-9]:[0-5][0-9]\.</p><div class="repos"><div class="repo"><div class="repo-head"><h3>app</h3>' "$QOUT"
 assert_contains "A1: the repos in order" "$(grep -o '<h3>[a-z]*</h3>' "$QOUT" | tr -d '\n')" "<h3>app</h3><h3>idle</h3><h3>lib</h3><h3>web</h3>"
 assert "A1: one card per repo" test "$(grep -o '<div class="repo">' "$QOUT" | wc -l)" -eq 4
+# a card left open would hold the next card: each card's parent is the grid, and the page's divs all close
+divtree() { python3 -I -B -c 'import sys
+from html.parser import HTMLParser
+class P(HTMLParser):
+    stack, cards, bad = [], 0, 0
+    def handle_starttag(self, tag, attrs):
+        if tag != "div": return
+        cls = dict(attrs).get("class")
+        if cls == "repo":
+            self.cards += 1
+            if self.stack[-1:] != ["repos"]: self.bad += 1
+        self.stack.append(cls)
+    def handle_endtag(self, tag):
+        if tag == "div" and self.stack: self.stack.pop()
+p = P(); p.feed(open(sys.argv[1]).read())
+print("cards %d, not in the grid %d, left open %d" % (p.cards, p.bad, len(p.stack)))' "$1"; }
+assert "A1: each card sits right in the grid, closed" test "$(divtree "$QOUT")" = "cards 4, not in the grid 0, left open 0"
 # A2: each header shows only its non-zero counts, in this order
 assert "A2: app's header" test "$(qcard app head "$QOUT")" = "app 1 running 3 queued 1 needs your decision"
 assert "A2: lib's header" test "$(qcard lib head "$QOUT")" = "lib 1 running"
@@ -269,9 +286,12 @@ res plain 9000 "FAILED feat/older: needs your decision: too old to show (log: /s
 for i in 1 2 3 4 5; do res plain $((1000 - i)) "FAILED feat/p$i: plain reason $i (log: /s/p$i.log)"; done
 mkdir -p "$Q/repos/nt/queue"
 printf 'worktree=/w\nbranch=feat/x\ntype=feat\ndescription=d\nreview=\ntests=\n' > "$Q/repos/nt/queue/notime-feat-x.job"
+mkdir -p "$Q/repos/a<b&c/queue"
 Q3OUT="$TMP/o/queue3.html"
 PR_QUEUE_DIR="$Q" report --db "$FX" --out "$Q3OUT" >/dev/null
 Q="$Qsave"
+assert_contains "A7: a repo's name is escaped in its card's header" "$(cat "$Q3OUT")" '<div class="repo-head"><h3>a&lt;b&amp;c</h3></div>'
+assert_not_contains "A7: never as markup" "$(cat "$Q3OUT")" '<h3>a<b&c</h3>'
 assert "A3: six decision failures: the header says 5" test "$(qcard six head "$Q3OUT")" = "six 5 needs your decision"
 assert "A3: with 5 rows" test "$(qcard six raw "$Q3OUT" | grep -o '<li>' | wc -l)" -eq 5
 assert "A3: and 5 marks" test "$(qcard six raw "$Q3OUT" | grep -o 'class="decide"' | wc -l)" -eq 5

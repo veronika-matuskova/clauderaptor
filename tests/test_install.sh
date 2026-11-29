@@ -114,5 +114,7 @@ assert "private: apps/stats/tasks.py is tracked" bash -c "! git -C '$G' check-ig
 assert "private: a kb folder below the top is tracked" bash -c "! git -C '$G' check-ignore -q docs/kb/b.md"
 assert "private: a tasks folder below the top is tracked" bash -c "! git -C '$G' check-ignore -q docs/tasks/c.md"
 assert "private: tasks/.gitkeep is no longer an exception" bash -c "! grep -q 'tasks/.gitkeep' '$G/.gitignore'"
+# A tracked file under the tasks link shows as deleted, and then the queue won't pull the main checkout
+assert "private: nothing under tasks/ is tracked" test -z "$(git -C "$ROOT" ls-files tasks)"
 
 finish

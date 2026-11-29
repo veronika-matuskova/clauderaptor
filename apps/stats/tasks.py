@@ -397,6 +397,10 @@ def kind(v):
     return {str: "a string", int: "a number", float: "a number", list: "a list", dict: "an object"}[type(v)]
 
 
+# check_import refuses stories nested deeper: the export and its json.dump recurse once per level.
+MAX_DEPTH = 100
+
+
 def check_import(data):
     """Checks a tasks.json's data; dies with `<place>: <reason>`. Returns (epics, stories) counted."""
     def at(p, check, *a):
@@ -432,11 +436,13 @@ def check_import(data):
     need("epics", data["epics"], list, "a list")
     ids, names, count = set(), set(), 0
 
-    def stories(p, lst, epic, numbers):
+    def stories(p, lst, epic, numbers, depth=1):
         nonlocal count
         need(p, lst, list, "a list")
         for i, s in enumerate(lst):
             q = "%s[%d]" % (p, i)
+            if depth > MAX_DEPTH:
+                die("%s: nested deeper than %d levels" % (q, MAX_DEPTH))
             keys(q, s, ("id", "number", "title", "description", "status", "files", "stories"))
             sid = s["id"]
             if type(sid) is not int or not 1 <= sid <= 2**63 - 1:
@@ -462,7 +468,7 @@ def check_import(data):
                 need("%s.files[%d]" % (q, j), f, str, "a string")
                 at("%s.files[%d]" % (q, j), check_file, f)
             count += 1
-            stories(q + ".stories", s["stories"], epic, numbers)
+            stories(q + ".stories", s["stories"], epic, numbers, depth + 1)
     for i, e in enumerate(data["epics"]):
         q = "epics[%d]" % i
         keys(q, e, ("name", "stories"))

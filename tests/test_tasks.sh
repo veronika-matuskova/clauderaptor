@@ -481,6 +481,25 @@ fresh; t import "$TMP/deep.json"
 fails "deep nesting" "tasks: can't import $TMP/deep.json: not JSON (maximum recursion depth exceeded"
 assert_contains "deep nesting: nothing changed" "$OUT" "); nothing changed"
 assert "deep nesting: no db" test ! -e "$DB"
+# chain <n>: writes $TMP/chain<n>.json, one epic with stories nested n levels deep (valid JSON on every Python)
+chain() {
+  python3 -I -B -c 'import json,sys
+n = int(sys.argv[1]); kids = []
+for i in range(n, 0, -1):
+    kids = [{"id": i, "number": None, "title": "s%d" % i, "description": "", "status": "idea", "files": [], "stories": kids}]
+json.dump({"version": 1, "epics": [{"name": "e1", "stories": kids}]}, open(sys.argv[2], "w"))' "$1" "$TMP/chain$1.json"
+}
+# place <n>: the path of the story at level n
+place() { local p="epics[0].stories[0]" i; for ((i = 1; i < $1; i++)); do p+=".stories[0]"; done; echo "$p"; }
+chain 100; fresh; t import "$TMP/chain100.json"
+assert "nested 100 deep: imported" test "$RC:$OUT" = "0:imported 1 epics, 100 stories from $TMP/chain100.json"
+assert "nested 100 deep: tasks.json equals the file" test "$(python3 -I -B -c "import json,sys; print(json.load(open(sys.argv[1])) == json.load(open(sys.argv[2])))" "$TJ" "$TMP/chain100.json")" = True
+for n in 101 400; do
+  chain "$n"; fresh; t import "$TMP/chain$n.json"
+  fails "nested $n deep" "tasks: can't import $TMP/chain$n.json: $(place 101): nested deeper than 100 levels; nothing changed"
+  assert "nested $n deep: no traceback" test "$(grep -c Traceback <<<"$OUT")" = 0
+  assert "nested $n deep: no db" test ! -e "$DB"
+done
 
 echo "-- import: id and version boundaries (A11)"
 idfile() { printf '{"version": %s, "epics": [{"name": "e1", "stories": [{"id": %s, "number": null, "title": "T", "description": "", "status": "idea", "files": [], "stories": []}%s]}]}\n' "$1" "$2" "$3" > "$TMP/id.json"; }

@@ -121,8 +121,8 @@ progress` (or `in-progress`), `done` and `dropped`. A story with sub-stories cou
 number and files; removes run before adds.
 
 `tasks.py import` restores the db from `tasks.json` (or the FILE given) and keeps the story ids. It checks the
-whole file first and changes nothing when anything is wrong. A db that has epics needs `--replace`, which deletes
-all of them and their stories in the same transaction.
+whole file first and changes nothing when anything is wrong, such as stories nested deeper than 100 levels. A db
+that has epics needs `--replace`, which deletes all of them and their stories in the same transaction.
 
 Every change also writes the readable backup `tasks.json` (version 1) in the tasks folder: `--tasks-dir` (after any
 subcommand), else `$CLAUDERAPTOR_TASKS_DIR`, else the `tasks/` folder of the main checkout (also from a worktree),

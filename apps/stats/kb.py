@@ -118,7 +118,7 @@ def _parse_article(slug, raw):
     except UnicodeDecodeError:
         text = raw.decode("utf-8", errors="replace")
         problems.append("not UTF-8")
-    text = text.lstrip("﻿").replace("\r\n", "\n").replace("\r", "\n")
+    text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     lines = text.split("\n")
     title = question = date = date_shown = ""
     tags = []

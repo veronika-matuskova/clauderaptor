@@ -99,6 +99,13 @@ eq "a valid date passes" "$(g my-first-note problems)" '[]'
 art my-first-note '---\n---\n'
 eq "several problems, in order" "$(g my-first-note problems)" '["no title", "no date", "no question"]'
 
+art my-first-note '---\ntitle: T\ndate: 2026-11-29\nquestion: Q\ntags: [a, b\n---\nbody\n'
+eq "an unclosed flow list is not a list" "$(g my-first-note problems)" '["tags is not a list"]'
+art my-first-note '---\ntitle: "\ndate: 2026-11-29\nquestion: Q\n---\nbody\n'
+eq "a lone quote is no quoted value" "$(g my-first-note title)" "&quot;"
+art my-first-note '---\ntitle: T\ndate: 2026-11-29\nquestion: Q\nbody\n'
+eq "an unclosed header keeps the lines as body" "$(g my-first-note html)" "<p>title: T date: 2026-11-29 question: Q body</p>"
+
 echo "-- order (A4)"
 rm -rf "$D"; mkdir "$D"
 art c '---\ntitle: T\ndate: 2026-11-29\nquestion: Q\n---\n'
@@ -117,6 +124,9 @@ for f in title date question tags html problems; do
   eq "CRLF $f" "$(g crlf $f)" "$(g lf $f)"
   eq "BOM $f" "$(g bom $f)" "$(g lf $f)"
 done
+printf -- '---\rtitle: T\rdate: 2026-11-29\rquestion: Q\rtags: [a]\r---\rline one\rline two\r' >"$D/cr.md"
+eq "CR-only problems" "$(g cr problems)" "$(g lf problems)"
+eq "CR-only html" "$(g cr html)" "$(g lf html)"
 eq "LF html" "$(g lf html)" "<p>line one line two</p>"
 printf -- '---\ntitle: T\xff\ndate: 2026-11-29\nquestion: Q\n---\nbody\n' >"$D/bad.md"
 eq "invalid UTF-8" "$(g bad problems)" '["not UTF-8"]'
@@ -134,8 +144,10 @@ eq "####### is no heading" "$(r '####### Hi')" "<p>####### Hi</p>"
 eq "heading needs a space" "$(r '#Hi')" "<p>#Hi</p>"
 eq "two lines are one p" "$(r $'one\ntwo')" "<p>one two</p>"
 eq "a blank line starts a new p" "$(r $'one\n\ntwo')" $'<p>one</p>\n<p>two</p>'
+eq "an indented hash line stays in the paragraph" "$(r $'one\n  ## H')" "<p>one ## H</p>"
 eq "a heading ends a paragraph" "$(r $'one\n## H')" $'<p>one</p>\n<h3>H</h3>'
 eq "closed fence" "$(r "${F3}py"$'\n<b> **x**\n  keep\n'"$F3"$'\nafter')" $'<pre><code>&lt;b&gt; **x**\n  keep</code></pre>\n<p>after</p>'
+eq "an info line does not close a fence" "$(r "$F3"$'\na\n'"${F3}py"$'\nb\n'"$F3")" $'<pre><code>a\n```py\nb</code></pre>'
 eq "tilde fence" "$(r $'~~~\ncode\n~~~')" "<pre><code>code</code></pre>"
 eq "unclosed fence runs to the end" "$(r "$F3"$'\ncode\n\nmore')" $'<pre><code>code\n\nmore</code></pre>'
 eq "a ~~~ line does not close a backtick fence" "$(r "$F3"$'\na\n~~~\nb\n'"$F3")" $'<pre><code>a\n~~~\nb</code></pre>'
@@ -166,6 +178,7 @@ eq "bold" "$(r '**x** y')" "<p><strong>x</strong> y</p>"
 eq "italic *" "$(r '*x* y')" "<p><em>x</em> y</p>"
 eq "italic _" "$(r '_x_ y')" "<p><em>x</em> y</p>"
 eq "snake_case is not italic" "$(r 'a_b_c')" "<p>a_b_c</p>"
+eq "underscore after a word char is not italic" "$(r 'a_b_ c')" "<p>a_b_ c</p>"
 eq "lone star stays" "$(r '2 * 3 * 4')" "<p>2 * 3 * 4</p>"
 eq "code" "$(r "${BT}a <b>$BT")" "<p><code>a &lt;b&gt;</code></p>"
 eq "code is not parsed" "$(r "$BT"'**x** _y_ [a](https://e.com)'"$BT")" "<p><code>**x** _y_ [a](https://e.com)</code></p>"

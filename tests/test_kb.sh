@@ -1,0 +1,235 @@
+# shellcheck shell=bash
+# Tests for apps/stats/kb.py: loading the KB articles and rendering their Markdown. Only made-up articles in $TMP.
+# shellcheck source=tests/lib.sh
+source "$(dirname "$0")/lib.sh"
+
+KB="$ROOT/apps/stats/kb.py"
+cat >"$TMP/drv.py" <<'PY'
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("kb", sys.argv[1])
+kb = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(kb)
+cmd = sys.argv[2]
+if cmd == "render":
+    print(kb.render_markdown(sys.stdin.read()))
+elif cmd == "slugs":
+    print(",".join(a.slug for a in kb.load_articles(sys.argv[3])))
+else:  # get <dir> <slug> <field>
+    a = next(a for a in kb.load_articles(sys.argv[3]) if a.slug == sys.argv[4])
+    v = getattr(a, sys.argv[5])
+    print(v if isinstance(v, str) else json.dumps(v))
+PY
+D="$TMP/kb"; mkdir -p "$D"
+# g <slug> <field>: a field of an article in $D; slugs: the slugs in order
+g() { python3 -I -B "$TMP/drv.py" "$KB" get "$D" "$1" "$2"; }
+slugs() { python3 -I -B "$TMP/drv.py" "$KB" slugs "${1:-$D}"; }
+# r <markdown>: its HTML
+r() { printf '%s' "$1" | python3 -I -B "$TMP/drv.py" "$KB" render; }
+eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1"; printf '       got:      %s\n       expected: %s\n' "$2" "$3"; fi; }
+# art <slug> <text...>: writes $D/<slug>.md
+art() { local s="$1"; shift; printf '%b' "$*" >"$D/$s.md"; }
+BT='`'; F3="$BT$BT$BT"
+OKH='---\ntitle: T\ndate: 2026-11-29\nquestion: Q?\ntags: [a]\n---\nbody\n'
+
+echo "-- only top-level *.md load (A1)"
+mkdir -p "$D/sub"
+art a "$OKH"; printf '%b' "$OKH" >"$D/sub/x.md"; printf '%b' "$OKH" >"$D/.hidden.md"; echo hi >"$D/notes.txt"
+mkdir "$D/dir.md"
+eq "one article" "$(slugs)" "a"
+eq "slug" "$(g a slug)" "a"
+eq "path" "$(g a path)" "kb/a.md"
+eq "missing folder gives []" "$(slugs "$TMP/nope")" ""
+eq "missing folder prints an empty list" "$(python3 -I -B -c "
+import importlib.util
+s=importlib.util.spec_from_file_location('kb','$KB'); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+print(m.load_articles('$TMP/nope'))")" "[]"
+rm -rf "$D"; mkdir "$D"
+
+echo "-- a good header (A2)"
+art q '---\ntitle: "Quoted title"\ndate: 2026-11-29\nquestion: Why?\ntags: [x, y]\nextra: ignored\n---\nbody\n'
+art u "---\ntitle: Plain title\ndate: 2026-01-05\nquestion: 'What now?'\ntags: []\n---\nbody\n"
+art blk '---\ntitle: Block\ndate: 2026-01-05\nquestion: Q\ntags:\n  - one\n  - "two, three"\n---\nbody\n'
+art em '---\ntitle: Empty tags\ndate: 2026-01-05\nquestion: Q\ntags:\n---\nbody\n'
+art qt '---\ntitle: T\ndate: 2026-01-05\nquestion: Q\ntags: ["a, b", c]\n---\nbody\n'
+eq "quoted title" "$(g q title)" "Quoted title"
+eq "unquoted title" "$(g u title)" "Plain title"
+eq "date" "$(g q date)" "2026-11-29"
+eq "date_shown" "$(g q date_shown)" "29. 11. 2026"
+eq "date_shown has no leading zeros" "$(g u date_shown)" "5. 1. 2026"
+eq "question" "$(g q question)" "Why?"
+eq "quoted question" "$(g u question)" "What now?"
+eq "flow tags" "$(g q tags)" '["x", "y"]'
+eq "empty flow tags" "$(g u tags)" '[]'
+eq "block tags" "$(g blk tags)" '["one", "two, three"]'
+eq "flow tags with a quoted comma" "$(g qt tags)" '["a, b", "c"]'
+eq "empty tags: gives []" "$(g em tags)" '[]'
+eq "empty tags: is no problem" "$(g em problems)" '[]'
+eq "good header: no problems" "$(g q problems)" '[]'
+eq "body rendered" "$(g q html)" "<p>body</p>"
+
+echo "-- header problems (A3)"
+rm -rf "$D"; mkdir "$D"
+art my-first-note 'just text\n'
+eq "no header" "$(g my-first-note problems)" '["no header"]'
+eq "no header: title from slug" "$(g my-first-note title)" "my first note"
+eq "no header: whole text is the body" "$(g my-first-note html)" "<p>just text</p>"
+art my-first-note '---\ndate: 2026-11-29\nquestion: Q\n---\nbody\n'
+eq "no title" "$(g my-first-note problems)" '["no title"]'
+eq "no title: slug title" "$(g my-first-note title)" "my first note"
+art my-first-note '---\ntitle:\ndate: 2026-11-29\nquestion: Q\n---\nbody\n'
+eq "empty title" "$(g my-first-note problems)" '["no title"]'
+art my-first-note '---\ntitle: T\nquestion: Q\n---\nbody\n'
+eq "no date" "$(g my-first-note problems)" '["no date"]'
+art my-first-note '---\ntitle: T\ndate: 2026-11-29\n---\nbody\n'
+eq "no question" "$(g my-first-note problems)" '["no question"]'
+art my-first-note '---\ntitle: T\ndate: 2026-11-29\nquestion: Q\ntags: a, b\n---\nbody\n'
+eq "tags is not a list" "$(g my-first-note problems)" '["tags is not a list"]'
+art my-first-note '---\ntitle: T\ndate: 2026-11-29\nquestion: Q\n---\nbody\n'
+eq "closed header, no tags key: no problem" "$(g my-first-note problems)" '[]'
+art my-first-note '---\ntitle: T\ndate: 2026-11-29\nquestion: Q\nbody\n'
+eq "header not closed" "$(g my-first-note problems)" '["the header is not closed"]'
+eq "header not closed: title from slug" "$(g my-first-note title)" "my first note"
+for d in 2026-11-31 2026-1-5 2026-13-01 29.11.2026 2026-11-29x; do
+  art my-first-note "---\ntitle: T\ndate: $d\nquestion: Q\n---\nbody\n"
+  eq "bad date $d" "$(g my-first-note problems)" '["the date is not YYYY-MM-DD"]'
+  eq "bad date $d: date empty" "$(g my-first-note date_shown)" ""
+done
+art my-first-note '---\ntitle: T\ndate: 2026-11-30\nquestion: Q\n---\nbody\n'
+eq "a valid date passes" "$(g my-first-note problems)" '[]'
+art my-first-note '---\n---\n'
+eq "several problems, in order" "$(g my-first-note problems)" '["no title", "no date", "no question"]'
+
+echo "-- order (A4)"
+rm -rf "$D"; mkdir "$D"
+art c '---\ntitle: T\ndate: 2026-11-29\nquestion: Q\n---\n'
+art b '---\ntitle: T\ndate: 2026-11-30\nquestion: Q\n---\n'
+art a '---\ntitle: T\ndate: 2026-11-30\nquestion: Q\n---\n'
+art bad '---\ntitle: T\ndate: 2026-11-31\nquestion: Q\n---\n'
+art aa 'nothing\n'
+eq "newest first, then slug, undated last" "$(slugs)" "a,b,c,aa,bad"
+
+echo "-- unusual files (A5)"
+rm -rf "$D"; mkdir "$D"
+art lf '---\ntitle: T\ndate: 2026-11-29\nquestion: Q\ntags: [a]\n---\nline one\nline two\n'
+art crlf '---\r\ntitle: T\r\ndate: 2026-11-29\r\nquestion: Q\r\ntags: [a]\r\n---\r\nline one\r\nline two\r\n'
+printf '\xef\xbb\xbf---\ntitle: T\ndate: 2026-11-29\nquestion: Q\ntags: [a]\n---\nline one\nline two\n' >"$D/bom.md"
+for f in title date question tags html problems; do
+  eq "CRLF $f" "$(g crlf $f)" "$(g lf $f)"
+  eq "BOM $f" "$(g bom $f)" "$(g lf $f)"
+done
+eq "LF html" "$(g lf html)" "<p>line one line two</p>"
+printf -- '---\ntitle: T\xff\ndate: 2026-11-29\nquestion: Q\n---\nbody\n' >"$D/bad.md"
+eq "invalid UTF-8" "$(g bad problems)" '["not UTF-8"]'
+eq "invalid UTF-8 is replaced" "$(g bad title)" "T$(printf '\xef\xbf\xbd')"
+: >"$D/empty.md"
+eq "empty file" "$(g empty problems)" '["no header"]'
+eq "empty file title" "$(g empty title)" "empty"
+eq "empty file html" "$(g empty html)" ""
+
+echo "-- blocks (A6)"
+eq "## is h3" "$(r '## Hi')" "<h3>Hi</h3>"
+eq "# is h2" "$(r '# Hi')" "<h2>Hi</h2>"
+eq "###### is h6" "$(r '###### Hi')" "<h6>Hi</h6>"
+eq "####### is no heading" "$(r '####### Hi')" "<p>####### Hi</p>"
+eq "heading needs a space" "$(r '#Hi')" "<p>#Hi</p>"
+eq "two lines are one p" "$(r $'one\ntwo')" "<p>one two</p>"
+eq "a blank line starts a new p" "$(r $'one\n\ntwo')" $'<p>one</p>\n<p>two</p>'
+eq "a heading ends a paragraph" "$(r $'one\n## H')" $'<p>one</p>\n<h3>H</h3>'
+eq "closed fence" "$(r "${F3}py"$'\n<b> **x**\n  keep\n'"$F3"$'\nafter')" $'<pre><code>&lt;b&gt; **x**\n  keep</code></pre>\n<p>after</p>'
+eq "tilde fence" "$(r $'~~~\ncode\n~~~')" "<pre><code>code</code></pre>"
+eq "unclosed fence runs to the end" "$(r "$F3"$'\ncode\n\nmore')" $'<pre><code>code\n\nmore</code></pre>'
+eq "a ~~~ line does not close a backtick fence" "$(r "$F3"$'\na\n~~~\nb\n'"$F3")" $'<pre><code>a\n~~~\nb</code></pre>'
+eq "a fence interrupts a paragraph" "$(r $'text\n'"$F3"$'\nc\n'"$F3")" $'<p>text</p>\n<pre><code>c</code></pre>'
+T=$'| a | b |\n| --- | :-: |\n| 1 | 2 |\n| 3 | 4 |'
+eq "table" "$(r "$T")" '<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr><tr><td>3</td><td>4</td></tr></tbody></table>'
+eq "table without separator is a p" "$(r $'| a | b |\n| 1 | 2 |')" "<p>| a | b | | 1 | 2 |</p>"
+eq "table ends at a blank line" "$(r $'a | b\n--- | ---\n1 | 2\n\ntext')" $'<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>\n<p>text</p>'
+eq "table interrupts a paragraph" "$(r $'intro\n| a |\n| - |\n| 1 |')" $'<p>intro</p>\n<table><thead><tr><th>a</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>'
+eq "bullet list" "$(r $'- a\n* b\n+ c')" "<ul><li>a</li><li>b</li><li>c</li></ul>"
+eq "nested list closes correctly" "$(r $'- a\n    - b\n    - c\n- d')" "<ul><li>a<ul><li>b</li><li>c</li></ul></li><li>d</li></ul>"
+eq "two levels back up" "$(r $'- a\n  - b\n    - c\n- d')" "<ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li><li>d</li></ul>"
+eq "back up one level" "$(r $'- a\n  - b\n    - c\n  - d')" "<ul><li>a<ul><li>b<ul><li>c</li></ul></li><li>d</li></ul></li></ul>"
+eq "numbered list" "$(r $'1. a\n2. b')" "<ol><li>a</li><li>b</li></ol>"
+eq "ol inside ul" "$(r $'- a\n  1. b')" "<ul><li>a<ol><li>b</li></ol></li></ul>"
+eq "ul then ol at the same level" "$(r $'- a\n1. b')" "<ul><li>a</li></ul><ol><li>b</li></ol>"
+eq "indented continuation joins its li" "$(r $'- a\n  more\n- b')" "<ul><li>a more</li><li>b</li></ul>"
+eq "blank line inside a list" "$(r $'- a\n\n- b')" "<ul><li>a</li><li>b</li></ul>"
+eq "blank line then text ends a list" "$(r $'- a\n\ntext')" $'<ul><li>a</li></ul>\n<p>text</p>'
+eq "unindented line ends a list" "$(r $'- a\ntext')" $'<ul><li>a</li></ul>\n<p>text</p>'
+eq "tab indent nests" "$(r $'- a\n\t- b')" "<ul><li>a<ul><li>b</li></ul></li></ul>"
+eq "a list interrupts a paragraph" "$(r $'text\n- a')" $'<p>text</p>\n<ul><li>a</li></ul>'
+eq "empty text" "$(r '')" ""
+eq "CR line endings" "$(printf 'one\r\ntwo' | python3 -I -B "$TMP/drv.py" "$KB" render)" "<p>one two</p>"
+
+echo "-- inline (A7)"
+eq "bold" "$(r '**x** y')" "<p><strong>x</strong> y</p>"
+eq "italic *" "$(r '*x* y')" "<p><em>x</em> y</p>"
+eq "italic _" "$(r '_x_ y')" "<p><em>x</em> y</p>"
+eq "snake_case is not italic" "$(r 'a_b_c')" "<p>a_b_c</p>"
+eq "lone star stays" "$(r '2 * 3 * 4')" "<p>2 * 3 * 4</p>"
+eq "code" "$(r "${BT}a <b>$BT")" "<p><code>a &lt;b&gt;</code></p>"
+eq "code is not parsed" "$(r "$BT"'**x** _y_ [a](https://e.com)'"$BT")" "<p><code>**x** _y_ [a](https://e.com)</code></p>"
+eq "bold in a list item and heading" "$(r $'## **h**\n- *i*')" $'<h3><strong>h</strong></h3>\n<ul><li><em>i</em></li></ul>'
+eq "https link" "$(r '[t](https://e.com/a?b=1&c=2)')" '<p><a href="https://e.com/a?b=1&amp;c=2">t</a></p>'
+eq "http link" "$(r '[t](http://e.com)')" '<p><a href="http://e.com">t</a></p>'
+eq "mailto link" "$(r '[t](mailto:a@b.c)')" '<p><a href="mailto:a@b.c">t</a></p>'
+eq "scheme case" "$(r '[t](HTTPS://e.com)')" '<p><a href="HTTPS://e.com">t</a></p>'
+eq "url with parens" "$(r '[t](https://e.com/a_(b))')" '<p><a href="https://e.com/a_(b)">t</a></p>'
+eq "bold link text" "$(r '[**t**](https://e.com)')" '<p><a href="https://e.com"><strong>t</strong></a></p>'
+eq "javascript link is text" "$(r '[click](javascript:alert(1))')" "<p>click</p>"
+eq "relative link is text" "$(r '[other](other-note.md)')" "<p>other</p>"
+eq "protocol-relative link is text" "$(r '[x](//host/x)')" "<p>x</p>"
+eq "data link is text" "$(r '[x](data:text/html,hi)')" "<p>x</p>"
+
+echo "-- escaping (A8)"
+X='<script>x</script> <img src=x onerror=y> & "q"'
+rm -rf "$D"; mkdir "$D"
+art xss "---\ntitle: $X\ndate: 2026-11-29\nquestion: $X\ntags: [\"$X\"]\n---\nbody $X\n\n$BT$X$BT\n\n[$X](https://e.com/\"><script>x</script>)\n\n$F3\n$X\n$F3\n\n- $X\n\n| $X |\n| - |\n| $X |\n\n## $X\n"
+for f in title question; do
+  v="$(g xss $f)"
+  assert_not_contains "$f: no raw <script" "$v" "<script"
+  assert_not_contains "$f: no raw <img" "$v" "<img"
+  assert_contains "$f: escaped script" "$v" "&lt;script&gt;x&lt;/script&gt;"
+  assert_contains "$f: escaped img" "$v" "&lt;img src=x onerror=y&gt; &amp; &quot;q&quot;"
+done
+v="$(g xss tags)"
+assert_not_contains "tags: no raw <script" "$v" "<script"
+assert_contains "tags: escaped" "$v" "&lt;script&gt;"
+v="$(g xss html)"
+assert_not_contains "html: no raw <script" "$v" "<script"
+assert_not_contains "html: no raw <img" "$v" "<img"
+assert_not_contains "html: no onerror= outside escapes" "${v//&lt;img src=x onerror=y&gt;/}" "onerror="
+assert_contains "html: escaped script" "$v" "&lt;script&gt;x&lt;/script&gt;"
+assert_contains "html: body text" "$v" "<p>body &lt;script&gt;x&lt;/script&gt; &lt;img src=x onerror=y&gt; &amp; &quot;q&quot;</p>"
+assert_contains "html: code" "$v" "<code>&lt;script&gt;x&lt;/script&gt; &lt;img"
+assert_contains "html: link url" "$v" 'href="https://e.com/&quot;&gt;&lt;script&gt;x&lt;/script&gt;"'
+assert_contains "html: fence" "$v" "<pre><code>&lt;script&gt;"
+assert_contains "html: heading" "$v" "<h3>&lt;script&gt;"
+assert_contains "html: th" "$v" "<th>&lt;script&gt;"
+assert_contains "html: td" "$v" "<td>&lt;script&gt;"
+art 'x"y' '---\ntitle: T\ndate: 2026-11-29\nquestion: Q\n---\n'
+eq "slug and path are escaped" "$(slugs)" "x&quot;y,xss"
+rm -rf "$D"; mkdir "$D"
+art s '---\ntitle: T\ndate: 2026-11-29\nquestion: Q\n---\n'
+eq "the title of a plain file name" "$(g s path)" "kb/s.md"
+
+echo "-- other markup is plain text (A9)"
+eq "blockquote" "$(r '> quote')" "<p>&gt; quote</p>"
+eq "rule" "$(r $'one\n\n---\n\ntwo')" $'<p>one</p>\n<p>---</p>\n<p>two</p>'
+eq "div" "$(r '<div>hi</div>')" "<p>&lt;div&gt;hi&lt;/div&gt;</p>"
+v="$(r $'> quote\n\n---\n\n<div>hi</div>')"
+for t in "<blockquote" "<hr" "<div"; do assert_not_contains "no $t" "$v" "$t"; done
+
+echo "-- images (A10)"
+eq "svg image" "$(r '![A diagram](d.svg)')" '<p><span class="kb-image">A diagram</span></p>'
+v="$(r '![x](https://example.com/a.png)')"
+eq "remote image" "$v" '<p><span class="kb-image">x</span></p>'
+for t in "<img" "<svg" "example.com" "d.svg"; do assert_not_contains "no $t" "$v$(r '![A diagram](d.svg)')" "$t"; done
+eq "alt is escaped" "$(r '![<b>](d.svg)')" '<p><span class="kb-image">&lt;b&gt;</span></p>'
+eq "image between text" "$(r 'a ![x](y.png) b')" '<p>a <span class="kb-image">x</span> b</p>'
+
+echo "-- repo rules (A11)"
+assert "no real article names in tests or apps" test -z "$(grep -rIil "lang""graph" "$ROOT/tests" "$ROOT/apps")"
+assert "kb.py leaves no bytecode" test -z "$(find "$ROOT/apps/stats" -name __pycache__)"
+
+finish

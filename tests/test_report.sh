@@ -1276,6 +1276,7 @@ assert "A6: and medium weight" test "$(decl 'nav a[aria-current="page"]' font-we
 assert "A6: the section links sit on a guide line" grep -q '^1px solid' <<<"$(decl 'nav details details>ul' border-left)"
 assert "A6: the picker's chevron lets clicks through to the select" test "$(decl '.select svg' pointer-events)" = none
 assert "A6: and so do the page icons, to the link under them" test "$(decl 'nav .ico' pointer-events)" = none
+assert "A6: the sidebar's summaries place their icon and chevron, not the sticky nav" test "$(decl 'nav summary' position)" = relative
 # A10: sections are cards, Headline is not
 assert "A10: a section is a 12px card" test "$(decl section border-radius)" = 12px
 assert "A10: with a 1px border" grep -q '^1px solid' <<<"$(decl section border)"

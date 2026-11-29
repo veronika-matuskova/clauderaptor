@@ -449,6 +449,21 @@ sql "$TMP/out/agents2.db" "INSERT INTO reviews (id, kind, level, verdict, cost_u
 report --db "$TMP/out/agents2.db" --out "$TMP/o/agents2.html" >/dev/null
 assert_contains "A13 (24a-2): an agent code review: no mutants tried, none reused" "$(sect "$(qs "$TMP/o/agents2.html")" review-value)" \
   "Reused by the queue code 1 \$1.25 not enough data (n=1) – 0 tests 1"
+# Five agents' test reviews, two of them ready: enough for their Said ready share to show.
+cp "$EMPTY" "$TMP/out/agents5.db"
+sql "$TMP/out/agents5.db" "INSERT INTO reviews (id, kind, verdict, cost_usd, mut_tried, mut_caught, cached, run_by) VALUES
+ ('a1', 'tests', 'ready', 0.25, 10, 1, 0, 'agent'), ('a2', 'tests', 'ready', 0.25, 10, 1, 0, 'agent'),
+ ('a3', 'tests', 'needs changes', 0.25, 10, 1, 0, 'agent'), ('a4', 'tests', 'needs changes', 0.25, 10, 1, 0, 'agent'),
+ ('a5', 'tests', 'needs changes', 0.25, 10, 1, 0, 'agent');"
+report --db "$TMP/out/agents5.db" --out "$TMP/o/agents5.html" >/dev/null
+assert_contains "A13 (24a-2): five agents' test reviews, two ready: Said ready 40% (n=5)" "$(sect "$(qs "$TMP/o/agents5.html")" review-value)" \
+  "Reused by the queue tests 5 \$1.25 40% (n=5) 5 of 50 0"
+# The agent's test review reused twice (cached = 2) is one review the queue reused.
+cp "$AG" "$TMP/out/agents-twice.db"
+sql "$TMP/out/agents-twice.db" "UPDATE reviews SET cached = 2 WHERE id = 'ta';"
+report --db "$TMP/out/agents-twice.db" --out "$TMP/o/agents-twice.html" >/dev/null
+assert_contains "A13 (24a-2): an agent's review reused twice: Reused by the queue counts it once" \
+  "$(sect "$(qs "$TMP/o/agents-twice.html")" review-value)" "Reused by the queue tests 1 \$0.90 not enough data (n=1) 2 of 10 1"
 # A12: the fixture plus an agent's test review at a cost of its own ($9.87, with 5 findings of a category of its
 # own) and an agent's code review at high ($5.00, ready): none of the queue's numbers change.
 FA="$TMP/out/fx-agents.db"; cp "$FX" "$FA"

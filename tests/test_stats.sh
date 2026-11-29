@@ -475,6 +475,9 @@ sidecar_file feat-ag-a00000000001-tests feat/ag tests 0.25 2026-06-01T10:00:00.0
 review_file feat-qu-a00000000002-tests.md '# Test review of feat/qu at a00000000002 (60 s)' \
   $'1. [should-fix] [mutation] t/b.sh:1: synthetic.\n2. [should-fix] [empty] t/b.sh:9: synthetic.'
 sidecar_file feat-qu-a00000000002-tests feat/qu tests 0.75 2026-06-01T10:00:00.000Z queue
+# feat/a2: an agent's test review that the queue reuses twice, 60 s and an hour after it (jobs j-a2 and j-a2b).
+review_file feat-a2-a00000000008-tests.md '# Test review of feat/a2 at a00000000008 (60 s)'
+sidecar_file feat-a2-a00000000008-tests feat/a2 tests 0.2 2026-06-01T10:00:00.000Z agent
 # Code reviews whose sidecar has no "by", that have no sidecar, or whose "by" is another value.
 review_file feat-nb-a00000000003-low.md '# Review of feat/nb at a00000000003 (/code-review low, 5 s)'
 sidecar_file feat-nb-a00000000003-low feat/nb code 0.1 2026-06-01T10:00:00.000Z
@@ -490,6 +493,8 @@ sidecar_file feat-mg-a00000000007-medium feat/mg code 0.6 2026-06-01T09:40:00.00
 printf 'worktree=/x/app-mg\nbranch=feat/mg\n' > "$SA/repos/app/done/1-feat-mg.job"
 { ev2 2026-06-01T10:01:00.000Z review_finished j-ag feat/ag '"kind":"tests","review_file":"feat-ag-a00000000001-tests.md"'
   ev2 2026-06-01T10:01:00.000Z review_finished j-qu feat/qu '"kind":"tests","review_file":"feat-qu-a00000000002-tests.md"'
+  ev2 2026-06-01T10:01:00.000Z review_finished j-a2 feat/a2 '"kind":"tests","review_file":"feat-a2-a00000000008-tests.md"'
+  ev2 2026-06-01T11:00:00.000Z review_finished j-a2b feat/a2 '"kind":"tests","review_file":"feat-a2-a00000000008-tests.md"'
   ev2 2026-06-01T09:30:00.000Z job_started j-mg feat/mg
   ev2 2026-06-01T09:40:30.000Z review_finished j-mg feat/mg '"kind":"code","review_file":"feat-mg-a00000000007-medium.md"'
   ev2 2026-06-01T10:00:00.000Z merged j-mg feat/mg '"pr":3'; } | sed 's/"repo":"one"/"repo":"app"/' > "$SA/events.jsonl"
@@ -505,6 +510,8 @@ assert "A7 (24a-2): an agent's review with an event 60 s after it: reused once, 
   test "$(QA "$L = 'feat-ag-a00000000001-tests.md'")" = "j-ag|1"
 assert "A7 (24a-2): a queue review with the same 60-s event: its own run, not cached" \
   test "$(QA "$L = 'feat-qu-a00000000002-tests.md'")" = "j-qu|0"
+assert "A7 (24a-2): an agent's review with two events: reused twice, linked to the nearest job" \
+  test "$(QA "$L = 'feat-a2-a00000000008-tests.md'")" = "j-a2|2"
 assert "A8 (24a-2): cost by kind and level: tests, only the queue's review and its cost" \
   test "$(QA "SELECT reviews || '|' || cost_usd FROM v_cost_by_kind_level WHERE kind = 'tests'")" = "1|0.75"
 assert "A8 (24a-2): findings by severity: only the queue review's findings" \

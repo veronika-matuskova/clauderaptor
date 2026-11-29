@@ -78,7 +78,8 @@
 # proves nothing yet, so it skips the missing proof, "Not proven: none", run and weasel checks, and checks:
 # - missing reference (hard), as above, except that the names the brief adds or calls fixtures count as known on
 #   every line: the references on a line whose prose has a marker word above ("add", "new", ...), or "fixture",
-#   "stub", "example", "for example" or "e.g.". In a criterion, its text before "Check:" and its Check count
+#   "stub", "example", "for example" or "e.g." (on the Requirements' Changes: line only the name written right before
+#   "(new)" counts as added, not every name on it). In a criterion, its text before "Check:" and its Check count
 #   apart ("Check: add tests/test_x.sh, asserting ..." adds that file), and a fixture marker only before the
 #   Check. A criterion (its line and the lines under it, also
 #   indented ones after a blank line, up to the next criterion or heading; a "# line" in a ``` or ~~~ fenced code
@@ -91,8 +92,13 @@
 # - quoted line (hard): a `file:line` followed by a `snippet` (optionally after says, reads, has, holds,
 #   contains, shows or is) whose line, at the commit, doesn't have the snippet. Checked on every line of a file
 #   at the commit, also on a line that adds names; not on a line in another repo.
-# - left out (hard): the changed names are the `name()`s and files at the commit named in the Requirements
-#   section (not on a fixture line). For each, git grep -w at the commit finds its references (a file by its
+# - left out (hard): the changed names are the `name()`s and files at the commit on the Requirements'
+#   "Changes:" line (a list marker or bold before it is fine; `f()` with or without backticks), when
+#   Requirements has one: the other Requirements lines then give no changed names, and "Changes: none" gives
+#   none. Without a Changes line (one in another section doesn't count), the changed names are those named in
+#   the Requirements section (not on a fixture line). A `name()` matches only in code files: a hit in a
+#   .md, .txt, .json, .yml, .yaml or .toml file is dropped (a file name still matches everywhere). For each,
+#   git grep -w at the commit finds its references (a file by its
 #   path as written or its base name) in files the brief names nowhere (any section, Out of scope included).
 #   Each hit's kind is the first that fits: migration (under a migrations/ folder), test (under tests/ or named
 #   test_*), doc (*.md), caller (any other file). One flag per name and file, at its first line, worded as the
@@ -491,6 +497,10 @@ CONNECT_RE = re.compile(rf"^{CONNECT}$")
 LOC_TAIL_RE = re.compile(rf"(?:^|[\s(\[])([\w./@+\-]+:\d+(?:-\d+)?){CONNECT}$")
 LOC_RE = re.compile(r"^(.+?):(\d+)(?:-(\d+))?$")
 LEFT_OUT_CAP = 10
+NEW_MARK_RE = re.compile(r"(`[^`]*`|[^\s`]+)\s*\(new\)", re.I)
+CHANGES_RE = re.compile(_MARK + r"Changes[*_]*:", re.I)
+BARE_FN_RE = re.compile(r"(?<![\w$.:])(?:[A-Za-z_][\w$]*(?:\.|::))*[A-Za-z_][\w$]*\(\)")
+DOC_DATA_EXTS = {".md", ".txt", ".json", ".yml", ".yaml", ".toml"}
 
 def prose_of(line):
     """The line's prose: no code spans, no paths (scripts/new.sh isn't "new")."""
@@ -628,7 +638,13 @@ def brief_sniff():
         fx = is_fixture_line(line)
         if fx:
             fixture_lines.add(i)
-        if fx or NEW_RE.search(prose_of(line)):
+        if section[i] == "requirements" and not heading[i] and CHANGES_RE.match(line):
+            # a Changes line: only a name written right before "(new)" is known, not every name on the line
+            if fx:
+                known.update(names_on(line))
+            for nm in NEW_MARK_RE.findall(line):
+                known.update(names_on(nm))
+        elif fx or NEW_RE.search(prose_of(line)):
             known.update(names_on(line))
 
     def can_run(text):
@@ -719,14 +735,18 @@ def brief_sniff():
             if p:
                 named.update(tracked(p))
     changed, seen = [], set()
-    for i, line in enumerate(lines):
-        if section[i] != "requirements" or i in fixture_lines or in_crit(i):
-            continue
+    in_req = [i for i, line in enumerate(lines) if section[i] == "requirements" and not heading[i] and not in_crit(i)]
+    change_lines = [i for i in in_req if CHANGES_RE.match(lines[i])]
+    for i in (change_lines or [i for i in in_req if i not in fixture_lines]):
+        line = lines[i]
         ws, spans = words(line)
-        for sp in spans:
-            fm = FUNC_RE.match(sp.strip())
+        fns = [sp.strip() for sp in spans]
+        if change_lines:   # the Changes line may also write a function bare: f()
+            fns += BARE_FN_RE.findall("".join(line.split("`")[0::2]))
+        for sp in fns:
+            fm = FUNC_RE.match(sp)
             if fm and ("fn", fm.group(1)) not in seen and found(fm.group(1)):
-                seen.add(("fn", fm.group(1))); changed.append(("fn", fm.group(1), f"`{sp.strip()}`", i + 1))
+                seen.add(("fn", fm.group(1))); changed.append(("fn", fm.group(1), f"`{sp}`", i + 1))
         for w, _ in ws:
             if skipped(w):
                 continue
@@ -751,7 +771,7 @@ def brief_sniff():
         for path, ln in first.items():
             # one flag per name and file: two spellings of a file (review.sh, scripts/queue/review.sh) are one name
             key = (kind, name if kind == "fn" else name.rstrip("/").split("/")[-1], path)
-            if key in hit_seen:
+            if key in hit_seen or (kind == "fn" and os.path.splitext(path.rsplit("/", 1)[-1])[1].lower() in DOC_DATA_EXTS):
                 continue
             hit_seen.add(key)
             parts = path.split("/")

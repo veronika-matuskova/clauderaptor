@@ -95,6 +95,8 @@ eq "closed header, no tags key: no problem" "$(g my-first-note problems)" '[]'
 art my-first-note '---\ntitle: T\ndate: 2026-11-29\nquestion: Q\nbody\n'
 eq "header not closed" "$(g my-first-note problems)" '["the header is not closed"]'
 eq "header not closed: title from slug" "$(g my-first-note title)" "my first note"
+art my-first-note '---\ntitle: T\n\ndate: 2026-11-29\nquestion: Q\n\n---\nbody\n'
+eq "blank lines inside a header are fine" "$(g my-first-note problems)" '[]'
 art my-first-note '---\ntitle: T\ndate: 2026-11-29\nquestion: Q\n\nIntro paragraph\n\n---\n\nmore\n'
 eq "a later --- rule does not close the header" "$(g my-first-note problems)" '["the header is not closed"]'
 assert_contains "a later --- rule: the intro is kept" "$(g my-first-note html)" "<p>Intro paragraph</p>"

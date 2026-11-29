@@ -413,7 +413,8 @@ assert "A15 last daemon-reload fails: files were removed" test ! -e "$UD/clauder
 # --- A17: the README documents it
 for pat in '### Back up tasks/ and kb/ to a private repo' 'tasks-sync.sh --install' 'tasks-sync.sh --uninstall' 'gh repo create' \
            'list-timers clauderaptor-tasks-sync' 'journalctl --user -u clauderaptor-tasks-sync' 'has no upstream' \
-           'ln -s private/tasks tasks' 'ln -s private/kb kb' "defaults to the \`private/\`"; do
+           'ln -s private/tasks tasks' 'ln -s private/kb kb' "defaults to the \`private/\`" \
+           "If the timer was installed before the move, run \`scripts/tasks-sync.sh --install\` again"; do
   assert "A17 README has: $pat" grep -qF -e "$pat" "$ROOT/README.md"
 done
 assert "A17 tasks bullet links to the subsection" grep -q 'Clone repos you work on.*(#back-up-tasks-and-kb-to-a-private-repo)' "$ROOT/README.md"

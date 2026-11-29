@@ -209,7 +209,7 @@ assert "pages A12: once" test "$(code "$PORT" GET "/?k=$tk")" = 403
 
 echo "-- refresh picks up new data"
 assert_contains "no sessions yet" "$(body "$PORT" GET "/queue-stats.html?t=$TOKEN")" '<tr><td>sessions</td><td class="num">0</td></tr>'
-assert_contains "the queue: nothing yet" "$(body "$PORT" GET "/?t=$TOKEN")" '<h3>app</h3><p class="empty">Nothing running or queued.</p>'
+assert_contains "the queue: nothing yet" "$(body "$PORT" GET "/?t=$TOKEN")" '<div class="repo-head"><h3>app</h3></div><p class="empty">Nothing running or queued.</p>'
 event 2
 # a branch queued since: Queue now reads the queue's files at each rebuild
 mkdir -p "$PR_QUEUE_DIR/repos/app/queue"
@@ -224,7 +224,8 @@ assert_contains "ok" "$R" '{"ok": true, "message": "refreshed"}'
 assert_contains "pages A14: the stats page has the new numbers" "$(body "$PORT" GET "/queue-stats.html?t=$TOKEN")" 'Merged branches</div><div class="tv">2<'
 assert_contains "pages A14: and so does its file" "$(cat "$QS")" 'Merged branches</div><div class="tv">2<'
 assert_contains "the page shows the queue as it is now" "$(body "$PORT" GET "/?t=$TOKEN")" \
-  '<h4>Queued</h4><ol class="q"><li><span class="qb">feat/now-queued</span>, waiting '
+  '<h4>Queued</h4><ol class="q"><li><span class="qb">feat/now-queued</span><span class="when">waiting '
+assert_contains "and its header counts it" "$(body "$PORT" GET "/?t=$TOKEN")" '<h3>app</h3><span class="badge">1 queued</span>'
 assert_not_contains "and no longer says it is empty" "$(body "$PORT" GET "/?t=$TOKEN")" "Nothing running or queued."
 assert_not_contains "which has no script" "$(cat "$OUT")" "<script"
 assert "and stays 0600" test "$(stat -c %a "$OUT")" = 600

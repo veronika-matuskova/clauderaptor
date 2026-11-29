@@ -883,6 +883,8 @@ def needs_attention(rq, busy, done):
 
 
 def queue_repo(rq, events_file, now):
+    """One repo's card: the header with its name and the non-zero counts, then the row lists."""
+    name = e(os.path.basename(rq))
     running = job_files(os.path.join(rq, "running"))
     queued = job_files(os.path.join(rq, "queue"))
     busy = {job_fields(p).get("branch") for _, p in running + queued}
@@ -891,32 +893,40 @@ def queue_repo(rq, events_file, now):
         t = job_time(jid)
         done.setdefault(job_fields(p).get("branch"), []).append(t if t is not None else float("inf"))
     failed = needs_attention(rq, busy, done)
+    steps = job_steps(events_file, {jid for jid, _ in running}) if running else {}
+    decide = sum("needs your decision" in reason for _, _, reason in failed)
+    badges = "".join(b for n, b in (
+        (len(running), '<span class="badge run"><i class="dot"></i>%d running</span>' % len(running)),
+        (len(queued), '<span class="badge">%d queued</span>' % len(queued)),
+        (decide, '<span class="badge warn">%d needs your decision</span>' % decide)) if n)
+    head = '<div class="repo"><div class="repo-head"><h3>%s</h3>%s</div>' % (name, badges)
     if not (running or queued or failed):
-        return '<p class="empty">Nothing running or queued.</p>'
-    steps = job_steps(events_file, {jid for jid, _ in running})
+        return head + '<p class="empty">Nothing running or queued.</p></div>'
     body = []
     if running:
         rows = []
         for jid, p in running:
             step, at = steps.get(jid, ("running", None))
-            rows.append('<li><span class="qb">%s</span>: %s%s</li>' % (
-                e(job_fields(p).get("branch") or jid), e(step), "" if at is None else e(", for " + ago(now - at))))
+            rows.append('<li><span class="qb">%s</span><span class="badge">%s</span>%s</li>' % (
+                e(job_fields(p).get("branch") or jid), e(step),
+                "" if at is None else '<span class="when">%s</span>' % e("for " + ago(now - at))))
         body.append('<h4>Running</h4><ul class="q">%s</ul>' % "".join(rows))
     if queued:
         rows = []
         for jid, p in queued:
             t = job_time(jid)
             rows.append('<li><span class="qb">%s</span>%s</li>' % (
-                e(job_fields(p).get("branch") or jid), "" if t is None else e(", waiting " + ago(now - t))))
+                e(job_fields(p).get("branch") or jid),
+                "" if t is None else '<span class="when">%s</span>' % e("waiting " + ago(now - t))))
         body.append('<h4>Queued</h4><ol class="q">%s</ol>' % "".join(rows))
     if failed:
         rows = []
         for when, branch, reason in failed:
-            mark = '<strong class="decide">needs your decision</strong> ' if "needs your decision" in reason else ""
-            rows.append('<li>%s<span class="sub">%s</span> <span class="qb">%s</span>: %s</li>' % (
-                mark, e(when), e(branch), e(reason)))
+            mark = '<strong class="decide">needs your decision</strong>' if "needs your decision" in reason else ""
+            rows.append('<li>%s<span class="qb">%s</span><span class="when">%s</span><span class="why">%s</span></li>' % (
+                mark, e(branch), e(when), e(reason)))
         body.append('<h4>Needs attention</h4><ul class="q">%s</ul>' % "".join(rows))
-    return "".join(body)
+    return head + "".join(body) + "</div>"
 
 
 def s_queue_now(now=None):
@@ -934,8 +944,7 @@ def s_queue_now(now=None):
         repos = []
     if not repos:
         return section("Queue now", asof + '<p class="empty">No repos in the queue yet.</p>', "queue-now")
-    body = "".join("<h3>%s</h3>%s" % (e(r), queue_repo(os.path.join(rdir, r), events_file, now))
-                   for r in repos)
+    body = '<div class="repos">%s</div>' % "".join(queue_repo(os.path.join(rdir, r), events_file, now) for r in repos)
     return section("Queue now", asof + body, "queue-now")
 
 
@@ -1076,8 +1085,26 @@ ul.hints{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .hints li{position:relative;margin:0;padding:12px 14px 12px 36px;border:1px solid var(--border);border-radius:10px;
 background:var(--tint)}
 .hints li::before{content:"";position:absolute;left:15px;top:19px;width:8px;height:8px;border-radius:50%;background:var(--series-2)}
-h4{font-size:13px;margin:10px 0 4px;color:var(--text-secondary)}ul.q,ol.q{margin:0;padding-left:22px}
-.q li{margin:2px 0;overflow-wrap:anywhere}.qb{font-weight:600}
+h4{font-size:13px;margin:10px 0 4px;color:var(--text-secondary)}
+.repos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:16px;margin-top:12px}
+.repo{border:1px solid var(--border);border-radius:10px;padding:14px 16px 16px;background:var(--tint)}
+.repo-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.repo-head h3{margin:0 auto 0 0}
+ul.q,ol.q{list-style:none;margin:0;padding:0;border:1px solid var(--border);border-radius:8px;background:var(--surface-1);counter-reset:q}
+.q li{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;padding:9px 12px;border-bottom:1px solid var(--grid);overflow-wrap:anywhere}
+.q li:last-child{border-bottom:0}
+.qb{font-weight:600}
+.when{margin-left:auto;font-size:12px;color:var(--text-secondary);white-space:nowrap;font-variant-numeric:tabular-nums}
+ol.q li::before{counter-increment:q;content:counter(q);display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;
+background:var(--tint);border:1px solid var(--border);font-size:12px;font-weight:600;color:var(--text-secondary)}
+.why{flex-basis:100%;color:var(--text-secondary);font-size:13px}
+.badge{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 9px;border-radius:999px;border:1px solid var(--border);
+background:var(--surface-1);font-size:12px;font-weight:500;color:var(--text-secondary);white-space:nowrap}
+.badge.run{color:var(--text-primary)}
+.badge.warn{border-color:color-mix(in srgb,var(--series-2) 40%,transparent);background:color-mix(in srgb,var(--series-2) 12%,var(--surface-1));
+color:var(--warn)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--series-3);animation:pulse 2s ease-out infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--series-3) 55%,transparent)}100%{box-shadow:0 0 0 6px transparent}}
+@media (prefers-reduced-motion:reduce){.dot{animation:none}}
 .decide{display:inline-block;padding:0 9px;border:1px solid color-mix(in srgb,var(--series-2) 40%,transparent);border-radius:999px;
 background:color-mix(in srgb,var(--series-2) 12%,var(--surface-1));color:var(--warn);font-size:12px;font-weight:500;line-height:20px}
 @media (forced-colors:active){.s1,.s2,.s3{fill:CanvasText}nav a{color:LinkText}}

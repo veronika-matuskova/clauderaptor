@@ -203,50 +203,97 @@ res idle 500 "FAILED feat/idle: a conflict (log: /s/i.log)"; res idle 400 "MERGE
 mkdir -p "$Q/repos/idle/queue" "$Q/repos/idle/running"
 QOUT="$TMP/o/queue.html"
 PR_QUEUE_DIR="$Q" report --db "$FX" --out "$QOUT" >/dev/null
-QH="$(cat "$QOUT")"; QT="$(text "$QOUT")"
-# qrepo <repo>: the text of one repo's part of Queue now (no space before a ":" or "," that follows a tag)
-qrepo() { sed -E "s/.*Queue now (.*)$/\1/; s/.* $1 (Running|Queued|Needs attention|Nothing)/\1/
-  s/ (app|idle|lib|web) (Running|Queued|Needs attention|Nothing) .*//; s/ ([:,]) /\1 /g" <<<"$QT"; }
-QA="$(qrepo app)"
-assert_contains "A1: the step from the job's last step event, and for how long" "$QA" "Running feat/tests: test review, for 2 min Queued"
-assert_contains "A1: only job_started: merging main, with the time" "$(qrepo lib)" "Running feat/lib-start: merging main, for 1 h 01 min"
-assert_contains "A1: no events: running, with no time" "$(qrepo web)" "Running ${XSS/1/3}: running"
-assert_not_contains "A1: no time without an event" "$(qrepo web)" "for "
-assert_contains "A2: queued in file-name order, with their wait" "$QA" \
-  "Queued feat/zeta, waiting 50 min feat/alpha, waiting 33 min $XSS, waiting 16 min Needs attention"
-assert_contains "A3: failed branches with no newer job, newest first, 5 at most" "$QA" \
-  "Needs attention $(date -d "@$((NOW - 3300))" '+%F %T') ${XSS/1/2}: <img src=x onerror=alert(1)> (log: /s/x.log) $(date -d "@$((NOW - 3400))" '+%F %T') feat/twice: second reason (log: /s/t.log) needs your decision $(date -d "@$((NOW - 3500))" '+%F %T') feat/decide: needs your decision: the branch still had changes to make after two judged rounds (judge: /s/reviews/d-judge.md) (log: /s/d.log) $(date -d "@$((NOW - 5000))" '+%F %T') feat/done-older: checks failed on #4: test (log: /s/do.log) $(date -d "@$((NOW - 8997))" '+%F %T') feat/old3: the review found changes to make (log: /s/l3.log)"
-for b in feat/alpha: feat/merged feat/done-newer "first reason" feat/old2 feat/old1; do
-  assert_not_contains "A3: not shown: $b" "$QA" "$b"
+QH="$(cat "$QOUT")"
+# qcard <repo> [raw|text|head] [html file]: one repo's card, cut from its <div class="repo"> up to the next card
+# (the last one up to the end of the grid), as html, as text (tags gone, entities decoded) or just its header's text
+# (up to the first <h4> or .empty). An assert on one repo can never match another repo's text.
+qcard() { python3 -I -B -c 'import html, re, sys
+name, path, mode = sys.argv[1:4]
+txt = lambda s: html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", s))).strip()
+parts = open(path).read().split("<div class=\"repo\">")[1:]
+for i, part in enumerate(parts):
+    card = "<div class=\"repo\">" + part
+    if i == len(parts) - 1:
+        card = card[:card.index("</div></details>")]
+    if not card.startswith("<div class=\"repo\"><div class=\"repo-head\"><h3>%s</h3>" % html.escape(name)):
+        continue
+    if mode == "head":
+        card = re.split(r"<h4>|<p class=\"empty\">", card)[0]
+    print(card if mode == "raw" else txt(card))
+    break' "$1" "${3:-$QOUT}" "${2:-text}"; }
+QA="$(qcard app)"
+assert_contains "A4: the step from the job's last step event, and for how long" "$QA" "Running feat/tests test review for 2 min Queued"
+assert_contains "A4: only job_started: merging main, with the time" "$(qcard lib)" "Running feat/lib-start merging main for 1 h 01 min"
+assert_contains "A4: no events: running, with no time" "$(qcard web)" "Running ${XSS/1/3} running"
+assert_not_contains "A4: no time without an event" "$(qcard web raw)" 'class="when"'
+assert_contains "A4: a running row: the branch, the step pill, the time" "$(qcard app raw)" \
+  '<span class="qb">feat/tests</span><span class="badge">test review</span><span class="when">for 2 min</span></li>'
+assert_contains "A5: queued in file-name order, with their wait" "$QA" \
+  "Queued feat/zeta waiting 50 min feat/alpha waiting 33 min $XSS waiting 16 min Needs attention"
+t() { date -d "@$((NOW - $1))" '+%F %T'; }
+assert_contains "A6: failed branches with no newer job, newest first, 5 at most: mark, branch, time, then the reason" "$QA" \
+  "Needs attention ${XSS/1/2} $(t 3300) <img src=x onerror=alert(1)> (log: /s/x.log) feat/twice $(t 3400) second reason (log: /s/t.log) needs your decision feat/decide $(t 3500) needs your decision: the branch still had changes to make after two judged rounds (judge: /s/reviews/d-judge.md) (log: /s/d.log) feat/done-older $(t 5000) checks failed on #4: test (log: /s/do.log) feat/old3 $(t 8997) the review found changes to make (log: /s/l3.log)"
+for b in "the full e2e suite failed" feat/merged feat/done-newer "first reason" feat/old2 feat/old1; do
+  assert_not_contains "A6: not shown: $b" "$QA" "$b"
 done
-assert_contains "A3: a needs your decision line is marked" "$QH" '<strong class="decide">needs your decision</strong>'
-assert "A3: marked once (the other lines aren't)" test "$(grep -o 'class="decide"' "$QOUT" | wc -l)" -eq 1
-assert_contains "A4: a repo with nothing running, queued or failed" "$(qrepo idle)" "Nothing running or queued."
-assert "A4: said once (the busy repos don't)" test "$(grep -o 'Nothing running or queued' "$QOUT" | wc -l)" -eq 1
-assert_not_contains "A6: escaped in the page" "$QH" "<script>alert"
-assert_not_contains "A6: an <img> from results.log escaped" "$QH" "<img src=x"
-assert_contains "A6: the job file's branch as text" "$QH" "&lt;script&gt;alert(1)&lt;/script&gt;</span>, waiting"
-assert_contains "A6: a running job's branch as text" "$QH" "&lt;script&gt;alert(3)&lt;/script&gt;</span>: running"
-assert_contains "A6: results.log's text as text" "$QH" "&lt;script&gt;alert(2)&lt;/script&gt;</span>: &lt;img src=x onerror=alert(1)&gt;"
-assert_not_contains "A6: paths are text, not links" "$QH" "href=\"/s"
+assert_contains "A6: a needs your decision line is marked, before its branch" "$QH" \
+  '<li><strong class="decide">needs your decision</strong><span class="qb">feat/decide</span><span class="when">'
+assert "A6: marked once (the other lines and the header badge aren't)" test "$(grep -o 'class="decide"' "$QOUT" | wc -l)" -eq 1
+assert_contains "A8: a repo with nothing running, queued or failed is just its card" "$(qcard idle raw "$QOUT")" \
+  '<div class="repo"><div class="repo-head"><h3>idle</h3></div><p class="empty">Nothing running or queued.</p></div>'
+assert "A8: said once (the busy repos don't)" test "$(grep -o 'Nothing running or queued' "$QOUT" | wc -l)" -eq 1
+assert_not_contains "A7: escaped in the page" "$QH" "<script>alert"
+assert_not_contains "A7: an <img> from results.log escaped" "$QH" "<img src=x"
+assert_contains "A7: the job file's branch as text" "$QH" "&lt;script&gt;alert(1)&lt;/script&gt;</span><span class=\"when\">waiting"
+assert_contains "A7: a running job's branch as text" "$QH" "&lt;script&gt;alert(3)&lt;/script&gt;</span><span class=\"badge\">running</span>"
+assert_contains "A7: results.log's text as text" "$QH" \
+  "&lt;script&gt;alert(2)&lt;/script&gt;</span><span class=\"when\">$(t 3300)</span><span class=\"why\">&lt;img src=x onerror=alert(1)&gt;"
+assert_not_contains "A7: paths are text, not links" "$QH" "href=\"/s"
 no_network "$QOUT" queue.html
 no_network "$(qs "$QOUT")" queue.html
-assert "A7: Queue now is the first section" test "$(grep -o '<section id="[a-z-]*"' "$QOUT" | head -1)" = '<section id="queue-now"'
-assert "A7: the As of time is HH:MM:SS" grep -qE '<h2>Queue now</h2></summary><p class="sub">As of [0-2][0-9]:[0-5][0-9]:[0-5][0-9]\.</p>' "$QOUT"
-assert_contains "A7: the repos in order" "$(grep -o '<h3>[a-z]*</h3>' "$QOUT" | tr -d '\n')" "<h3>app</h3><h3>idle</h3><h3>lib</h3><h3>web</h3>"
-qtext() { text "$1" | sed -E 's/ ([:,]) /\1 /g'; }
+assert "A1: Queue now is the first section" test "$(grep -o '<section id="[a-z-]*"' "$QOUT" | head -1)" = '<section id="queue-now"'
+assert "A1: the As of time is HH:MM:SS, then the grid with the first card" grep -qE '<h2>Queue now</h2></summary><p class="sub">As of [0-2][0-9]:[0-5][0-9]:[0-5][0-9]\.</p><div class="repos"><div class="repo"><div class="repo-head"><h3>app</h3>' "$QOUT"
+assert_contains "A1: the repos in order" "$(grep -o '<h3>[a-z]*</h3>' "$QOUT" | tr -d '\n')" "<h3>app</h3><h3>idle</h3><h3>lib</h3><h3>web</h3>"
+assert "A1: one card per repo" test "$(grep -o '<div class="repo">' "$QOUT" | wc -l)" -eq 4
+# A2: each header shows only its non-zero counts, in this order
+assert "A2: app's header" test "$(qcard app head "$QOUT")" = "app 1 running 3 queued 1 needs your decision"
+assert "A2: lib's header" test "$(qcard lib head "$QOUT")" = "lib 1 running"
+assert "A2: web's header" test "$(qcard web head "$QOUT")" = "web 1 running"
+assert "A2: idle's header is just its name" test "$(qcard idle head "$QOUT")" = idle
+assert_contains "A2: the run badge holds the dot and the count" "$(qcard app raw "$QOUT")" '<span class="badge run"><i class="dot"></i>1 running</span>'
+for r in app idle lib web; do assert_not_contains "A2: no zero count in $r's header" "$(qcard $r head) " " 0 "; done
+# A3: the decision count counts the rows shown, so at most 5; A5: a queued job with no time in its name has no wait
+Qsave="$Q"; Q="$TMP/q3"; mkdir -p "$Q"
+for i in 1 2 3 4 5 6; do res six $((9000 - i * 10)) "FAILED feat/d$i: needs your decision: reason $i (log: /s/d$i.log)"; done
+res plain 9000 "FAILED feat/older: needs your decision: too old to show (log: /s/o.log)"  # first in the file: the oldest, so cut by the 5-row cap
+for i in 1 2 3 4 5; do res plain $((1000 - i)) "FAILED feat/p$i: plain reason $i (log: /s/p$i.log)"; done
+mkdir -p "$Q/repos/nt/queue"
+printf 'worktree=/w\nbranch=feat/x\ntype=feat\ndescription=d\nreview=\ntests=\n' > "$Q/repos/nt/queue/notime-feat-x.job"
+Q3OUT="$TMP/o/queue3.html"
+PR_QUEUE_DIR="$Q" report --db "$FX" --out "$Q3OUT" >/dev/null
+Q="$Qsave"
+assert "A3: six decision failures: the header says 5" test "$(qcard six head "$Q3OUT")" = "six 5 needs your decision"
+assert "A3: with 5 rows" test "$(qcard six raw "$Q3OUT" | grep -o '<li>' | wc -l)" -eq 5
+assert "A3: and 5 marks" test "$(qcard six raw "$Q3OUT" | grep -o 'class="decide"' | wc -l)" -eq 5
+assert "A3: a decision failure that is cut off by 5 newer plain ones isn't counted: only the name" test "$(qcard plain head "$Q3OUT")" = plain
+assert "A3: its 5 rows" test "$(qcard plain raw "$Q3OUT" | grep -o '<li>' | wc -l)" -eq 5
+assert "A3: and no mark" test "$(qcard plain raw "$Q3OUT" | grep -c 'class="decide"')" -eq 0
+assert_not_contains "A3: its card isn't empty" "$(qcard plain text "$Q3OUT")" "Nothing running or queued."
+assert_contains "A5: a queued job with no time shows only its branch" "$(qcard nt raw "$Q3OUT")" '<li><span class="qb">feat/x</span></li>'
+assert_not_contains "A5: and no wait" "$(qcard nt raw "$Q3OUT")" 'class="when"'
+assert "A5: its header says 1 queued" test "$(qcard nt head "$Q3OUT")" = "nt 1 queued"
 QE="$TMP/q-events.jsonl"; cp "$Q/events.jsonl" "$QE"; ev "$J" 5 e2e_started
 STATS_EVENTS_FILE="$QE" PR_QUEUE_DIR="$Q" report --db "$FX" --out "$TMP/o/queue-ev.html" >/dev/null
-assert_contains "\$STATS_EVENTS_FILE is read instead of events.jsonl" "$(qtext "$TMP/o/queue-ev.html")" "feat/tests: test review, for 2 min"
+assert_contains "\$STATS_EVENTS_FILE is read instead of events.jsonl" "$(text "$TMP/o/queue-ev.html")" "feat/tests test review for 2 min"
 PR_QUEUE_DIR="$Q" report --db "$FX" --out "$TMP/o/queue-ev.html" >/dev/null
-assert_contains "and events.jsonl's newer event: e2e" "$(qtext "$TMP/o/queue-ev.html")" "feat/tests: e2e, for "
+assert_contains "and events.jsonl's newer event: e2e" "$(text "$TMP/o/queue-ev.html")" "feat/tests e2e for "
 # the other steps, one event each ("review_started code" is an event and its kind: split on purpose)
 for s in "main_merged:reviewing" "review_started code:code review" "review_started judge:judge" "e2e_waiting:waiting for the e2e lock" \
   "pr_opened:waiting for CI" "checks_finished:merging" "job_queued:merging main"; do
   # shellcheck disable=SC2086
   ev "$J" 1 ${s%%:*}
   PR_QUEUE_DIR="$Q" report --db "$FX" --out "$TMP/o/queue-ev.html" >/dev/null
-  assert_contains "step of ${s%%:*}: ${s#*:}" "$(qtext "$TMP/o/queue-ev.html")" "feat/tests: ${s#*:}, for "
+  assert_contains "step of ${s%%:*}: ${s#*:}" "$(text "$TMP/o/queue-ev.html")" "feat/tests ${s#*:} for "
 done
 PR_QUEUE_DIR="$TMP/no-such-dir" report --db "$FX" --out "$TMP/o/noq.html" >/dev/null; rc=$?
 assert "A5: no queue state: still exits 0" test "$rc" -eq 0
@@ -256,6 +303,8 @@ assert "A5: the path, at the end of the page" test "$(sed -E 's/.*no queue state
 NST="$(text "$(qs "$TMP/o/noq.html")")"
 assert_contains "A5: and the rest of the report renders" "$NST" "Merged branches 5 from 17 review runs"
 assert_contains "A5: to the end" "$NST" "The data stays on this machine"
+assert_not_contains "A8: no grid when there is no queue state" "$(cat "$TMP/o/noq.html")" 'class="repos"'
+assert_not_contains "A8: and none when there are no repos" "$(cat "$OUT")" 'class="repos"'
 assert_contains "no repos yet" "$(text "$OUT")" "Queue now As of "
 assert "no repos yet: said so, at the end of the page" test "$(sed -E 's/.*Queue now As of [0-9:]+\. //; s/ +$//' <<<"$(text "$OUT")")" = "No repos in the queue yet."
 
@@ -1227,7 +1276,22 @@ else:
         dbg = over(ev(dec["background"], env), surf)
         r = ratio(ev(dec["color"], env), dbg)
         if r < 4.5: bad.append((".decide", "its background", round(r, 2)))
-        print("%s contrast: %s" % (name, "AA" if not bad else bad))' "$1" "$CSSX"; }
+        bdg = props(".badge"); bbg = over(ev(bdg["background"], env), surf)
+        r = ratio(ev(bdg["color"], env), bbg)
+        if r < 4.5: bad.append((".badge", "its background", round(r, 2)))
+        r = ratio(ev(props(".badge.run")["color"], env), bbg)
+        if r < 4.5: bad.append((".badge.run", "the .badge background", round(r, 2)))
+        wn = props(".badge.warn"); wbg = over(ev(wn["background"], env), surf)
+        r = ratio(ev(wn["color"], env), wbg)
+        if r < 4.5: bad.append((".badge.warn", "its background", round(r, 2)))
+        lbg = over(ev(props("ul.q,ol.q")["background"], env), surf)
+        for sel in (".when", ".why"):
+            r = ratio(ev(props(sel)["color"], env), lbg)
+            if r < 4.5: bad.append((sel, "the row list", round(r, 2)))
+        nb = props("ol.q li::before")
+        r = ratio(ev(nb["color"], env), over(ev(nb["background"], env), lbg))
+        if r < 4.5: bad.append(("ol.q li::before", "its background", round(r, 2)))
+        print("%s contrast: %s" % (name, "AA" if not bad else bad))' "$1" "${2:-$CSSX}"; }
 IRIS_OUT="$(css_check iris)"; CONTRAST="$(css_check contrast)"
 for want in "one rule with data-palette: ok" "none in a media block: ok" "values: ok" "every Default property is set: ok" \
   "no Iris light value left: ok" "a --shadow in Default light, none in Default dark: ok"; do
@@ -1235,8 +1299,10 @@ for want in "one rule with data-palette: ok" "none in a media block: ok" "values
 done
 assert_contains "A3: the checker flags #eb6834 on #fcfcfb (3.12) and passes black on it" "$CONTRAST" "checker: 3.12 fails, 19.17 passes: ok"
 for m in "Default light" "Default dark" "Iris"; do
-  assert_contains "A3: $m: primary and secondary text and the .decide badge reach 4.5:1, muted 3:1" "$CONTRAST" "$m contrast: AA"
+  assert_contains "A3: $m: primary and secondary text, the .decide badge and Queue now's badges and rows reach 4.5:1, muted 3:1" "$CONTRAST" "$m contrast: AA"
 done
+BADWARN="$(css_check contrast "$(sed -E '/^\.badge\.warn\{/,/\}/ s/color:var\(--warn\)/color:var(--series-2)/' <<<"$CSSX")")"
+assert_contains "queue A12: the checker names .badge.warn when its colour is --series-2 (Default light)" "$BADWARN" "Default light contrast: [('.badge.warn'"
 assert "A4: the top bar is 56px high at least" test "$(decl header min-height)" = 56px
 assert "A4: with a bottom border" grep -q '^1px solid' <<<"$(decl header border-bottom)"
 # A5: in the plain file the controls with a hidden attribute stay hidden, though their class sets a display
@@ -1300,6 +1366,31 @@ assert "A11: a hint is a callout: a border" test -n "$(decl '.hints li' border)"
 assert "A11: and a background" test -n "$(decl '.hints li' background)"
 assert "A11: the chart grid is dashed" test -n "$(decl .grid stroke-dasharray)"
 assert "A11: .decide's text is --warn" test "$(decl .decide color)" = "var(--warn)"
+assert "queue A6: the reason breaks onto its own line" test "$(decl .why flex-basis)" = 100%
+assert "queue A5: queued rows are numbered by a CSS counter" test "$(decl 'ol.q li::before' content)" = "counter(q)"
+assert "queue A5: at 12px" test "$(decl 'ol.q li::before' font-size)" = 12px
+assert "queue A5: the counter is reset on the list" test "$(decl 'ul.q,ol.q' counter-reset)" = q
+assert "queue A9: .repos is a grid" test "$(decl .repos display)" = grid
+assert "queue A9: of auto-fit columns that keep a card inside a narrow container" test "$(decl .repos grid-template-columns)" = "repeat(auto-fit,minmax(min(100%,440px),1fr))"
+assert "queue A9: .repo has a 1px border" grep -q '^1px solid' <<<"$(decl .repo border)"
+assert "queue A9: a radius" test -n "$(decl .repo border-radius)"
+assert "queue A9: and the tint background" test "$(decl .repo background)" = "var(--tint)"
+assert "queue A9: .repo-head is a flex row" test "$(decl .repo-head display)" = flex
+assert "queue A9: the row lists have no bullets" test "$(decl 'ul.q,ol.q' list-style)" = none
+assert "queue A9: a 1px border" grep -q '^1px solid' <<<"$(decl 'ul.q,ol.q' border)"
+assert "queue A9: on the surface" test "$(decl 'ul.q,ol.q' background)" = "var(--surface-1)"
+assert "queue A9: .qb is semibold" test "$(decl .qb font-weight)" = 600
+assert "queue A9: .when sits at the right" test "$(decl .when margin-left)" = auto
+assert "queue A9: .badge is a pill" test "$(decl .badge border-radius)" = 999px
+assert "queue A9: .dot is green" test "$(decl .dot background)" = "var(--series-3)"
+kf="$(decl .dot animation | sed -E 's/^([a-z-]+) .*/\1/')"
+assert "queue A10: the dot pulses" test -n "$kf" -a "$kf" != none
+assert_contains "queue A10: with a keyframes rule of that name" "$CSSX" "@keyframes $kf{"
+assert "queue A10: not under reduced motion" grep -qE '@media \(prefers-reduced-motion:reduce\)\{[^@]*\.dot\{animation:none\}' <<<"$CSSX"
+assert "queue A11: .badge.warn has .decide's colour" test "$(decl .badge.warn color)" = "var(--warn)"
+assert "queue A11: and its background" test "$(decl .badge.warn background)" = "$(decl .decide background)" -a -n "$(decl .badge.warn background)"
+assert "queue A11: .decide keeps its own rule" test "$(rule .decide)" = "display:inline-block;padding:0 9px;border:1px solid color-mix(in srgb,var(--series-2) 40%,transparent);border-radius:999px;
+background:color-mix(in srgb,var(--series-2) 12%,var(--surface-1));color:var(--warn);font-size:12px;font-weight:500;line-height:20px"
 # A12: the toggle buttons are scoped to the sections, and the sidebar's nested details don't pick them up
 assert "A12: the toggle rule is under section: a border" test -n "$(decl 'section>details details>summary' border)"
 assert "A12: and 12px text" test "$(decl 'section>details details>summary' font-size)" = 12px

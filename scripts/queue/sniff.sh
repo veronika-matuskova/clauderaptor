@@ -14,7 +14,8 @@
 # What it checks, each flag with a severity (hard or soft) and a category:
 # - missing reference (hard): a file reference that isn't in the commit's tree. That is a token with a slash
 #   and an extension (dir/x.sh), a slash and a first folder that is at the commit's top level (scripts/queue),
-#   or no slash and a common file extension (a.js, README.md; not Node.js and the like). A token without a slash
+#   or no slash and a common file extension (a.js, README.md; not Node.js and the like),
+#   or a dot-file tracked at the commit (.gitignore; .env or .venv, if not tracked, are not). A token without a slash
 #   matches a file of that name anywhere in the tree, one with a slash a path that ends with it (of path#anchor,
 #   the path; Markdown emphasis around a token is dropped). A file:line (a.js:120, a.js:10-20) past the file's
 #   last line. A backticked `name()`, or a test_<word> token, that
@@ -324,8 +325,10 @@ def skipped(tok):
 def file_like(tok):
     """A path (without :line) that is meant as a file in the repo."""
     tok = tok[2:] if tok.startswith("./") else tok
-    if not re.fullmatch(r"[\w.@+\-/]+", tok) or tok.startswith(".") and "/" not in tok and tok[1:] not in EXTS:
+    if not re.fullmatch(r"[\w.@+\-/]+", tok):
         return None
+    if tok.startswith(".") and "/" not in tok:
+        return tok if any(p in fileset for p in matches(tok)) else None
     base = tok.rstrip("/").split("/")[-1]
     ext = base.rsplit(".", 1)[1] if "." in base[1:] else ""
     if "/" in tok.rstrip("/"):

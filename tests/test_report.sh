@@ -716,7 +716,7 @@ INSERT INTO findings (review_id, n, sev_norm, ruling, source) VALUES ('j2', 1, '
  ('j2', 2, 'blocker', 'confirmed', 'tests'), ('j2', 3, 'blocker', 'rejected', 'code');
 INSERT INTO milestones (name, repo, sha, ts, note) VALUES
  ('<script>alert(9)</script>', 'app', 'abcdef1234567890', '2026-11-10T12:00:00.000Z', 'what <i>x</i> changed'),
- ('later', 'app', '1234567abc', NULL, 'not merged yet');"
+ ('later', '<b>m</b>', '1234567abc', NULL, 'not merged yet');"
 # msec <html file>: the visible text of the Before and after section, and nothing else
 msec() { python3 -I -B -c 'import html, re, sys
 s = re.search(r"<section id=\"milestones\".*?</section>", open(sys.argv[1]).read(), flags=re.S).group(0)
@@ -756,7 +756,13 @@ MF="$(qs "$TMP/o/ms.html")"; MT="$(msec "$MF")"; MH="$(cat "$MF")"; MG="$(grid "
 assert "A1, A3: the columns, oldest to newest: Start, then the milestone's name and date; none for the one not on main yet" \
   test "$(echo "$MG" | head -1)" = "All repos | Start | <script>alert(9)</script> 2026-11-10 12:00"
 assert "A3: 2 period columns plus the label column" test "$(echo "$MG" | head -1 | awk -F' [|] ' '{print NF}')" -eq 3
-assert_contains "A3: a milestone not on main yet is listed as such, with its note folded" "$MT" "later app 1234567 not on main yet Note not merged yet"
+assert_contains "A3: a milestone not on main yet is listed as such, with its note folded" "$MT" "later <b>m</b> 1234567 not on main yet Note not merged yet"
+# The list is the <ul> of the milestones section: a hostile repo name shows escaped, and the raw tag is not there.
+MLIST="$(python3 -I -B -c 'import re, sys
+s = re.search(r"<section id=\"milestones\".*?</section>", open(sys.argv[1]).read(), flags=re.S).group(0)
+print(s[s.index("<h3>Milestones</h3>"):])' "$MF")"
+assert_contains "A10: the list escapes a milestone's repo name" "$MLIST" "&lt;b&gt;m&lt;/b&gt;"
+assert_not_contains "A10: the raw tag of a milestone's repo name is not in the list" "$MLIST" "<b>m</b>"
 assert_contains "A10: the milestone, its repo, short commit and time, then its note" "$MT" \
   "<script>alert(9)</script> app abcdef1, 2026-11-10 12:00 Note what <i>x</i> changed"
 assert "A5: the six rows have the plain names, in order" test "$(echo "$MG" | tail -n +2 | awk -F' [|] ' '{print $1}')" = "Weak tests found per test review (mutation findings)
@@ -824,7 +830,7 @@ out="$(report --db "$MN" --out "$TMP/o/msnonote.html")"; rc=$?
 assert "A10: no note column: exits 0" test "$rc" -eq 0
 MNT="$(msec "$(qs "$TMP/o/msnonote.html")")"
 assert_contains "A10: the milestones are listed, without notes" "$MNT" \
-  "Milestones <script>alert(9)</script> app abcdef1, 2026-11-10 12:00 later app 1234567 not on main yet"
+  "Milestones <script>alert(9)</script> app abcdef1, 2026-11-10 12:00 later <b>m</b> 1234567 not on main yet"
 assert "A10: no note element" test "$(notes "$(qs "$TMP/o/msnonote.html")")" -eq 0
 # fp <db>: the first-pass row of its All repos table (marks left out)
 fp() { report --db "$1" --out "$TMP/o/fp.html" >/dev/null; grid "$(qs "$TMP/o/fp.html")" | grep '^Branches through'; }

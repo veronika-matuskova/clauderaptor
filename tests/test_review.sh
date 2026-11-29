@@ -528,6 +528,12 @@ first="$REVIEW_DIR/feat-notes-$sha-judge.md"
 other="$REVIEW_DIR/feat-notes-0123456789ab-judge.md"
 side="$REVIEW_DIR/feat-notes-$(git -C "$W" commit-tree -m side "HEAD^{tree}" | cut -c1-12)-judge.md"
 echo 'Verdict: needs changes' | tee "$other" > "$side"
+cp "$STUB/result" "$TMP/judge-important"
+printf 'Verdicts:\n1. [CONFIRMED critical] a.js:3: ...\nTo fix: 1\nEscalate: none\nVerdict: needs changes\n' > "$STUB/result"
+out="$(rv --judge "$W" "$TMP/code-review.md")"
+assert_contains "A3: a first round with a confirmed critical -> exit 1" "$out" "exit=1"
+assert_not_contains "A3: and no judged round line" "$out" "judged round"
+cp "$TMP/judge-important" "$STUB/result"
 out="$(rv --judge "$W" "$TMP/code-review.md")"
 assert_contains "judge: needs changes -> exit 1" "$out" "exit=1"
 assert_not_contains "judge: not another repo's ruling" "$(cat "$STUB/args")" "$other"
@@ -548,13 +554,43 @@ escalated="$REVIEW_DIR/feat-notes-$sha-judge.md"
 touch -d '30 seconds ago' "$escalated"
 # Another branch whose name starts the same doesn't count as this branch's ruling.
 echo 'Verdict: needs changes' > "$REVIEW_DIR/feat-notes-x-0123456789ab-judge.md"
-commit 22; printf 'To fix: 2\nVerdict: needs changes\n' > "$STUB/result"
-out="$(rv --judge "$W" "$TMP/code-review.md")"
-assert_contains "judge: second round of changes -> exit 3" "$out" "exit=3"
-assert_contains "judge: says the user decides" "$out" "two judged rounds (also in $first): the user decides"
+commit 22
+jr() { printf '%b' "$1" > "$STUB/result"; rv --judge "$W" "$TMP/code-review.md"; }
+# A5: no [CONFIRMED ...] tag at all: the severity can't be told, the user decides.
+out="$(jr 'To fix: 2\nVerdict: needs changes\n')"
+assert_contains "A5: round 2 with no tag -> exit 3" "$out" "exit=3"
+assert_contains "A5: says a critical finding, the user decides" "$out" "the judge confirmed a critical finding in judged round 2 (also changes in $first): the user decides"
+# A4: only a [CONFIRMED critical] verdict counts, in any case and with markdown around it.
+out="$(jr 'Verdicts:\n1. **[Confirmed Critical]** a.js:3: x\nTo fix: 1\nVerdict: needs changes\n')"
+assert_contains "A4: **[Confirmed Critical]** -> exit 3" "$out" "exit=3"
+out="$(jr 'Verdicts:\n1. [REJECTED] a.js:3: x. Critical if real: no\n2. [CONFIRMED important] b.js:1: x\nTo fix: 1\nVerdict: needs changes\n')"
+assert_contains "A4: Critical if real: no -> exit 1" "$out" "exit=1"
+out="$(jr 'Verdicts:\n1. [CONFIRMED important] b.js:1: the critical path is slow\nTo fix: 1\nVerdict: needs changes\n')"
+assert_contains "A4: a critical path in an important finding -> exit 1" "$out" "exit=1"
+# A1: a second round with only important findings: exit 1, says so.
+out="$(jr 'Verdicts:\n1. [CONFIRMED important] a.js:3: ...\nTo fix: 1\nEscalate: none\nVerdict: needs changes\n')"
+assert_contains "A1: second round of changes, none critical -> exit 1" "$out" "exit=1"
+assert_contains "A1: says the round" "$out" "judged round 2 with changes to make, none critical"
+assert_not_contains "A1: not the user's" "$out" "the user decides"
 assert_contains "judge: earlier rulings oldest first" "$(cat "$STUB/args")" "$first $escalated"
 assert_not_contains "judge: not another branch's rulings" "$(cat "$STUB/args")" "feat-notes-x-"
 assert "judge: saved as needs changes"        grep -q 'Verdict: needs changes' "$REVIEW_DIR/feat-notes-$sha-judge.md"
+# A2: a second round with a [CONFIRMED critical]: exit 3.
+out="$(jr 'Verdicts:\n1. [CONFIRMED critical] a.js:3: x\nTo fix: 1\nVerdict: needs changes\n')"
+assert_contains "A2: round 2 with a confirmed critical -> exit 3" "$out" "exit=3"
+assert_contains "A2: says so" "$out" "the judge confirmed a critical finding in judged round 2 (also changes in $first): the user decides"
+# A10: the round limit. Each commit's judgement is an earlier one for the next (rounds 3, 4, 5).
+imp='Verdicts:\n1. [CONFIRMED important] a.js:3: x\nTo fix: 1\nVerdict: needs changes\n'
+commit 23; out="$(jr "$imp")"
+assert_contains "A10: round 3 -> exit 1" "$out" "exit=1"
+assert_contains "A10: round 3 says the round" "$out" "judged round 3 with changes to make, none critical"
+commit 24; out="$(jr "$imp")"
+assert_contains "A10: round 4 -> exit 1" "$out" "exit=1"
+assert_contains "A10: round 4 says the round" "$out" "judged round 4 with changes to make, none critical"
+commit 25; out="$(jr "$imp")"
+assert_contains "A10: round 5 -> exit 3" "$out" "exit=3"
+assert_contains "A10: round 5 says the limit" "$out" "the judge found changes to make in 5 judged rounds (also in $first): the user decides"
+assert_not_contains "A10: round 5 isn't a critical finding" "$out" "confirmed a critical finding"
 rm "$REVIEW_DIR/feat-notes-x-0123456789ab-judge.md"
 
 # An escalation is a judge's verdict only; from a code review it is no verdict.
@@ -564,8 +600,11 @@ printf 'Verdict: failed\n' > "$STUB/result"
 assert_contains "judge: failed -> exit 2"     "$(rv --judge "$W" "$TMP/code-review.md")" "exit=2"
 failed="$REVIEW_DIR/feat-notes-$sha-judge.md"
 # Only an earlier "needs changes" makes a second round, not an escalation (commit 21) or a judge that failed
-# (commit 23): the two rulings that needed changes (commits 20 and 22) are set aside for this.
-mkdir "$TMP/aside"; mv "$first" "$REVIEW_DIR/feat-notes-$(git -C "$W" rev-parse --short=12 HEAD~1)-judge.md" "$TMP/aside/"
+# (commit 26): the rulings that needed changes (commits 20 and 22 to 25) are set aside for this.
+mkdir "$TMP/aside"
+for f in "$REVIEW_DIR"/feat-notes-*-judge.md; do
+  if grep -q 'Verdict: needs changes' "$f" && [ "$f" != "$failed" ]; then mv "$f" "$TMP/aside/"; fi
+done
 commit 24; printf 'To fix: 1\nVerdict: needs changes\n' > "$STUB/result"
 out="$(rv --judge "$W" "$TMP/code-review.md")"
 assert_contains "judge: an earlier escalation or failure is no first round" "$out" "exit=1"

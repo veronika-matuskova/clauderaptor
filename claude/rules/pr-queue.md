@@ -27,12 +27,15 @@
   session doesn't rule on findings itself.
   - "the judge confirmed changes to make": goes to a new agent for the branch (the earlier agent has ended; don't
     message it). Send it the judge's file (its To fix list), not the reviews.
+    When the failure says `re-queue with --tests none`, queue the fix with `--tests none` once the confirmed
+    findings, code and tests, are fixed.
   - "the sniff of the reviews' requests has <n> hard flag(s)": goes to a new agent for the branch. Send it the sniff
     file (`<branch>-<sha>-sniff.md`) the failure names.
   - Failed tests, a failed e2e run, a merge conflict or a failed CI check: go to a new agent for the branch too. Send
     it the failure's log lines.
-  - "needs your decision" (the judge rejected a finding that would be critical if real, or the branch needed
-    changes in two judged rounds): goes to the user. Show them the judge's file and the reviews, with options, and
+  - "needs your decision" (the judge rejected a finding that would be critical if real, confirmed a critical
+    finding in a judged round after the first, or the branch still had changes in the 5th judged round): goes
+    to the user. Show them the judge's file and the reviews, with options, and
     wait. Only then give a new agent what the user chose, or queue the branch with `--review none` / `--tests none`.
   - Fill in this hand-off for each fix round, and give it to the new agent:
     - Branch, repo and worktree path.

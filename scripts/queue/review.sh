@@ -48,9 +48,11 @@
 # as <branch>-<sha>-judge.md, with the paths of the reviews it judged; a commit already judged ready on the same
 # reviews (the same kinds, at the same level) isn't judged again. Its last verdict line is "ready" (exit 0: nothing to fix), "needs changes" (exit
 # 1: the To fix list goes to the agent) or "escalate" (exit 3: it rejected a finding that would be critical if
-# real, and the user decides). "Needs changes" in a second judgement of the branch (the judgement of a commit
-# HEAD descends from needed changes too) also exits 3: after two judged rounds the user decides, not the queue
-# or its session.
+# real, and the user decides). Judged round n = 1 + the branch's earlier "needs changes" judgements (those of
+# commits HEAD descends from). "Needs changes" in round 1 exits 1. From round 2 it exits 3 when the file has a
+# "[CONFIRMED critical]" verdict (ignoring case and markdown around it), or no "[CONFIRMED <severity>]" tag at
+# all (the severity can't be told), or n >= 5 (the round limit): the user decides, not the queue or its session.
+# Otherwise it exits 1 and prints "judged round <n> with changes to make, none critical".
 # REVIEW_BRIEF=<file> gives a code or test review the change's brief (its requirements and acceptance criteria,
 # approved by the user): the review checks the change against each criterion. A judge gets it to check the
 # findings that name a criterion, not to look for others. (The cache doesn't go by the brief: a commit reviewed
@@ -731,11 +733,21 @@ case "$(verdict "$out")" in
   ready) exit 0 ;;
   "needs changes")
     if [ "$mode" = judge ]; then
+      # Judged round n = 1 + the branch's earlier "needs changes" judgements; the first round always exits 1.
+      n=1; firstf=""
       while read -r f; do
-        if [ -n "$f" ] && [ "$(verdict "$f")" = "needs changes" ]; then
-          echo "the judge found changes to make in two judged rounds (also in $f): the user decides"; exit 3
-        fi
+        if [ -n "$f" ] && [ "$(verdict "$f")" = "needs changes" ]; then n=$((n + 1)); firstf="${firstf:-$f}"; fi
       done <<<"$earlier"
+      if [ "$n" -ge 2 ]; then
+        if grep -qiE '\[[[:space:]]*confirmed[[:space:]]+critical[[:space:]]*\]' "$out" \
+          || ! grep -qiE '\[[[:space:]]*confirmed[[:space:]]+[a-z]+[[:space:]]*\]' "$out"; then
+          echo "the judge confirmed a critical finding in judged round $n (also changes in $firstf): the user decides"; exit 3
+        fi
+        if [ "$n" -ge 5 ]; then
+          echo "the judge found changes to make in $n judged rounds (also in $firstf): the user decides"; exit 3
+        fi
+        echo "judged round $n with changes to make, none critical"
+      fi
     fi
     exit 1 ;;
   escalate) [ "$mode" = judge ] || { echo "review: no verdict in the review" >&2; exit 2; }; exit 3 ;;

@@ -14,6 +14,8 @@ if cmd == "render":
     print(kb.render_markdown(sys.stdin.read()))
 elif cmd == "rendk":  # rendk <kb_dir> <scope>: the HTML
     print(kb.render_markdown(sys.stdin.read(), sys.argv[3], sys.argv[4], []))
+elif cmd == "rendn":  # rendn <kb_dir> <scope>: the HTML, problems is None
+    print(kb.render_markdown(sys.stdin.read(), sys.argv[3], sys.argv[4]))
 elif cmd == "rendp":  # rendp <kb_dir> <scope>: the problems
     p = []
     kb.render_markdown(sys.stdin.read(), sys.argv[3], sys.argv[4], p)
@@ -286,6 +288,7 @@ eq "image between text" "$(r 'a ![x](y.png) b')" '<p>a <span class="kb-image">x<
 echo "-- SVG figures (A1)"
 # rk <markdown>: the HTML rendered with the kb dir $D and the scope kb_a; rp: its problems
 rk() { printf '%s' "$1" | python3 -I -B "$TMP/drv.py" "$KB" rendk "$D" kb_a; }
+rn() { printf '%s' "$1" | python3 -I -B "$TMP/drv.py" "$KB" rendn "$D" kb_a; }
 rp() { printf '%s' "$1" | python3 -I -B "$TMP/drv.py" "$KB" rendp "$D" kb_a; }
 # sv <svg text>: writes it to a fixture under $D and renders an image of it alone in a paragraph
 sv() { printf '%s' "$1" >"$D/f.svg"; rk '![x](f.svg)'; }
@@ -335,13 +338,16 @@ mkdir "$D/dir.svg"
 eq "missing file" "$(rp '![x](m.svg)')" '["image m.svg not found"]'
 eq "a directory" "$(rp '![x](dir.svg)')" '["image dir.svg not found"]'
 eq "missing: alt shown" "$(rk '![x](m.svg)')" '<p><span class="kb-image">x</span></p>'
+eq "missing file, no problems list: the placeholder" "$(rn '![x](m.svg)')" '<p><span class="kb-image">x</span></p>'
 eq "directory: alt shown" "$(rk '![x](dir.svg)')" '<p><span class="kb-image">x</span></p>'
 printf '%s' '<svg><g></svg>' >"$D/broken.svg"; : >"$D/empty.svg"; printf '%s' '<html></html>' >"$D/root.svg"
 printf '%s' '<!DOCTYPE svg><svg/>' >"$D/doctype.svg"; printf '%s' '<!doctype svg><svg/>' >"$D/lower.svg"
 printf '%s' '<svg><!ENTITY a "b"></svg>' >"$D/entity.svg"
 printf '%s' '<!DOCTYPE svg [<!ENTITY a "b">]><svg>&a;</svg>' >"$D/both.svg"
 printf '\xff\xfe' >"$D/bytes.svg"
-for n in broken empty root doctype lower entity both bytes; do
+printf '%s' '<svg xmlns="urn:o"/>' >"$D/foreign.svg"
+python3 -I -B -c "print('<svg>' + '<g>'*5000 + '</g>'*5000 + '</svg>')" >"$D/deep.svg"
+for n in broken empty root doctype lower entity both bytes foreign deep; do
   eq "invalid $n: problem" "$(rp "![x]($n.svg)")" "[\"image $n.svg is not a valid SVG\"]"
   eq "invalid $n: alt shown" "$(rk "![x]($n.svg)")" '<p><span class="kb-image">x</span></p>'
 done
@@ -400,6 +406,11 @@ assert_not_contains "an escaped url is dropped (CSS)" "$v" "72l"
 assert_contains "an escaped url is dropped (CSS), the sibling stays" "$v" "stroke: red"
 v="$(sv "$W<style>.t {fill: image-set(\"x\" 1x); stroke: red}</style>$E")"
 assert_not_contains "image-set is dropped" "$v" "image-set"
+for f in 'image("x")' 'src("http://x/a")' 'cross-fade(a, b)' 'element(#a)' 'expression(1)' '-moz-binding: x' '@import x' 'javascript:x'; do
+  v="$(sv "$W<style>.a {fill: $f; stroke: red}</style>$E")"
+  assert_not_contains "dropped in CSS: $f" "$v" "${f%%(*}"
+  assert_contains "dropped in CSS, sibling stays: $f" "$v" "stroke: red"
+done
 
 echo "-- ids are prefixed per figure and per article (A7)"
 eq "an id is prefixed" "$(sv "$W<g id=\"g\"/>$E" | grep -o '<g id="[^"]*"')" '<g id="kb_a_1_g"'
@@ -418,6 +429,12 @@ eq "a b: figure id" "$i1" '<figure id="kbx_612062_1"'
 eq "a.b: figure id" "$i2" '<figure id="kbx_612e62_1"'
 eq "a b and a.b differ" "$([ "$i1" != "$i2" ] && echo yes)" yes
 assert_contains "ids inside are prefixed with it" "$(g 'a b' html)" '<g id="kbx_612062_1_g">'
+K8="$TMP/k8"; mkdir "$K8"; printf '%s' "$W<g id=\"g\"/>$E" >"$K8/d.svg"
+printf '%b' '---\ntitle: T\ndate: 2026-11-29\nquestion: Q\n---\n![](d.svg)\n' >"$K8/"$'a\xff.md'
+eq "a file name that is not UTF-8 gets a kbx_ id" "$(python3 -I -B -c "
+import importlib.util
+s=importlib.util.spec_from_file_location('kb','$KB'); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+print(m.load_articles('$K8')[0].html)" | grep -o '<figure id="[^"]*"')" '<figure id="kbx_61ff_1"'
 eq "a slug with hyphens keeps its name" "$(g my-note html | grep -o '<figure id="[^"]*"')" '<figure id="kb_my-note_1"'
 
 echo "-- style is scoped (A8)"
@@ -448,6 +465,22 @@ assert_contains "commas in quotes are not split" "$v" "#kb_a_1 [x=\"1,2\"], #kb_
 v="$(sv "$W<style>.a${BS}62 {fill: red} .c {fill: blue}</style>$E")"
 assert_not_contains "a selector with a backslash is dropped" "$v" ".a"
 assert_contains "the next rule is kept" "$v" "#kb_a_1 .c {fill: blue}"
+
+v="$(sv "$W<style>.a {content: \"}\"} .b {fill: blue}</style>$E")"
+assert_contains "braces inside quotes: the next rule is kept" "$v" "#kb_a_1 .b {fill: blue}"
+v="$(sv "$W<style>.a {fill: red} /* .b {fill: blue}</style>$E")"
+assert_contains "an unterminated comment: the rule before stays" "$v" "#kb_a_1 .a {fill: red}"
+assert_not_contains "an unterminated comment is cut" "$v" ".b"
+v="$(sv "$W<rect style=\"/* a: b */ fill: red\"/>$E")"
+assert_contains "a comment in a style attribute is removed" "$v" 'style="fill: red"'
+v="$(sv "$W<style>.a {fill: red} \"x</style>$E")"
+assert_not_contains "an unclosed quote after a rule drops the style" "$v" "<style"
+v="$(sv "$W<style>~ * {display:none} + p{color:red} &gt; g{fill:red} .ok{fill:blue}</style>$E")"
+assert_not_contains "a selector starting with ~ is dropped" "$v" "~"
+assert_not_contains "a selector starting with + is dropped" "$v" "+ p"
+assert_contains "the rule that stays is prefixed" "$v" "#kb_a_1 .ok"
+v="$(sv "$W<style>.a, ~ * {fill: red}</style>$E")"
+assert_contains "in a list only the combinator selector is dropped" "$v" "#kb_a_1 .a {fill: red}"
 
 echo "-- the output is well-formed and escaped (A9)"
 printf '%s' "$W<rect/>$E" >"$D/d.svg"

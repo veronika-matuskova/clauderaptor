@@ -319,7 +319,7 @@ def _scope_css(css, fig):
             continue
         decls = _css_decls(body, fig)
         sels = ["#%s %s" % (fig, ID_SELECTOR_RE.sub(lambda m: "#%s_%s" % (fig, m.group(1)), s.strip()))
-                for s in _split_top(prelude, ",") if s.strip()]
+                for s in _split_top(prelude, ",") if s.strip() and s.strip()[0] not in "~+>"]
         if decls and sels:
             out.append("%s {%s}" % (", ".join(sels), decls))
     return "\n".join(out)

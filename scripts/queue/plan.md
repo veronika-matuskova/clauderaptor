@@ -64,6 +64,7 @@ Write it in English, plain and short, in exactly these sections, in this order:
     <the request in one or two sentences, as you understood it>
 
     ## Requirements
+    - Changes: <every file and function the change edits or adds, on this one line, written like `a.sh`, `f()`, with "(new)" after each file or function the change adds (one that is not in the tree yet), like `b.sh` (new); not a file the brief only cites as evidence or as a rule's source; "none" if it edits nothing>
     - <what the change must do, with the files and the context it needs>
 
     ## Acceptance criteria

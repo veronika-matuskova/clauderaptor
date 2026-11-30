@@ -8,7 +8,7 @@ export TQ="$TMP/t" PR_QUEUE_DIR="$TMP/state" PR_QUEUE_CHECKS_WAIT=0 PR_QUEUE_POL
 export CLAUDE_CONFIG_DIR="$TMP/claude-config"; mkdir -p "$CLAUDE_CONFIG_DIR"
 echo "Stand-in user rule." > "$CLAUDE_CONFIG_DIR/CLAUDE.md"
 unset REVIEW_DIR REVIEW_TIMEOUT PR_QUEUE_REVIEW REVIEW_MODEL REVIEW_EFFORT REVIEW_CONFIG   # reviews go to $PR_QUEUE_DIR/reviews, not a real folder
-unset SNIFF_CONFIG SNIFF_IN_SESSION REVIEW_SNIFF
+unset SNIFF_CONFIG SNIFF_IN_SESSION REVIEW_SNIFF REVIEW_BY   # REVIEW_BY: a queue's test review of this repo sets it
 mkdir -p "$TQ/bin" "$TQ/passed"
 Q() { PATH="$TQ/bin:$PATH" bash "$ROOT/scripts/queue/pr-queue.sh" "$@" </dev/null 2>&1; }
 
@@ -991,6 +991,11 @@ assert "judge: confirmed changes, no PR"     test ! -s "$TQ/created.log"
 assert "judge: confirmed changes, job in failed/" in_failed real
 assert_contains "events: the judge confirms" "$(ev fix/real 'failed()')" "judge/judge"
 assert_contains "events: found: both, for the judge" "$(ev fix/real 'one("job_failed")["found"]')" "['code', 'tests']"
+# by <sidecar glob in $PR_QUEUE_DIR/reviews>: the "by" of each sidecar it matches, one per line
+by() { find "$PR_QUEUE_DIR/reviews" -name "$1" -exec python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("by"))' {} \; ; }
+assert "A2 (24a-2): the queue's code review: one sidecar, by queue" test "$(by 'fix-real-*-medium-notests.json')" = queue
+assert "A2 (24a-2): its test review: by queue" test "$(by 'fix-real-*-tests.json')" = queue
+assert "A2 (24a-2): its judge: by queue" test "$(by 'fix-real-*-judge.json')" = queue
 assert_not_contains "events: confirmed changes are not escalated" "$(ev fix/real 'names()')" "escalated"
 # A second judged round with changes to make goes to the user.
 echo second >> "$TMP/wt-real/real.txt"; git -C "$TMP/wt-real" commit -q -am second
@@ -1000,6 +1005,19 @@ assert_contains "judge: two judged rounds need the user" "$out" \
 assert "judge: two rounds, no PR"            test ! -s "$TQ/created.log"
 assert_contains "events: two judged rounds" "$(ev fix/real 'failed()')" "judge/judge"
 assert_contains "events: two rounds escalated" "$(ev fix/real 'one("escalated")["reason"], one("escalated")["review_file"].endswith("-judge.md")')" "('two_rounds', True)"
+
+# An agent's own ready test review (review.sh --tests, REVIEW_BY unset) that the queue then reuses keeps its mark;
+# the code review the queue runs is the queue's.
+reset_pr; mkwt agentrev; : > "$TQ/claude.log"
+PATH="$TQ/bin:$PATH" bash "$ROOT/scripts/queue/review.sh" --tests "$TMP/wt-agentrev" >/dev/null 2>&1
+ah="$(git -C "$TMP/wt-agentrev" rev-parse --short=12 HEAD)"
+assert "A3 (24a-2): the agent's test review: by agent" test "$(by "fix-agentrev-$ah-tests.json")" = agent
+Q add "$TMP/wt-agentrev" fix "Agent review" >/dev/null; out="$(Q run)"
+assert_contains "A3 (24a-2): the queue reuses it" "$(cat "$RQ/logs/fix/agentrev.log")" "test review: already reviewed as ready"
+assert "A3 (24a-2): one test review session, the agent's" test "$(test_reviews | wc -l)" -eq 1
+assert "A3 (24a-2): its sidecar still by agent" test "$(by "fix-agentrev-$ah-tests.json")" = agent
+assert "A3 (24a-2): the queue's own code review: by queue" test "$(by "fix-agentrev-$ah-medium-notests.json")" = queue
+assert_contains "A3 (24a-2): then merged" "$out" "MERGED fix/agentrev"
 
 reset_pr; echo "needs changes" > "$TQ/verdict"; echo escalate > "$TQ/judge_verdict"; mkwt critical
 Q add "$TMP/wt-critical" fix "Critical" >/dev/null; out="$(Q run)"

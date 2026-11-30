@@ -14,7 +14,9 @@ Sources, all in $PR_QUEUE_DIR (default ${XDG_STATE_HOME:-~/.local/state}/pr-queu
   severity, category, file and line, and a judge's ruling: confirmed, downgraded or rejected, with the review
   it rules on in findings.source: code for "[code review #N]", tests for "[test review #N]"; never their
   text), the mutation line and the verdict; the sidecar .json next to it, when there is one, has the
-  authoritative numbers (and tests_skipped, else the -notests in a code review's name).
+  authoritative numbers (and tests_skipped, else the -notests in a code review's name), and who ran the review:
+  reviews.run_by is agent for a sidecar's "by": "agent" (an agent's own review.sh run, before it queues the
+  branch), else queue (pr-queue.sh's "by": "queue", no by, no sidecar, any other value).
 - the brief sidecars in $BRIEF_DIR (default briefs/), written by review.sh --plan: only their session id, which
   makes that session a planner. Briefs are not reviews: they stay out of the reviews table and its costs.
 - results.log files (repos/*/results.log and the old single queue's): FAILED, MERGED and READY lines fill in
@@ -39,14 +41,16 @@ Sources, all in $PR_QUEUE_DIR (default ${XDG_STATE_HOME:-~/.local/state}/pr-queu
   goes on. A note that isn't a string is dropped with a warning, and its entry is kept.
 meta's last_ingest is the time of the last ingest.
 Ingesting the same files again changes nothing. A db of an older schema version gets the new columns, and its
-review files are read again to fill them.
-Views: v_rounds_per_branch, v_findings_by_severity (code and test reviews only), v_cost_by_kind_level,
+review files are read again to fill them (run_by, of version 8, is queue for a row whose files are gone).
+Views: v_rounds_per_branch, v_findings_by_severity (code and test reviews only), v_cost_by_kind_level (these two
+count only the queue's own reviews, run_by = 'queue'),
 v_failures_by_reason (failed and escalated rounds; a job replaced in the queue never ran, so it is no round)
 and v_judge_rulings (reviewer_precision: the share of the blocking findings it judged that the judge confirmed).
 From the transcripts: v_tokens_by_role (tokens and the estimated API-equivalent cost per role and repo),
 v_subagent_share (the subagents' part of each role), v_cache_hit_rate (cache reads / all input tokens, per role)
 and v_cost_per_merged_branch (the agents' estimated cost, from the transcripts, and the reviews' and judges'
-cost, from the review files, per merged branch). These count a subagent toward its parent's role.
+cost, from the review files, per merged branch: the queue's and the agents' own reviews). These count a subagent
+toward its parent's role.
 v_escaped_defects: each branch the queue merged, and the fix or revert within 14 days that touched its files.
 v_flaky_checks: each failed CI check run, and when checks passed with no new commits (from the events).
 Session roles: code review, test review, judge or suite for a session a review sidecar names; planner for a
@@ -72,7 +76,7 @@ import subprocess
 import sys
 import time
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
@@ -85,7 +89,7 @@ CREATE TABLE IF NOT EXISTS reviews (
   cost_usd REAL, duration_s REAL, num_turns INTEGER, session_id TEXT,
   tokens_in INTEGER, tokens_out INTEGER, tokens_cache_w INTEGER, tokens_cache_r INTEGER,
   mut_tried INTEGER, mut_caught INTEGER, mut_survived INTEGER, cached INTEGER, finished TEXT, sidecar INTEGER,
-  tests_skipped INTEGER);
+  tests_skipped INTEGER, run_by TEXT DEFAULT 'queue');
 CREATE TABLE IF NOT EXISTS findings (
   review_id TEXT NOT NULL, n INTEGER NOT NULL, sev_norm TEXT, sev_raw TEXT, category TEXT, path TEXT, line INTEGER,
   ruling TEXT, source TEXT, PRIMARY KEY (review_id, n));
@@ -135,15 +139,18 @@ DROP VIEW IF EXISTS v_escaped_defects;
 DROP VIEW IF EXISTS v_flaky_checks;
 CREATE VIEW v_rounds_per_branch AS
   SELECT repo, branch, round AS rounds, ended AS merged_at, job_id FROM jobs WHERE outcome = 'merged';
--- The queue's reviewers' findings: not the judge's rulings, nor the suite audits (not part of the queue).
+-- The queue's reviewers' findings: not the judge's rulings, nor the suite audits (not part of the queue), nor an
+-- agent's own reviews before it queued the branch (run_by agent).
 CREATE VIEW v_findings_by_severity AS
   SELECT r.kind AS kind, f.sev_norm AS sev_norm, COUNT(*) AS findings
-  FROM findings f JOIN reviews r ON r.id = f.review_id WHERE r.kind IN ('code', 'tests') GROUP BY r.kind, f.sev_norm;
+  FROM findings f JOIN reviews r ON r.id = f.review_id WHERE r.kind IN ('code', 'tests') AND r.run_by = 'queue'
+  GROUP BY r.kind, f.sev_norm;
+-- The queue's own reviews (run_by queue), per kind and level.
 CREATE VIEW v_cost_by_kind_level AS
   SELECT kind, level, COUNT(*) AS reviews, ROUND(SUM(cost_usd), 4) AS cost_usd, ROUND(AVG(cost_usd), 4) AS avg_cost_usd,
          SUM(duration_s) AS duration_s, SUM(tokens_in) AS tokens_in, SUM(tokens_out) AS tokens_out,
          SUM(tokens_cache_w) AS tokens_cache_w, SUM(tokens_cache_r) AS tokens_cache_r
-  FROM reviews GROUP BY kind, level;
+  FROM reviews WHERE run_by = 'queue' GROUP BY kind, level;
 -- Failed rounds by reason (a replaced job never ran: not a failure).
 CREATE VIEW v_failures_by_reason AS
   SELECT repo, fail_reason, COUNT(*) AS failures FROM jobs WHERE outcome IN ('failed', 'escalated')
@@ -190,7 +197,7 @@ CREATE VIEW v_cache_hit_rate AS
 -- Per merged branch, since its previous merge: the agents' estimated cost (agent sessions, their subagents, and
 -- the main session's subagents that worked in the branch's worktree or were linked to its job; by the sessions'
 -- repo and branch_eff: the transcripts' branch, or the one link_to_jobs found)
--- and the reviews' and judges' cost from the review files, which is authoritative.
+-- and the reviews' and judges' cost from the review files, which is authoritative: the queue's and the agents' own.
 CREATE VIEW v_cost_per_merged_branch AS
   WITH m AS (
     SELECT j.repo, j.branch, j.job_id, j.ended AS merged_at,
@@ -368,13 +375,14 @@ def num(v, typ=float):
 
 
 def review_row(md, sidecar):
-    """The reviews row (without job_id, repo, cached) and findings of one review, from its .md and sidecar."""
+    """The reviews row (without job_id, repo, cached) and findings of one review, from its .md and sidecar.
+    run_by is agent when the sidecar says "by": "agent", else queue."""
     name = os.path.basename(md) if md else (sidecar or {}).get("file")
     row = {"id": name, "branch": None, "kind": None, "level": None, "sha": None, "verdict": None, "cost_usd": None,
            "duration_s": None, "num_turns": None, "session_id": None, "tokens_in": None, "tokens_out": None,
            "tokens_cache_w": None, "tokens_cache_r": None, "mut_tried": None, "mut_caught": None,
            "mut_survived": None, "finished": None, "sidecar": 1 if sidecar else 0, "tests_skipped": None,
-           "suite_repo": None}
+           "run_by": "agent" if (sidecar or {}).get("by") == "agent" else "queue", "suite_repo": None}
     findings = []
     sm = SUITE_RE.match(name or "")
     fm = FILE_RE.match(name or "")
@@ -1084,15 +1092,16 @@ def rebuild_jobs(db, state):
 def link_reviews(db, review_events, named, branch_repo):
     """Each review's job, repo and cache hits: from its review_finished events (the one nearest the time the
     file was written: a review run again at the same commit overwrites it), else from the results.log line that
-    names it, else the first job of its branch that ended after it and started before it."""
+    names it, else the first job of its branch that ended after it and started before it. An agent's own review
+    (run_by agent) is cached in each of its events: a queue run of it would have written "by": "queue"."""
     jobs_by_branch = {}
     for jid, repo, branch, started, ended in db.execute(
             "SELECT job_id, repo, branch, started, ended FROM jobs WHERE ended IS NOT NULL ORDER BY ended"):
         jobs_by_branch.setdefault(branch, []).append((ended, started, jid, repo))
     repo_of = dict(db.execute("SELECT job_id, repo FROM jobs"))
     updates = []
-    for rid, branch, kind, finished, sidecar, repo in db.execute(
-            "SELECT id, branch, kind, finished, sidecar, repo FROM reviews").fetchall():
+    for rid, branch, kind, finished, sidecar, repo, run_by in db.execute(
+            "SELECT id, branch, kind, finished, sidecar, repo, run_by FROM reviews").fetchall():
         jid = cached = None
         evs = review_events.get(rid)
         ev_repo = None
@@ -1103,6 +1112,8 @@ def link_reviews(db, review_events, named, branch_repo):
                 cached = sum(1 for t, _, _ in evs if t and epoch(t) - epoch(finished) > 120)
             else:
                 near = evs[0]
+            if run_by == "agent":  # even one less than 120 s after it: the queue reused it
+                cached = len(evs)
             jid, ev_repo = near[1], near[2]
         elif rid in named:
             jid = named[rid]
@@ -1293,9 +1304,11 @@ MIGRATIONS = {2: [("reviews", "tests_skipped", "INTEGER"), ("findings", "ruling"
               3: [("jobs", "found", "TEXT")],
               5: [("sessions", "branch_eff", "TEXT")],
               6: [("findings", "source", "TEXT")],
-              7: [("milestones", "note", "TEXT")]}
+              7: [("milestones", "note", "TEXT")],
+              8: [("reviews", "run_by", "TEXT DEFAULT 'queue'")]}
 # Version 4 adds tables only (sessions, usage_msgs, usage_daily, prices): SCHEMA makes them. Version 5 also adds
-# meta, checks, main_commits, main_commit_files and rule_changes; version 6 milestones; version 7 milestones.note.
+# meta, checks, main_commits, main_commit_files and rule_changes; version 6 milestones; version 7 milestones.note;
+# version 8 reviews.run_by (queue by default: the rows whose review files are gone, which aren't read again).
 
 
 def migrate(db):

@@ -8,6 +8,9 @@ source "$(dirname "$0")/lib.sh"
 S="$ROOT/scripts/tasks-sync.sh"
 export HOME="$TMP/home"; mkdir -p "$HOME"
 export XDG_CONFIG_HOME="$TMP/config"
+export XDG_STATE_HOME="$TMP/state"   # the status file goes here, never in the real state folder
+SF="$XDG_STATE_HOME/clauderaptor-tasks/sync-status"
+ISO='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-9]{2}'
 UD="$XDG_CONFIG_HOME/systemd/user"
 BIN="$TMP/bin"; mkdir -p "$BIN"
 SCLOG="$TMP/systemctl.log"; : > "$SCLOG"
@@ -33,6 +36,14 @@ run() {
   local script="$1"; shift
   bash "$script" "$@" >"$TMP/out" 2>"$TMP/err"; RC=$?
   OUT="$(cat "$TMP/out")"; ERR="$(cat "$TMP/err")"
+}
+# status_ok <name>: the status file is one line, ok <time>
+status_ok() { assert "$1: status ok" test "$(wc -l < "$SF")" = 1; assert "$1: status line" grep -Eqx "ok $ISO" "$SF"; }
+# status_failed <name>: one line, failed <time>: <the last run's stderr line without its prefix>
+status_failed() {
+  assert "$1: status one line" test "$(wc -l < "$SF")" = 1
+  assert "$1: status time" bash -c "cut -d' ' -f2 '$SF' | grep -Eqx '$ISO:'"
+  assert "$1: status reason" test "$(head -1 "$SF" | cut -d' ' -f3-)" = "${ERR#tasks-sync: }"
 }
 # mk <name>: a tasks repo $TMP/t/<name> with one pushed commit, upstream origin/main, bare remote $TMP/rem/<name>.git
 mk() {
@@ -62,6 +73,7 @@ assert "A1 remote equals HEAD" test "$(git -C "$TMP/rem/a1.git" rev-parse main)"
 assert_contains "A1 stdout committed 3" "$OUT" "tasks-sync: committed 3 file(s) as sync: $today"
 assert_contains "A1 stdout pushed 1" "$OUT" "tasks-sync: pushed 1 commit(s) to origin/main"
 assert "A2 ignored file not committed" test -z "$(git -C "$TMP/t/a1" ls-tree -r HEAD | grep ignored.log)"
+status_ok "A1 sync"
 
 # --- A3: nothing changed, nothing ahead: no commit, no network (remote URL now missing)
 mk a3
@@ -72,6 +84,7 @@ assert "A3 exit 0" test "$RC" = 0
 assert "A3 no new commit" test "$(count "$TMP/t/a3")" = "$before"
 assert_contains "A3 nothing to commit" "$OUT" "tasks-sync: nothing to commit"
 assert_contains "A3 nothing to push" "$OUT" "tasks-sync: nothing to push"
+status_ok "A1 nothing to do"
 
 # --- A4: failed push keeps the commit; the next run pushes it
 mk a4
@@ -82,6 +95,7 @@ assert "A4 refused: exit 1" test "$RC" = 1
 assert_contains "A4 refused: push failed" "$ERR" "tasks-sync: push failed:"
 assert_contains "A4 refused: stays" "$ERR" "the commit stays and goes out on the next run"
 assert "A4 refused: commit in HEAD" test "$(git -C "$TMP/t/a4" log -1 --format=%s)" = "sync: $today"
+status_failed "A2 refused push"
 rm "$TMP/rem/a4.git/hooks/pre-receive"
 mk a4b
 echo change > "$TMP/t/a4b/a.txt"
@@ -99,6 +113,7 @@ for n in a4 a4b; do
   assert "A4 $n retry makes no commit" test "$(count "$TMP/t/$n")" = "$before"
   assert_contains "A4 $n retry pushes" "$OUT" "pushed 1 commit(s)"
   assert "A4 $n remote equals HEAD" test "$(git -C "$TMP/rem/$n.git" rev-parse main)" = "$(git -C "$TMP/t/$n" rev-parse HEAD)"
+  status_ok "A3 $n retry replaces the line"
 done
 
 # --- upstream on a remote that is not origin: only that remote moves
@@ -142,6 +157,7 @@ run "$S" "$TMP/plain"
 assert "A5 plain: exit 1" test "$RC" = 1
 assert_contains "A5 plain: message" "$ERR" "tasks-sync: $TMP/plain is not the top of its own git repo; nothing committed"
 assert "A5 plain: no .git created" test ! -e "$TMP/plain/.git"
+status_failed "A2 plain folder"
 run "$S" "$TMP/t/outer/sub"
 assert "A5 inside another repo: exit 1" test "$RC" = 1
 assert_contains "A5 inside another repo: message" "$ERR" "tasks-sync: $TMP/t/outer/sub is not the top of its own git repo; nothing committed"
@@ -215,6 +231,7 @@ run "$S" "$TMP/t/a8b"
 assert "A8 commit: exit 1" test "$RC" = 1
 assert_contains "A8 commit: message" "$ERR" "tasks-sync: commit failed: hook says no and again"
 assert "A8 commit: one stderr line" test "$(printf '%s\n' "$ERR" | wc -l)" = 1
+status_failed "A2 commit hook"
 assert "A8 commit: remote unchanged" test "$(git -C "$TMP/rem/a8b.git" rev-parse main)" = "$remote_before"
 
 # --- A9: no <dir>: private/ next to the script's checkout (a copy in a folder that is not a git repo), with the
@@ -254,6 +271,9 @@ assert_contains "A10 help --uninstall" "$OUT" "--uninstall"
 assert_contains "A10 help exit codes" "$OUT" "Exit codes: 0 success, 1 failure, 2 unknown argument"
 assert_contains "A10 help default folder" "$OUT" "defaults to the private/ folder"
 assert_contains "A10 help README" "$OUT" "Back up tasks/ and kb/ to a private repo"
+assert_contains "A19 help status file" "$OUT" "clauderaptor-tasks/sync-status"
+assert_contains "A19 help status line" "$OUT" "tasks sync failed"
+assert_contains "A19 help session" "$OUT" "session"
 run "$S" -h
 assert "A10 -h exit 0" test "$RC" = 0
 run "$S" --bogus
@@ -273,6 +293,43 @@ run "$S" "$TMP/t/a10b"
 assert "A10 other-named upstream exit 0" test "$RC" = 0
 assert_contains "A10 other-named upstream pushed" "$OUT" "pushed 1 commit(s) to origin/other"
 assert "A10 other-named upstream remote equals HEAD" test "$(git -C "$TMP/rem/a10b.git" rev-parse other)" = "$(git -C "$TMP/t/a10b" rev-parse HEAD)"
+
+# --- A4: modes other than sync leave the status file alone
+mk m4; mkdir -p "$(dirname "$SF")"; echo "failed 2020-01-01T00:00:00+00:00: known" > "$SF"; cp "$SF" "$TMP/known"
+run "$S" --help;               assert "A4 --help: file unchanged" cmp -s "$TMP/known" "$SF"
+run "$S" --bogus;              assert "A4 --bogus: exit 2" test "$RC" = 2; assert "A4 --bogus: file unchanged" cmp -s "$TMP/known" "$SF"
+run "$S" --install "$TMP/plain"; assert "A4 refused --install: exit 1" test "$RC" = 1; assert "A4 refused --install: file unchanged" cmp -s "$TMP/known" "$SF"
+run "$S" --install "$TMP/t/m4"; assert "A4 --install: exit 0" test "$RC" = 0; assert "A4 --install: file unchanged" cmp -s "$TMP/known" "$SF"
+rm -rf "$UD"
+
+# --- A5: the state folder
+mk s5; echo c > "$TMP/t/s5/new.txt"
+rm -rf "$HOME/.local"; mkdir -p "$HOME"
+( unset XDG_STATE_HOME; bash "$S" "$TMP/t/s5" >/dev/null 2>&1 ); RC=$?
+assert "A5 unset: exit 0" test "$RC" = 0
+assert "A5 unset: HOME/.local/state file" grep -Eqx "ok $ISO" "$HOME/.local/state/clauderaptor-tasks/sync-status"
+rm -rf "$HOME/.local"; echo c2 > "$TMP/t/s5/new2.txt"
+XDG_STATE_HOME="" run "$S" "$TMP/t/s5"
+assert "A5 empty: exit 0" test "$RC" = 0
+assert "A5 empty: HOME/.local/state file" grep -Eqx "ok $ISO" "$HOME/.local/state/clauderaptor-tasks/sync-status"
+cp "$HOME/.local/state/clauderaptor-tasks/sync-status" "$TMP/home-status"
+XDG_STATE_HOME="$TMP/newstate" run "$S" "$TMP/t/s5"
+assert "A5 missing folder: exit 0" test "$RC" = 0
+assert "A5 missing folder: created" grep -Eqx "ok $ISO" "$TMP/newstate/clauderaptor-tasks/sync-status"
+assert "A5 missing folder: HOME file unchanged" cmp -s "$TMP/home-status" "$HOME/.local/state/clauderaptor-tasks/sync-status"
+rm -rf "$HOME/.local"
+
+# --- A6: a status file that can't be written is reported and the run's result stays
+echo x > "$TMP/regfile"
+mk w6; echo c > "$TMP/t/w6/new.txt"
+XDG_STATE_HOME="$TMP/regfile" run "$S" "$TMP/t/w6"
+assert "A6 good run: exit 0" test "$RC" = 0
+assert "A6 good run: remote equals HEAD" test "$(git -C "$TMP/rem/w6.git" rev-parse main)" = "$(git -C "$TMP/t/w6" rev-parse HEAD)"
+assert "A6 good run: stderr is the one line" test "$ERR" = "tasks-sync: cannot write $TMP/regfile/clauderaptor-tasks/sync-status"
+XDG_STATE_HOME="$TMP/regfile" run "$S" "$TMP/plain"
+assert "A6 refused run: exit 1" test "$RC" = 1
+assert "A6 refused run: refusal then the write line" test "$ERR" = "tasks-sync: $TMP/plain is not the top of its own git repo; nothing committed
+tasks-sync: cannot write $TMP/regfile/clauderaptor-tasks/sync-status"
 
 # --- A11, A12: --install
 mk i1
@@ -345,11 +402,21 @@ assert "A14 service removed" test ! -e "$UD/clauderaptor-tasks-sync.service"
 assert "A14 timer removed" test ! -e "$UD/clauderaptor-tasks-sync.timer"
 assert_contains "A14 removed service" "$OUT" "removed: $UD/clauderaptor-tasks-sync.service"
 assert_contains "A14 removed timer" "$OUT" "removed: $UD/clauderaptor-tasks-sync.timer"
+assert "A7 file gone" test ! -e "$SF"
+assert_contains "A7 removed line" "$OUT" "removed: $SF"
 : > "$SCLOG"
 run "$U" --uninstall
 assert "A14 second exit 0" test "$RC" = 0
 assert_contains "A14 second says not installed" "$OUT" "not installed"
 assert "A14 second calls no systemctl" test ! -s "$SCLOG"
+assert "A7 second run: only not installed" test "$OUT" = "not installed"
+mkdir -p "$(dirname "$SF")"; echo "ok 2020-01-01T00:00:00+00:00" > "$SF"; : > "$SCLOG"
+run "$U" --uninstall
+assert "A7 no unit files: exit 0" test "$RC" = 0
+assert "A7 no unit files: removed and not installed" test "$OUT" = "removed: $SF
+not installed"
+assert "A7 no unit files: file gone" test ! -e "$SF"
+assert "A7 no unit files: no systemctl" test ! -s "$SCLOG"
 
 # --- A13: --install on a refused folder writes nothing
 rm -rf "$UD" "$HOME/.config"; : > "$SCLOG"
@@ -414,9 +481,12 @@ assert "A15 last daemon-reload fails: files were removed" test ! -e "$UD/clauder
 for pat in '### Back up tasks/ and kb/ to a private repo' 'tasks-sync.sh --install' 'tasks-sync.sh --uninstall' 'gh repo create' \
            'list-timers clauderaptor-tasks-sync' 'journalctl --user -u clauderaptor-tasks-sync' 'has no upstream' \
            'ln -s private/tasks tasks' 'ln -s private/kb kb' "defaults to the \`private/\`" \
-           "If the timer was installed before the move, run \`scripts/tasks-sync.sh --install\` again"; do
+           "If the timer was installed before the move, run \`scripts/tasks-sync.sh --install\` again" \
+           'sync-status' 'tasks sync failed' 'tasks sync stale' 'SessionStart'; do
   assert "A17 README has: $pat" grep -qF -e "$pat" "$ROOT/README.md"
 done
+assert "A19 old not-shown note is gone" bash -c "! grep -qF \"isn't shown anywhere else yet\" '$ROOT/README.md'"
+assert "A19 Settings bullet mentions SessionStart" bash -c "grep '^- Settings:' '$ROOT/README.md' | grep -qF SessionStart"
 assert "A17 tasks bullet links to the subsection" grep -q 'Clone repos you work on.*(#back-up-tasks-and-kb-to-a-private-repo)' "$ROOT/README.md"
 
 finish

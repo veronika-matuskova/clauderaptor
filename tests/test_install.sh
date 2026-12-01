@@ -111,6 +111,8 @@ ln -s private/tasks "$G/tasks"; ln -s private/kb "$G/kb"
 assert "private: the private repo is ignored" git -C "$G" check-ignore -q private/tasks/ideas.md
 assert "private: the tasks link is ignored" git -C "$G" check-ignore -q tasks
 assert "private: the kb link is ignored" git -C "$G" check-ignore -q kb
+assert "kb page: kb.html at the top is ignored" git -C "$G" check-ignore -q kb.html
+assert "kb page: kb.html in a subfolder is ignored" git -C "$G" check-ignore -q sub/dir/kb.html
 assert "private: apps/stats/tasks.py is tracked" bash -c "! git -C '$G' check-ignore -q apps/stats/tasks.py"
 assert "private: a kb folder below the top is tracked" bash -c "! git -C '$G' check-ignore -q docs/kb/b.md"
 assert "private: a tasks folder below the top is tracked" bash -c "! git -C '$G' check-ignore -q docs/tasks/c.md"

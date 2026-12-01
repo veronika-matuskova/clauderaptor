@@ -13,6 +13,16 @@ export HOME="$TMP/home"; unset CLAUDE_CONFIG_DIR
 export STATS_EDGE="$TMP/no-edge/msedge.exe" STATS_WINDOWS_USERS_DIR="$TMP/users"  # never the real Edge
 export STATS_MILESTONES_FILE="$TMP/no-milestones.json"  # never the committed milestones.json
 mkdir -p "$PR_QUEUE_DIR" "$TMP/out"
+# The KB page reads kb.py's folder; never the user's private kb/ (git would find it through the main checkout).
+# The fixture articles are made up, written here: newer (a title with & and <>, a question, two tags, a diagram),
+# older (no tags), broken (no header) and lost (a diagram whose file is not there).
+KBX="$TMP/kbfx"; mkdir -p "$KBX"
+printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><a href="http://example.com/x"><rect width="5" height="5"/></a></svg>' >"$KBX/flow.svg"
+printf -- '---\ntitle: Alpha & <Beta>\ndate: 2026-11-20\nquestion: What is alpha?\ntags: [x, "y z"]\n---\nBody of newer.\n\n![The flow](flow.svg)\n' >"$KBX/newer.md"
+printf -- '---\ntitle: Older one\ndate: 2026-10-05\nquestion: Why older?\ntags: []\n---\nBody of older.\n' >"$KBX/older.md"
+printf 'Just text, no header.\n' >"$KBX/broken.md"
+printf -- '---\ntitle: Lost image\ndate: 2026-09-01\nquestion: Where?\ntags: [t]\n---\n![gone](gone.svg)\n' >"$KBX/lost.md"
+export CLAUDERAPTOR_KB_DIR="$KBX"
 
 report() { python3 -I -B "$RP" "$@" 2>&1; }
 # sql <db> <sql script>
@@ -80,7 +90,7 @@ OUT="$TMP/out/fx.html"; QS="$TMP/out/queue-stats.html"
 out="$(report --db "$FX" --out "$OUT")"; rc=$?
 assert "exits 0" test "$rc" -eq 0
 assert "prints where it wrote: the --out page, one line" test "$out" = "report: $OUT"
-assert "pages A1: two files, no temp file" test "$(cd "$TMP/out" && find . -name '*.html' | sort | tr '\n' ' ')" = "./fx.html ./queue-stats.html "
+assert "pages A1: three files (kb.html too), no temp file" test "$(cd "$TMP/out" && find . -name '*.html' | sort | tr '\n' ' ')" = "./fx.html ./kb.html ./queue-stats.html "
 assert "pages A1: the --out page holds only Queue now" test "$(grep -o '<section id="[a-z-]*"' "$OUT" | tr '\n' ' ')" = '<section id="queue-now" '
 assert "pages A1: queue-stats.html holds the other nine, in order" test "$(grep -o '<section id="[a-z-]*"' "$QS" | sed -E 's/.*id="//; s/"//' | tr '\n' ' ')" = \
   "headline rework review-value milestones tokens timeline repos hints data "
@@ -139,7 +149,8 @@ no_network() {
   assert_not_contains "no other tag with a src" "$tags" "src="
   assert "the only other tags with an href are links to the pages and their sections" test -z "$(grep 'href=' <<<"$tags" | grep -vxE \
     -e '<a href="#[a-z-]+">' -e "<a href=\"$o\" data-page=\"queue-now\"( aria-current=\"page\")?>" \
-    -e '<a href="queue-stats\.html(#[a-z-]+)?" data-page="queue-stats"( aria-current="page")?>')"
+    -e '<a href="queue-stats\.html(#[a-z-]+)?" data-page="queue-stats"( aria-current="page")?>' \
+    -e '<a href="kb\.html" data-page="kb"( aria-current="page")?>' -e '<a href="#kb-[a-zA-Z0-9-]+">')"
   assert_contains "a CSP that allows nothing but inline styles and data: images" "$h" \
     "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'\">"
 }
@@ -1238,7 +1249,7 @@ assert_contains "pages A10: Queue stats: its own link to the server" "$out" \
 assert_contains "pages A10: Queue stats: Queue now's link to /" "$out" "<a href=\"/?t=$K\" data-page=\"queue-now\">Queue now</a>"
 assert_contains "pages A10: Queue stats: its own sections stay #<id>" "$out" '<li><a href="#rework">Rework</a></li>'
 assert "pages A10: Queue stats: no other href" test -z "$(grep -o 'href="[^"]*"' <<<"$out" | grep -v '^href="data:' | \
-  grep -vxE "href=\"(#[a-z-]+|/\?t=$K|/queue-stats\.html\?t=$K)\"")"
+  grep -vxE "href=\"(#[a-z-]+|/\?t=$K|/queue-stats\.html\?t=$K|/kb\.html\?t=$K)\"")"
 assert "pages A10: Queue stats: its 9 #<id> links kept" test "$(grep -o 'href="#[a-z-]*"' <<<"$out" | wc -l)" -eq 9
 assert_contains "pages A10: Queue now: its own link to /" "$SERVEDN" \
   "<a href=\"/?t=$K\" data-page=\"queue-now\" aria-current=\"page\">Queue now</a>"
@@ -1247,7 +1258,7 @@ assert_contains "pages A10: Queue now: a Queue stats section, at the server, the
 assert_contains "pages A10: Queue now: the Queue stats page" "$SERVEDN" \
   "<a href=\"/queue-stats.html?t=$K\" data-page=\"queue-stats\">Queue stats</a>"
 assert "pages A10: Queue now: no link left to a file" test -z "$(grep -o 'href="[^"/#][^"]*"' <<<"$SERVEDN" | grep -v '^href="data:')"
-assert "pages A10: Queue now: 11 links, each with the token" test "$(grep -o "href=\"/[^\"]*?t=${K}[#a-z-]*\"" <<<"$SERVEDN" | wc -l)" -eq 11
+assert "pages A10: Queue now: 12 links, each with the token" test "$(grep -o "href=\"/[^\"]*?t=${K}[#a-z-]*\"" <<<"$SERVEDN" | wc -l)" -eq 12
 assert_contains "pages A10: a link to a page not in PAGES is left as it is" "$(py 'print(r.served_page(r.CSP_META + "<a href=\"x.html#y\" data-page=\"nope\">x</a></body>", "nonceNONCEnonce1234", "tokenTOKENtoken-_123456"))')" \
   '<a href="x.html#y" data-page="nope">x</a>'
 for f in "$QS" "$OUT"; do
@@ -1299,7 +1310,8 @@ TITLES="Headline|Rework|Review value|Before and after|Cost and tokens|Timeline|B
 want_pairs() { local ids titles i
   read -ra ids <<<"$SEC_IDS"; IFS='|' read -ra titles <<<"$TITLES"
   printf 'fx.html|Queue now\nqueue-stats.html|Queue stats\n'
-  for i in "${!ids[@]}"; do printf '%s#%s|%s\n' "$1" "${ids[$i]}" "${titles[$i]}"; done; }
+  for i in "${!ids[@]}"; do printf '%s#%s|%s\n' "$1" "${ids[$i]}" "${titles[$i]}"; done
+  printf 'kb.html|KB\n'; }
 for f in "$OUT" "$QS"; do
   b="$(basename "$f")"; h="$(cat "$f")"
   assert "pages A5: one <nav ($b)" test "$(grep -o '<nav' "$f" | wc -l)" -eq 1
@@ -1331,14 +1343,15 @@ for k, s in re.findall(r"<details open data-nav=\"page-([a-z-]+)\"><summary>(.*?
     first = re.match(r"<svg [^>]*aria-hidden=\"true\"[^>]*>(?:<path [^>]*>)+</svg><a [^>]*>[^<]*</a>", s)
     print(k, "one icon before the link" if first and s.count("<svg") == (2 if k == "queue-stats" else 1) and "xmlns" not in s else "bad: " + s[:80])' "$NV")"
   assert "A7: each page's summary has one aria-hidden icon before its link, no xmlns ($b)" test "$icons" = "queue-now one icon before the link
-queue-stats one icon before the link"
-  assert "pages A3: the sidebar's details are the category and the two pages, all open ($b)" test \
-    "$(grep -o '<details[^>]*>' <<<"$NV" | tr '\n' ' ')" = '<details open data-nav="cat-pr-queue"> <details open data-nav="page-queue-now"> <details open data-nav="page-queue-stats"> '
+queue-stats one icon before the link
+kb one icon before the link"
+  assert "pages A3: the sidebar's details are the two categories and the three pages, all open ($b)" test \
+    "$(grep -o '<details[^>]*>' <<<"$NV" | tr '\n' ' ')" = '<details open data-nav="cat-pr-queue"> <details open data-nav="page-queue-now"> <details open data-nav="page-queue-stats"> <details open data-nav="cat-knowledge"> <details open data-nav="page-kb"> '
   assert "pages A4: aria-current once ($b)" test "$(grep -o '<a [^>]*aria-current="page"' "$f" | wc -l)" -eq 1
 done
 assert "pages A3: Queue stats' sidebar: the pages, then its sections as #<id>" test "$(navpairs "$QS")" = "$(want_pairs "")"
 assert "pages A3: Queue now's sidebar: the same, its sections as queue-stats.html#<id>" test "$(navpairs "$OUT")" = "$(want_pairs queue-stats.html)"
-assert "pages A3: 11 links in the sidebar" test "$(navpairs "$OUT" | wc -l)" -eq 11
+assert "pages A3: 12 links in the sidebar" test "$(navpairs "$OUT" | wc -l)" -eq 12
 assert_contains "pages A4: on Queue now, its own link" "$HN" '<a href="fx.html" data-page="queue-now" aria-current="page">Queue now</a>'
 assert_contains "pages A4: on Queue stats, its own link" "$H" '<a href="queue-stats.html" data-page="queue-stats" aria-current="page">Queue stats</a>'
 assert_contains "pages A5: Queue now's title" "$HN" "<title>Queue now · clauderaptor stats</title>"
@@ -1393,7 +1406,7 @@ bodies = re.findall(r"<section id=\"[a-z-]+\"[^>]*>(.*?)</section>", h)
 ok = len(bodies) == 9 and all(b.startswith("<details open>") and b.endswith("</details>") and b.count("<details open>") == 1 for b in bodies)
 print(" ".join(i for i, _ in heads), "|", "bodies inside" if ok else "bodies not inside")' "$QS")"
 assert_contains "A5: 9 sections, each <details open><summary><h2>, in order" "$sec5" "$SEC_IDS | bodies inside"
-assert "A6: only the 9 section details and the sidebar's 3 are open" test "$(grep -o '<details[^>]*>' "$QS" | grep -vx '<details>' | sed 's/ data-nav="[a-z-]*"/ data-nav/' | LC_ALL=C sort | uniq -c | tr -s ' ' | tr '\n' '|')" = " 3 <details open data-nav>| 9 <details open>|"
+assert "A6: only the 9 section details and the sidebar's 5 are open" test "$(grep -o '<details[^>]*>' "$QS" | grep -vx '<details>' | sed 's/ data-nav="[a-z-]*"/ data-nav/' | LC_ALL=C sort | uniq -c | tr -s ' ' | tr '\n' '|')" = " 5 <details open data-nav>| 9 <details open>|"
 assert_contains "A6: the Table details are still there, closed" "$H" "<details><summary>Table</summary>"
 assert "A8: main is 1536px" test "$(decl main max-width)" = 1536px
 assert_not_contains "A8: and nothing is 760px any more" "$CSSX" "max-width:760px"
@@ -1422,7 +1435,7 @@ for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
     if re.search(r"\.chart|\bsvg\b|\.pair", sel):
         for p, v in re.findall(r"(?:^|;)\s*((?:max-)?width):([^;]*)", body):
             print(sel.strip(), p, v)' "$CSSX")"
-assert "A9: no other width on .chart, svg or .pair" test "$(grep -vxE '\.chart (width 100%|max-width 722px)|\.pair max-width 722px' <<<"$widths")" = ""
+assert "A9: no other width on .chart, svg or .pair (but the KB figures' svg, which fits its column)" test "$(grep -vxE '\.chart (width 100%|max-width 722px)|\.pair max-width 722px|\.kb-figure svg max-width 100%' <<<"$widths")" = ""
 assert "A9: the table rule keeps width:100%" test "$(decl table width)" = 100%
 assert "A9: and has no max-width" test -z "$(decl table max-width)"
 sizes="$(grep -oE 'font(-size)?:[0-9.]+[a-z%]*' <<<"$CSSX" | sed -E 's/.*://' | sort -u | tr '\n' ' ')"
@@ -1491,7 +1504,7 @@ assert_contains "pages A9: the sidebar block, read, save and the restore loop, a
   function palette(v) {'
 assert_contains "pages A9: the section memory is as it was" "$SERVED" 'var CK = "clauderaptor-stats-collapsed"'
 assert "pages A9: the sidebar's details have the keys the script reads" test "$(grep -o 'data-nav="[a-z-]*"' "$QS" | tr '\n' ' ')" = \
-  'data-nav="cat-pr-queue" data-nav="page-queue-now" data-nav="page-queue-stats" '
+  'data-nav="cat-pr-queue" data-nav="page-queue-now" data-nav="page-queue-stats" data-nav="cat-knowledge" data-nav="page-kb" '
 untried="$(python3 -I -B -c 'import sys
 ls = sys.stdin.read().split("\n")
 for k, l in enumerate(ls):
@@ -1778,6 +1791,164 @@ echo "-- ago: how long, in the Queue now section"
 assert_contains "seconds, minutes, hours and days, at each boundary" \
   "$(py 'print(" | ".join(r.ago(v) for v in (-3, 0, 5, 59, 60, 3599, 3600, 86399, 86400, 90000, 172799)))')" \
   "0 s | 0 s | 5 s | 59 s | 1 min | 59 min | 1 h 00 min | 23 h 59 min | 1 d 0 h | 1 d 1 h | 1 d 23 h"
+
+echo "-- the KB page (request 33, part 3)"
+KO="$TMP/o/kb"; mkdir -p "$KO"
+out="$(report --db "$FX" --out "$KO/r.html")"; rc=$?
+KH="$KO/kb.html"
+assert "A3: exits 0" test "$rc" -eq 0
+assert "A3: three html files, the two from before and kb.html, no temp file" test "$(cd "$KO" && ls | sort | tr '\n' ' ')" = "kb.html queue-stats.html r.html "
+assert "A3: each 0600" test "$(stat -c %a "$KO/r.html" "$KO/queue-stats.html" "$KH" | sort -u | tr '\n' ' ')" = "600 "
+out="$(report --db "$FX" --out "$TMP/o/named/kb.html")"; rc=$?
+assert "A3: --out named kb.html exits 2" test "$rc" -eq 2
+assert "A3: and says why" test "$out" = "report: --out can't be named kb.html: that is the KB page's file, written next to --out"
+
+echo "-- the KB page: the sidebar and the top bar"
+assert "A4: the Knowledge category comes after PR queue, on all three pages" test "$(for f in "$KO/r.html" "$KO/queue-stats.html" "$KH"; do grep -o '<details open data-nav="cat-[a-z-]*"' "$f" | sed 's/.*cat-//; s/"//' | tr '\n' ' '; done)" = "pr-queue knowledge pr-queue knowledge pr-queue knowledge "
+for f in "$KO/r.html" "$KO/queue-stats.html" "$KH"; do
+  b="$(basename "$f")"
+  assert "A4: the navpairs end with kb.html|KB, no KB section links ($b)" test "$(navpairs "$f" | tail -1)" = "kb.html|KB"
+  assert "A4: no link to a kb section ($b)" test "$(navpairs "$f" | grep -c '^[^|]*kb.html#')" -eq 0
+done
+assert "A4: kb.html has aria-current on its KB link, once" test "$(grep -o '<a [^>]*aria-current="page"[^>]*>[^<]*</a>' "$KH")" = '<a href="kb.html" data-page="kb" aria-current="page">KB</a>'
+assert_contains "A4: kb.html's crumb names the category and the page" "$(grep -o '<header>.*</header>' "$KH")" '<div class="crumb"><span>Knowledge</span>'
+assert_contains "A4: and ends with the page's title" "$(grep -o '<div class="crumb">.*</div>' "$KH")" '<b>KB</b>'
+assert_contains "A4: the title is KB" "$(grep -o '<title>[^<]*</title>' "$KH")" "<title>KB · clauderaptor stats</title>"
+assert "A4: one section, kb, wide" test "$(grep -o '<section id="[a-z-]*"[^>]*>' "$KH")" = '<section id="kb" class="wide">'
+
+echo "-- the KB page: the list"
+# kbv <html file> <attr>: the values of that attribute on the list items, one per line, in order
+kbv() { python3 -I -B -c 'import html, re, sys
+for m in re.findall(r"<li class=\"kb-item[^\"]*\"([^>]*)>", open(sys.argv[1]).read()):
+    print(html.unescape(re.search(sys.argv[2] + r"=\"([^\"]*)\"", m).group(1)))' "$1" "$2"; }
+# kbitem <html file> <title>: the list item with that data-kb-title (HTML-escaped title as in the attribute)
+kbitem() { python3 -I -B -c 'import re, sys
+for li in re.findall(r"<li class=\"kb-item.*?</li>(?=<li class=\"kb-item|</ol>)", open(sys.argv[1]).read(), flags=re.S):
+    if "data-kb-title=\"%s\"" % sys.argv[2] in li: print(li)' "$1" "$2"; }
+assert "A5: the list is in load_articles order, undated last" test "$(kbv "$KH" data-kb-title | tr '\n' '|')" = "Alpha & <Beta>|Older one|Lost image|broken|"
+NEWER="$(kbitem "$KH" 'Alpha &amp; &lt;Beta&gt;')"; OLDER="$(kbitem "$KH" 'Older one')"
+BROKEN="$(kbitem "$KH" 'broken')"; LOST="$(kbitem "$KH" 'Lost image')"
+assert_contains "A6: newer shows its date" "$NEWER" '20. 11. 2026'
+assert_contains "A6: and its question" "$NEWER" 'Q: What is alpha?'
+assert "A6: and two tag chips, x and y z" test "$(grep -o '<span class="kb-tag">[^<]*</span>' <<<"$NEWER" | tr '\n' ' ')" = '<span class="kb-tag">x</span> <span class="kb-tag">y z</span> '
+assert_contains "A6: data-kb-tags joins the tags with a comma and a space" "$NEWER" 'data-kb-tags="x, y z"'
+assert_contains "A6: data-kb-question" "$NEWER" 'data-kb-question="What is alpha?"'
+assert_not_contains "A6: older has no tag chip" "$OLDER" 'class="kb-tag"'
+assert_not_contains "A6: broken has no question" "$BROKEN" 'Q:'
+assert_not_contains "A6: and no date" "$BROKEN" 'kb-date'
+assert_contains "A7: broken is marked as a problem" "$BROKEN" '<li class="kb-item kb-problem"'
+assert_contains "A7: with a warn badge, 1 problem" "$BROKEN" '<span class="badge warn">1 problem</span>'
+assert_contains "A7: and the problem listed" "$BROKEN" '<li>no header</li>'
+assert_contains "A7: lost lists its missing image" "$LOST" '<li>image gone.svg not found</li>'
+assert_not_contains "A7: older has no kb-problem" "$OLDER" 'kb-problem'
+assert_not_contains "A7: and no badge" "$OLDER" 'badge warn'
+assert_not_contains "A7: newer (a good diagram) has none either" "$NEWER" 'badge warn'
+
+echo "-- the KB page: the count"
+assert_contains "A8: four articles" "$(cat "$KH")" '<p id="kb-count">4 articles, newest first</p>'
+K2="$TMP/kb2"; mkdir -p "$K2"; cp "$KBX/newer.md" "$KBX/older.md" "$KBX/flow.svg" "$K2/"
+K1="$TMP/kb1"; mkdir -p "$K1"; cp "$KBX/older.md" "$K1/"
+mkdir -p "$KO/two" "$KO/one"; report --db "$FX" --out "$KO/two/r.html" --kb-dir "$K2" >/dev/null
+report --db "$FX" --out "$KO/one/r.html" --kb-dir "$K1" >/dev/null
+assert_contains "A8: two articles" "$(cat "$KO/two/kb.html")" '<p id="kb-count">2 articles, newest first</p>'
+assert_contains "A8: one article, singular" "$(cat "$KO/one/kb.html")" '<p id="kb-count">1 article, newest first</p>'
+
+echo "-- the KB page: the reading pane"
+# kbpane <html file>: the pane's articles' ids, in order
+kbpane() { grep -o '<article class="kb-article" id="[^"]*"' "$1" | sed 's/.*id="//; s/"//' | tr '\n' ' '; }
+assert "A9: one article per list item, in the list's order" test "$(kbpane "$KH")" = "kb-a-newer kb-a-older kb-a-lost kb-a-broken "
+assert "A9: each list link is # plus an article id, in the same order" test "$(grep -o '<li class="kb-item[^>]*><a href="#[^"]*"' "$KH" | sed 's/.*href="#//; s/"//' | tr '\n' ' ')" = "kb-a-newer kb-a-older kb-a-lost kb-a-broken "
+assert "A9: the pane has only articles as children (the first-child rule needs it)" test "$(grep -o '<div id="kb-pane">' "$KH" | wc -l)" -eq 1
+NA="$(python3 -I -B -c 'import re, sys
+print(re.search(r"<article class=\"kb-article\" id=\"kb-a-newer\">.*?</article>", open(sys.argv[1]).read(), flags=re.S).group(0))' "$KH")"
+BA="$(python3 -I -B -c 'import re, sys
+print(re.search(r"<article class=\"kb-article\" id=\"kb-a-broken\">.*?</article>", open(sys.argv[1]).read(), flags=re.S).group(0))' "$KH")"
+assert "A9: newer's article holds, in order, the path, the title, the chips, the question and the figure" python3 -I -B -c 'import re, sys
+s = sys.argv[1]
+want = ["kb/newer.md", "<h2 class=\"kb-title\">Alpha &amp; &lt;Beta&gt;</h2>", "<span class=\"kb-tag\">x</span>", "<div class=\"kb-question\">", "<figure id=\"kb_newer_1\" class=\"kb-figure\"><svg"]
+pos = [s.find(w) for w in want]
+sys.exit(0 if all(p >= 0 for p in pos) and pos == sorted(pos) else 1)' "$NA"
+assert_not_contains "A9: broken's article has no kb-question" "$BA" 'kb-question'
+assert_contains "A9: but its path and problems" "$BA" '<li>no header</li>'
+
+echo "-- the KB page: the folder can't be used"
+EMP="$TMP/kbempty"; mkdir -p "$EMP"
+for c in none empty; do mkdir -p "$KO/$c"; done
+out="$(report --db "$FX" --out "$KO/none/r.html" --kb-dir "$TMP/none")"; rc=$?
+assert "A10: a missing folder: exit 0" test "$rc" -eq 0
+assert "A10: and all three pages" test "$(ls "$KO/none" | wc -l)" -eq 3
+assert_contains "A10: the one line" "$(text "$KO/none/kb.html")" "No KB folder at $TMP/none: give --kb-dir or set CLAUDERAPTOR_KB_DIR."
+out="$(report --db "$FX" --out "$KO/empty/r.html" --kb-dir "$EMP")"; rc=$?
+assert "A10: an empty folder: exit 0" test "$rc" -eq 0
+assert "A10: and all three pages" test "$(ls "$KO/empty" | wc -l)" -eq 3
+assert_contains "A10: the one line" "$(text "$KO/empty/kb.html")" "No articles in $EMP yet."
+assert_not_contains "A10: no count, list or pane when empty" "$(cat "$KO/empty/kb.html")" 'id="kb-count"'
+# no git: a copy of the scripts in a folder outside any repo, no option, no env: the folder can't be found
+mkdir -p "$TMP/nogit/o"; cp "$ROOT/apps/stats/"{report.py,kb.py,stats.py,serve.py,tasks.py,icon.png,logo.png,milestones.json} "$TMP/nogit/" 2>/dev/null
+out="$(env -u CLAUDERAPTOR_KB_DIR GIT_CEILING_DIRECTORIES="$TMP" python3 -I -B "$TMP/nogit/report.py" --db "$FX" --out "$TMP/nogit/o/r.html" 2>&1)"; rc=$?
+assert "A10: no git: exit 0" test "$rc" -eq 0
+assert_contains "A10: no git: the one line" "$(text "$TMP/nogit/o/kb.html")" "Can't find the KB folder: give --kb-dir or set CLAUDERAPTOR_KB_DIR."
+out="$(report --db "$FX" --out "$KO/none/r.html" --kb-dir "$TMP/<b>x&y")"
+assert_contains "A12: the folder in the message is escaped" "$(cat "$KO/none/kb.html")" "No KB folder at $TMP/&lt;b&gt;x&amp;y:"
+
+echo "-- the KB page: an unreadable article"
+if [ "$(id -u)" -eq 0 ]; then
+  echo "  skip A11 (root reads mode 000 files)"
+else
+  K3="$TMP/kb3"; mkdir -p "$K3" "$KO/unread"; cp "$KBX/older.md" "$K3/"; cp "$KBX/newer.md" "$K3/locked.md"; chmod 000 "$K3/locked.md"
+  out="$(report --db "$FX" --out "$KO/unread/r.html" --kb-dir "$K3")"; rc=$?
+  chmod 600 "$K3/locked.md"
+  assert "A11: exit 0" test "$rc" -eq 0
+  assert "A11: the other pages are written" test -f "$KO/unread/r.html" -a -f "$KO/unread/queue-stats.html"
+  assert_contains "A11: kb.html says it can't read the folder, with the reason" "$(text "$KO/unread/kb.html")" "Can't read the KB folder $K3: Permission denied."
+fi
+
+echo "-- the KB page: no double escaping, odd slugs"
+K4="$TMP/kb4"; mkdir -p "$K4" "$KO/odd"; cp "$KBX/newer.md" "$KBX/flow.svg" "$K4/"
+printf -- '---\ntitle: Odd\ndate: 2026-01-01\nquestion: q\ntags: []\n---\nBody\n' >"$K4/a&b.md"
+report --db "$FX" --out "$KO/odd/r.html" --kb-dir "$K4" >/dev/null
+OD="$(cat "$KO/odd/kb.html")"
+assert_contains "A12: the title in the link" "$OD" '>Alpha &amp; &lt;Beta&gt;</a>'
+assert_contains "A12: the title in the pane" "$OD" '<h2 class="kb-title">Alpha &amp; &lt;Beta&gt;</h2>'
+assert_contains "A12: the title in data-kb-title" "$OD" 'data-kb-title="Alpha &amp; &lt;Beta&gt;"'
+assert_not_contains "A12: nowhere &amp;amp;" "$(cat "$KH" "$KO/odd/kb.html")" '&amp;amp;'
+assert_not_contains "A12: nor &amp;lt;" "$(cat "$KH" "$KO/odd/kb.html")" '&amp;lt;'
+HEX="$(printf '%s' 'a&b' | od -An -tx1 | tr -d ' \n')"
+assert_contains "A12: a&b's path is escaped once" "$OD" 'kb/a&amp;b.md'
+assert_contains "A12: and its id is kb-ax-<hex>" "$OD" "<article class=\"kb-article\" id=\"kb-ax-$HEX\">"
+assert_contains "A12: its link points there" "$OD" "<a href=\"#kb-ax-$HEX\">"
+
+echo "-- the KB page: --kb-dir beats the env"
+mkdir -p "$KO/prec"
+CLAUDERAPTOR_KB_DIR="$K1" report --db "$FX" --out "$KO/prec/r.html" --kb-dir "$K2" >/dev/null
+assert "A13: --kb-dir's folder is listed, not the env's" test "$(kbv "$KO/prec/kb.html" data-kb-title | tr '\n' '|')" = "Alpha & <Beta>|Older one|"
+mkdir -p "$KO/prec2"
+CLAUDERAPTOR_KB_DIR="$K1" report --db "$FX" --out "$KO/prec2/r.html" >/dev/null
+assert "A13: with the env alone, its folder is listed" test "$(kbv "$KO/prec2/kb.html" data-kb-title | tr '\n' '|')" = "Older one|"
+
+echo "-- the KB page: loads nothing, no script"
+KB_B="$(sed -E 's#data:image/png;base64,[A-Za-z0-9+/]*=*#PNG#g' "$KH")"
+assert "A15: the CSP meta, once" test "$(grep -o 'Content-Security-Policy' "$KH" | wc -l)" -eq 1
+assert_not_contains "A15: no script" "$(cat "$KH")" '<script'
+assert "A15: the two PNGs only" test "$(grep -oE 'data:image/png' "$KH" | wc -l)" -eq 2
+assert "A15: no src or href load but the PNGs, the page links and the article anchors" test -z "$(grep -oE '(src|href)="[^"]*"' <<<"$KB_B" | grep -vxE 'src="PNG"|href="PNG"|href="#[a-zA-Z0-9-]+"|href="(r|queue-stats|kb)\.html(#[a-z-]+)?"')"
+assert "A15: the inlined svg has no href" test -z "$(grep -o '<figure.*</figure>' <<<"$KB_B" | grep -o 'href=')"
+assert "A15: the figure is there to check" test "$(grep -o '<figure' <<<"$KB_B" | wc -l)" -eq 1
+assert_contains "A15: the figure is inlined" "$(cat "$KH")" '<figure id="kb_newer_1" class="kb-figure"><svg'
+
+echo "-- the KB page: CSS"
+KBC="$(py 'print(r.CSS)')"
+assert_contains "A16: a rule hides .kb-article" "$(rule .kb-article)" "display:none"
+assert_contains "A16: :target shows it" "$(rule '.kb-article:target')" "display:block"
+assert_contains "A16: and the first one shows when none is targeted" "$(rule '#kb-pane:not(:has(.kb-article:target)) .kb-article:first-child')" "display:block"
+assert "A17: no colour literals in any kb rule" test -z "$(python3 -I -B -c 'import re, sys
+css = re.sub(r"/\*.*?\*/", "", sys.argv[1], flags=re.S)
+for sel, body in re.findall(r"([^{}@]+)\{([^{}]*)\}", css):
+    if ("kb-" in sel or "#kb" in sel) and re.search(r"#[0-9a-fA-F]{3,8}\b|rgb\(|hsl\(", body):
+        print(sel.strip())' "$KBC")"
+assert_contains "A17: kb rules exist (the check above is not empty)" "$(rule .kb-tag)" "var(--border)"
+assert_contains "A16: the figure's svg fits its column" "$(rule '.kb-figure svg')" "max-width:100%;height:auto"
+assert_contains "the list and the pane sit side by side in the 1420px media rule" "$MQ" ".kb-layout{grid-template-columns:"
 
 echo "-- no bytecode in the checkout"
 assert "no __pycache__ in scripts/" test -z "$(find "$ROOT/scripts" -name __pycache__)"

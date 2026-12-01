@@ -535,9 +535,35 @@ assert_contains "the style text is escaped" "$v" "&lt;/style&gt;&lt;script&gt;"
 v="$(sv "$W<text>a</text>tail<g>b</g>x &lt;i&gt;$E")"
 assert_contains "tail text is escaped" "$v" "</g>x &lt;i&gt;</svg>"
 
+echo "-- find_kb_dir and article_id (request 33, part 3)"
+cat >"$TMP/drv3.py" <<'PYEND'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("kb", sys.argv[1])
+kb = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(kb)
+if sys.argv[2] == "dir":
+    print(kb.find_kb_dir(sys.argv[3] or None))
+else:
+    print(kb.article_id(sys.argv[3]))
+PYEND
+fd() { python3 -I -B "$TMP/drv3.py" "$KB" dir "$1"; }
+eq "A1: the option beats the env" "$(CLAUDERAPTOR_KB_DIR=/env/kb fd /opt/kb)" "/opt/kb"
+eq "A1: the env, with no option" "$(CLAUDERAPTOR_KB_DIR=/env/kb fd "")" "/env/kb"
+eq "A1: with neither, <main checkout>/kb" "$(env -u CLAUDERAPTOR_KB_DIR python3 -I -B "$TMP/drv3.py" "$KB" dir "")" \
+  "$(dirname "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)")/kb"
+mkdir -p "$TMP/nogit"; cp "$KB" "$TMP/nogit/kb.py"
+eq "A1: git fails (no repo): None" "$(env -u CLAUDERAPTOR_KB_DIR GIT_CEILING_DIRECTORIES="$TMP" python3 -I -B "$TMP/drv3.py" "$TMP/nogit/kb.py" dir "")" "None"
+eq "A1: it does not check that the folder exists" "$(fd "$TMP/does/not/exist")" "$TMP/does/not/exist"
+ai() { python3 -I -B "$TMP/drv3.py" "$KB" id "$1"; }
+eq "A2: a plain slug" "$(ai newer)" "kb-a-newer"
+eq "A2: letters, digits and hyphens" "$(ai A-b-9)" "kb-a-A-b-9"
+eq "A2: another slug: kb-ax- and the hex of its UTF-8 (the slug is the escaped field)" "$(ai 'a&amp;b')" "kb-ax-$(printf '%s' 'a&b' | od -An -tx1 | tr -d ' \n')"
+eq "A2: non-ASCII" "$(ai 'café')" "kb-ax-636166c3a9"
+eq "A2: a space is not plain" "$(ai 'a b')" "kb-ax-612062"
+
 echo "-- the docstring (A10)"
 doc="$(python3 -I -B -c "import importlib.util as u; s=u.spec_from_file_location('kb','$KB'); m=u.module_from_spec(s); s.loader.exec_module(m); print(m.__doc__)")"
-for t in inline_svg kb-figure "image <name> not found" "image <name> is not a valid SVG"; do assert_contains "docstring names $t" "$doc" "$t"; done
+for t in find_kb_dir article_id kb-ax- inline_svg kb-figure "image <name> not found" "image <name> is not a valid SVG"; do assert_contains "docstring names $t" "$doc" "$t"; done
 
 echo "-- repo rules (A11)"
 assert "no real article names in tests or apps" test -z "$(grep -rIil "lang""graph" "$ROOT/tests" "$ROOT/apps")"

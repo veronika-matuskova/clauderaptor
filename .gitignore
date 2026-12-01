@@ -37,3 +37,4 @@ __pycache__/
 events*.jsonl
 report.html
 queue-stats.html
+kb.html

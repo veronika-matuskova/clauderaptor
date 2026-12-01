@@ -24,7 +24,7 @@ assert "failing tests: only 1 commit" test "$(git -C "$R" rev-list --count HEAD)
 cp "$ROOT/.gitignore" "$R/"
 printf '#!/usr/bin/env bash\ntouch ran\nexit 0\n' > "$R/tests/run.sh"
 for f in x.db x.db-journal x.db-wal x.db-shm x.sqlite x.sqlite-journal x.sqlite-wal x.sqlite-shm \
-  x.sqlite3 x.sqlite3-journal x.sqlite3-wal x.sqlite3-shm events.jsonl events-old.jsonl sub/report.html sub/queue-stats.html; do
+  x.sqlite3 x.sqlite3-journal x.sqlite3-wal x.sqlite3-shm events.jsonl events-old.jsonl sub/report.html sub/queue-stats.html sub/kb.html; do
   mkdir -p "$R/$(dirname "$f")"; echo data > "$R/$f"
   assert "$f: ignored by .gitignore" git -C "$R" check-ignore -q "$f"
   git -C "$R" add -f "$f"

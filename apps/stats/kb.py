@@ -236,7 +236,7 @@ def _split_top(text, sep):
     parts, cur, quote, depth = [], [], "", 0
     for ch in text:
         if quote:
-            if ch == quote:
+            if ch == quote or ch == "\n":
                 quote = ""
         elif ch in "\"'":
             quote = ch
@@ -281,6 +281,8 @@ def _css_rules(css):
     while i < len(css):
         ch = css[i]
         if quote:
+            if ch == "\n":
+                return None  # CSS ends a string at a newline: what follows is not inside it
             if ch == "\\":
                 i += 1
             elif ch == quote:
@@ -315,7 +317,7 @@ def _scope_css(css, fig):
         return ""
     out = []
     for prelude, body in rules:
-        if not prelude or prelude.startswith("@") or "\\" in prelude or "{" in body or "}" in body:
+        if not prelude or prelude.startswith("@") or "\\" in prelude or "{" in prelude or "}" in prelude or "{" in body or "}" in body:
             continue
         decls = _css_decls(body, fig)
         sels = ["#%s %s" % (fig, ID_SELECTOR_RE.sub(lambda m: "#%s_%s" % (fig, m.group(1)), s.strip()))

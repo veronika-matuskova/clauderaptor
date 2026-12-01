@@ -354,6 +354,8 @@ done
 eq "the name is escaped in the problem" "$(rp '![x](<b>.svg)')" '["image &lt;b&gt;.svg not found"]'
 art hp '---\ndate: 2026-11-29\nquestion: Q\n---\n![x](m.svg)\n\n![y](m2.svg)\n'
 eq "header problems come first, then the images in order" "$(g hp problems)" '["no title", "image m.svg not found", "image m2.svg not found"]'
+eq "spaces around the image target: inlined" "$(rk '![x]( f.svg )' | grep -c '<figure id=\"kb_a_1\"')" "1"
+eq "alt text of only spaces: no figcaption" "$(rk '![ ](f.svg)' | grep -c 'figcaption')" "0"
 eq "a failed image does not use a figure number" "$(rk $'![x](m.svg)\n\n![y](d.svg)' | grep -c 'figure id="kb_a_1"')" "1"
 
 echo "-- allowed elements and attributes survive (A4)"
@@ -411,6 +413,13 @@ for f in 'image("x")' 'src("http://x/a")' 'cross-fade(a, b)' 'element(#a)' 'expr
   assert_not_contains "dropped in CSS: $f" "$v" "${f%%(*}"
   assert_contains "dropped in CSS, sibling stays: $f" "$v" "stroke: red"
 done
+v="$(sv "$W<style>.a {fill: IMAGE-SET(\"http://x\" 1x); stroke: red} .b {fill: JavaScript:x; stroke: blue}</style>$E")"
+assert_not_contains "upper-case IMAGE-SET( is dropped" "$v" "IMAGE-SET"
+assert_not_contains "upper-case JavaScript: is dropped" "$v" "JavaScript"
+assert_contains "upper-case image-set: the sibling stays" "$v" "#kb_a_1 .a {stroke: red}"
+assert_contains "upper-case javascript: the sibling stays" "$v" "#kb_a_1 .b {stroke: blue}"
+v="$(sv "$W<rect fill=\"URL(#g)\"/>$E")"
+assert_contains "an upper-case URL(#g) is rewritten" "$v" 'fill="url(#kb_a_1_g)"'
 
 echo "-- ids are prefixed per figure and per article (A7)"
 eq "an id is prefixed" "$(sv "$W<g id=\"g\"/>$E" | grep -o '<g id="[^"]*"')" '<g id="kb_a_1_g"'
@@ -435,6 +444,8 @@ eq "a file name that is not UTF-8 gets a kbx_ id" "$(python3 -I -B -c "
 import importlib.util
 s=importlib.util.spec_from_file_location('kb','$KB'); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
 print(m.load_articles('$K8')[0].html)" | grep -o '<figure id="[^"]*"')" '<figure id="kbx_61ff_1"'
+art a_1 '---\ntitle: T\ndate: 2026-11-29\nquestion: Q\n---\n![](d.svg)\n'
+eq "a slug with an underscore gets a kbx_ id" "$(g a_1 html | grep -o '<figure id="[^"]*"')" '<figure id="kbx_615f31_1"'
 eq "a slug with hyphens keeps its name" "$(g my-note html | grep -o '<figure id="[^"]*"')" '<figure id="kb_my-note_1"'
 
 echo "-- style is scoped (A8)"
@@ -481,6 +492,25 @@ assert_not_contains "a selector starting with + is dropped" "$v" "+ p"
 assert_contains "the rule that stays is prefixed" "$v" "#kb_a_1 .ok"
 v="$(sv "$W<style>.a, ~ * {fill: red}</style>$E")"
 assert_contains "in a list only the combinator selector is dropped" "$v" "#kb_a_1 .a {fill: red}"
+v="$(sv "$W<style>&gt; g {fill: red} .ok {fill: blue}</style>$E")"
+assert_not_contains "a rule whose selector starts with > is dropped" "$v" "&gt;"
+assert_contains "the rule after the > one is kept" "$v" "#kb_a_1 .ok {fill: blue}"
+v="$(sv "$W<style>@import 'x'; .a {fill: red}</style>$E")"
+assert_contains "a rule after an @import statement is kept and prefixed" "$v" "#kb_a_1 .a {fill: red}"
+v="$(sv "$W<style>.a {content: \"${BS}\"}\"} .b {fill: blue}</style>$E")"
+assert_contains "an escaped quote inside a string: the next rule is kept" "$v" "#kb_a_1 .b {fill: blue}"
+NL=$'\n'
+v="$(sv "$W<style>x[t=\"$NL]{}${NL}body{background:red}${NL}x[t=\"]{fill:red}</style>$E")"
+assert_not_contains "a string ended by a newline hides no rule: no body" "$v" "body"
+assert_not_contains "a string ended by a newline: no rule text leaks" "$v" "background"
+v="$(sv "$W<style>.ok {fill: blue} x[t=\"$NL]{}${NL}body{background:red}${NL}x[t=\"]{fill:red}</style>$E")"
+assert_not_contains "a rule hidden after a newline in a string is not output" "$v" "body"
+v="$(sv "$W<style>x[t=\"}\"] {fill: red} .ok {fill: blue}</style>$E")"
+assert_not_contains "a selector with a brace is dropped" "$v" "x[t"
+assert_contains "the rule after the brace selector is kept" "$v" "#kb_a_1 .ok {fill: blue}"
+v="$(sv "$W<style>.a {fill: red}${NL}.b {stroke: blue}</style>$E")"
+assert_contains "a newline between rules is fine (first)" "$v" "#kb_a_1 .a {fill: red}"
+assert_contains "a newline between rules is fine (second)" "$v" "#kb_a_1 .b {stroke: blue}"
 
 echo "-- the output is well-formed and escaped (A9)"
 printf '%s' "$W<rect/>$E" >"$D/d.svg"

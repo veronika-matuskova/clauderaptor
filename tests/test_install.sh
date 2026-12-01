@@ -121,4 +121,38 @@ assert "private: tasks/.gitkeep is no longer an exception" bash -c "! grep -q 't
 # A tracked file under the tasks link shows as deleted, and then the queue won't pull the main checkout
 assert "private: nothing under tasks/ is tracked" test -z "$(git -C "$ROOT" ls-files tasks)"
 
+# Hook entries of other tools on an event the repo also hooks are kept next to the repo's (A17, A18)
+SRC="$TMP/repo2"; DEST="$TMP/home2/.claude"
+mkdir -p "$SRC/scripts/setup" "$SRC/claude"
+cp "$ROOT/scripts/setup/install.sh" "$SRC/scripts/setup/"; echo x > "$SRC/claude/statusline.py"
+cat > "$SRC/claude/settings.json" <<'EOF'
+{"permissions": {"deny": ["a"]},
+ "hooks": {"SessionStart": [{"matcher": "startup|resume", "hooks": [{"type": "command", "command": "repo-hook"}]}]}}
+EOF
+mkdir -p "$DEST"
+cat > "$DEST/settings.json" <<'EOF'
+{"permissions": {"deny": ["a"]},
+ "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "skydeck-hook"}]}],
+           "SessionEnd": [{"hooks": [{"type": "command", "command": "skydeck-end"}]}]}}
+EOF
+out="$(run)"
+assert "hooks: repo's entry first, then skydeck's" test "$(get "[e['hooks'][0]['command'] for e in d['hooks']['SessionStart']]")" = "['repo-hook', 'skydeck-hook']"
+assert "hooks: other event kept" test "$(get "d['hooks']['SessionEnd'][0]['hooks'][0]['command']")" = skydeck-end
+assert_contains "hooks: listed" "$out" "kept keys not set in the repo: hooks.SessionEnd, hooks.SessionStart"
+rm -f "${DEST:?}"/*.bak.*; cp "$DEST/settings.json" "$TMP/settings.before"
+out="$(run)"
+assert "hooks: re-run makes no backup" bash -c "! ls '$DEST'/*.bak.* 2>/dev/null"
+assert "hooks: re-run leaves the file as is" cmp -s "$TMP/settings.before" "$DEST/settings.json"
+assert "hooks: repo's entry appears once" test "$(get "len(d['hooks']['SessionStart'])")" = 2
+# Other lists stay the repo's: an extra item is reset, and the old file is backed up
+edit 'd["permissions"]["deny"].append("extra")'
+out="$(run)"
+assert "lists: extra item reset" test "$(get "d['permissions']['deny']")" = "['a']"
+assert "lists: old file backed up" bash -c "grep -q extra '$DEST'/settings.json.bak.*"
+# A live event holding only the repo's own entry: one entry, nothing listed for it
+edit 'd["hooks"]["SessionStart"] = [d["hooks"]["SessionStart"][0]]'
+out="$(run)"
+assert "hooks: only the repo's entry: one entry" test "$(get "len(d['hooks']['SessionStart'])")" = 1
+assert_not_contains "hooks: only the repo's entry: not listed" "$out" "hooks.SessionStart"
+
 finish

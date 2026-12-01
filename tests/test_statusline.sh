@@ -4,6 +4,10 @@
 source "$(dirname "$0")/lib.sh"
 
 SL="$ROOT/claude/statusline.py"
+# The tasks sync status file lives under a state folder: keep it in $TMP, never the real one
+export HOME="$TMP/home"; mkdir -p "$HOME"
+export XDG_STATE_HOME="$TMP/state"; mkdir -p "$XDG_STATE_HOME"
+SF="$XDG_STATE_HOME/clauderaptor-tasks/sync-status"
 strip() { sed 's/\x1b\[[0-9;]*m//g'; }   # drop colour codes
 
 git init -q -b main "$TMP/r"; git -C "$TMP/r" commit -q --allow-empty -m init
@@ -38,5 +42,115 @@ assert "no raw ESC bytes in source" bash -c "! grep -q $'\x1b' '$SL'"
 out="$(echo 'not json' | python3 "$SL" 2>&1)"; rc=$?
 assert "bad input: exits 0" test "$rc" -eq 0
 assert_contains "bad input: limits shown as --" "$(echo "$out" | strip)" "7d: -- | 5h: --"
+
+# --- tasks sync warning on line 3 (A8-A12)
+# setsf <content>: the status file; clearsf: no file
+setsf() { mkdir -p "$(dirname "$SF")"; rm -rf "$SF"; printf '%s\n' "$1" > "$SF"; }
+clearsf() { rm -rf "$XDG_STATE_HOME/clauderaptor-tasks"; }
+RED=$'\x1b[1;38;2;206;73;73m'
+ago() { date -Iseconds -d "$1"; }   # ago "72 hours 5 minutes ago"
+setsf "failed $(date -Iseconds): push failed: x"
+raw="$(json | python3 "$SL")"
+assert_contains "A8 failed: red warning" "$raw" "${RED}tasks sync failed"$'\x1b[0m'
+assert_contains "A8 failed: after the 5h limit" "$(echo "$raw" | strip)" "5h: 70% - 2h 1m | tasks sync failed"
+assert "A8 failed: still three lines" test "$(printf %s "$raw" | wc -l)" -eq 2
+setsf "failed $(ago 'now - 10 days'): old"
+out="$(json | python3 "$SL" | strip)"
+assert_contains "A8 old failed still failed" "$out" "| tasks sync failed"
+assert_not_contains "A8 old failed is not stale" "$out" "stale"
+for c in "" "ok $(date -Iseconds)" "ok $(ago 'now + 1 day')" "ok $(ago 'now - 72 hours + 5 minutes')"; do
+  if [ -z "$c" ]; then clearsf; else setsf "$c"; fi
+  out="$(json | python3 "$SL" | strip)"
+  assert_not_contains "A9 nothing for '${c:-no file}'" "$out" "tasks sync"
+  assert "A9 line ends with the limit for '${c:-no file}'" test "${out##*$'\n'}" = "7d: 10% | 5h: 70% - 2h 1m"
+done
+setsf "ok $(ago 'now - 72 hours - 5 minutes')"
+raw="$(json | python3 "$SL")"
+assert_contains "A10 stale: red warning" "$raw" "${RED}tasks sync stale"$'\x1b[0m'
+setsf "ok $(ago 'now - 72 hours + 5 minutes')"
+assert_not_contains "A10 just under 72h: nothing" "$(json | python3 "$SL")" "tasks sync"
+# A11: unreadable or unparseable files
+bad() {   # bad <name> <setup command...>
+  local name="$1"; shift
+  clearsf; "$@"
+  out="$(json | python3 "$SL" 2>"$TMP/err")"; rc=$?
+  assert "A11 $name: exit 0" test "$rc" -eq 0
+  assert "A11 $name: empty stderr" test ! -s "$TMP/err"
+  assert_not_contains "A11 $name: no warning" "$out" "tasks sync"
+  assert "A11 $name: two newlines" test "$(printf %s "$out" | wc -l)" -eq 2
+}
+for c in "" garbage ok "ok not-a-time" "ok 2026-11-26T09:00:00"; do bad "'$c'" setsf "$c"; done
+bad "directory" mkdir -p "$SF"
+# A12: the state folder
+clearsf; mkdir -p "$HOME/.local/state/clauderaptor-tasks"
+echo "failed $(date -Iseconds): x" > "$HOME/.local/state/clauderaptor-tasks/sync-status"
+assert_contains "A12 XDG_STATE_HOME unset: HOME/.local/state" "$(json | env -u XDG_STATE_HOME python3 "$SL")" "tasks sync failed"
+assert_contains "A12 XDG_STATE_HOME empty: HOME/.local/state" "$(json | XDG_STATE_HOME="" python3 "$SL")" "tasks sync failed"
+mkdir -p "$TMP/empty-state"
+assert_not_contains "A12 XDG_STATE_HOME elsewhere: not shown" "$(json | XDG_STATE_HOME="$TMP/empty-state" python3 "$SL")" "tasks sync"
+rm -rf "$HOME/.local"
+
+# --- --session-start hook (A13-A16)
+hook() { printf '%s' "${2-}" | python3 "$SL" --session-start >"$TMP/hout" 2>"$TMP/herr"; HRC=$?; }   # hook _ <stdin>
+START='{"hook_event_name":"SessionStart","source":"startup"}'
+setsf "failed 2026-11-30T00:00:00+01:00: push failed: x"
+hook _ "$START"
+assert "A13 exit 0" test "$HRC" -eq 0
+assert "A13 empty stderr" test ! -s "$TMP/herr"
+assert "A13 one line, exactly the systemMessage" python3 -c '
+import json, sys
+t = open(sys.argv[1]).read()
+assert t.count("\n") == 1
+assert json.loads(t) == {"systemMessage": "tasks sync failed 2026-11-30T00:00: push failed: x"}' "$TMP/hout"
+setsf "failed garbage"
+hook _ "$START"
+assert "A13 non-ISO time stays as written" python3 -c '
+import json, sys
+assert json.load(open(sys.argv[1])) == {"systemMessage": "tasks sync failed garbage"}' "$TMP/hout"
+stale_t="$(ago 'now - 72 hours - 5 minutes')"
+setsf "ok $stale_t"
+hook _ "$START"
+assert "A14 stale message" python3 -c '
+import json, sys
+assert json.load(open(sys.argv[1])) == {"systemMessage": "tasks sync stale: last ok " + sys.argv[2][:16]}' "$TMP/hout" "$stale_t"
+setsf "ok $(ago 'now - 72 hours + 5 minutes')"
+hook _ "$START"
+assert "A14 just under 72h: no output" test ! -s "$TMP/hout"
+# A15: nothing at all in every other case
+for c in "ok $(date -Iseconds)" "" garbage ok "ok not-a-time" "ok 2026-11-26T09:00:00" NOFILE DIR; do
+  case "$c" in NOFILE) clearsf ;; DIR) clearsf; mkdir -p "$SF" ;; *) setsf "$c" ;; esac
+  for in in "$START" "not json" ""; do
+    hook _ "$in"
+    assert "A15 '$c' / '$in': no stdout" test ! -s "$TMP/hout"
+    assert "A15 '$c' / '$in': no stderr" test ! -s "$TMP/herr"
+    assert "A15 '$c' / '$in': exit 0" test "$HRC" -eq 0
+  done
+done
+setsf "failed 2026-11-30T00:00:00+01:00: push failed: x"
+for in in "not json" ""; do
+  hook _ "$in"
+  assert "A15 failed file, stdin '$in': still the JSON" grep -qF '"tasks sync failed 2026-11-30T00:00: push failed: x"' "$TMP/hout"
+done
+# a hook that can't write its output (stdout closed) still exits 0 with nothing on stderr
+setsf "failed 2026-11-30T00:00:00+01:00: push failed: x"
+python3 "$SL" --session-start <<< "$START" >&- 2>"$TMP/herr"; HRC=$?
+assert "A15 stdout closed: exit 0" test "$HRC" -eq 0
+assert "A15 stdout closed: empty stderr" test ! -s "$TMP/herr"
+hook _ "$START"
+# the hook runs no git and renders no status line
+assert "hook: one JSON line only" test "$(wc -l < "$TMP/hout")" -eq 1
+# A16: settings.json registers it
+assert "A16 settings.json registers the hook" python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+e = d["hooks"]["SessionStart"]
+assert len(e) == 1 and e[0]["matcher"] == "startup|resume"
+assert e[0]["hooks"] == [{"type": "command", "command": "~/.claude/statusline.py --session-start"}]
+assert d["statusLine"]["command"] == "~/.claude/statusline.py"' "$ROOT/claude/settings.json"
+mkdir -p "$TMP/h/.claude"; ln -s "$SL" "$TMP/h/.claude/statusline.py"
+cmd="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hooks"]["SessionStart"][0]["hooks"][0]["command"])' "$ROOT/claude/settings.json")"
+setsf "failed 2026-11-30T00:00:00+01:00: push failed: x"
+out="$(echo "$START" | HOME="$TMP/h" XDG_STATE_HOME="$XDG_STATE_HOME" sh -c "$cmd")"
+assert "A16 the registered command prints the message" test "$out" = '{"systemMessage": "tasks sync failed 2026-11-30T00:00: push failed: x"}'
 
 finish

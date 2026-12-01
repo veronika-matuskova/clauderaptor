@@ -207,13 +207,15 @@ def _parse_article(slug, raw, kb_dir=None):
                 tags = _flow_items(raw_tags[1:-1])
             else:
                 problems.append("tags is not a list")
+    # a file name that isn't UTF-8 keeps its surrogate escapes in the slug (for the id); the text shown has them as \xNN
+    shown = slug.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
     if not title:
-        title = slug.replace("-", " ")
+        title = shown.replace("-", " ")
     if re.fullmatch(r"[A-Za-z0-9-]+", slug):
         scope = "kb_" + slug
     else:
         scope = "kbx_" + slug.encode("utf-8", "surrogateescape").hex()
-    return Article(esc(slug), esc("kb/%s.md" % slug), esc(title), date, date_shown, esc(question),
+    return Article(esc(slug), esc("kb/%s.md" % shown), esc(title), date, date_shown, esc(question),
                    [esc(t) for t in tags], render_markdown(body, kb_dir, scope, problems), problems)
 
 

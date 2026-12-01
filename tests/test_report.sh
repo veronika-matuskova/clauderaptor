@@ -1858,7 +1858,10 @@ echo "-- the KB page: the reading pane"
 kbpane() { grep -o '<article class="kb-article" id="[^"]*"' "$1" | sed 's/.*id="//; s/"//' | tr '\n' ' '; }
 assert "A9: one article per list item, in the list's order" test "$(kbpane "$KH")" = "kb-a-newer kb-a-older kb-a-lost kb-a-broken "
 assert "A9: each list link is # plus an article id, in the same order" test "$(grep -o '<li class="kb-item[^>]*><a href="#[^"]*"' "$KH" | sed 's/.*href="#//; s/"//' | tr '\n' ' ')" = "kb-a-newer kb-a-older kb-a-lost kb-a-broken "
-assert "A9: the pane has only articles as children (the first-child rule needs it)" test "$(grep -o '<div id="kb-pane">' "$KH" | wc -l)" -eq 1
+assert "A9: every direct child of the pane is an article.kb-article (the first-child rule needs it)" python3 -I -B -c 'import re, sys
+m = re.search(r"<div id=\"kb-pane\">(.*)</div></div></details></section>", open(sys.argv[1]).read(), flags=re.S)
+rest = re.sub(r"<article class=\"kb-article\" id=\"[^\"]*\">.*?</article>", "", m.group(1), flags=re.S)
+sys.exit(0 if m and rest == "" else 1)' "$KH"
 NA="$(python3 -I -B -c 'import re, sys
 print(re.search(r"<article class=\"kb-article\" id=\"kb-a-newer\">.*?</article>", open(sys.argv[1]).read(), flags=re.S).group(0))' "$KH")"
 BA="$(python3 -I -B -c 'import re, sys
@@ -1868,6 +1871,7 @@ s = sys.argv[1]
 want = ["kb/newer.md", "<h2 class=\"kb-title\">Alpha &amp; &lt;Beta&gt;</h2>", "<span class=\"kb-tag\">x</span>", "<div class=\"kb-question\">", "<figure id=\"kb_newer_1\" class=\"kb-figure\"><svg"]
 pos = [s.find(w) for w in want]
 sys.exit(0 if all(p >= 0 for p in pos) and pos == sorted(pos) else 1)' "$NA"
+assert_contains "A9: newer's kb-question box holds the question, not the title" "$NA" '<div class="kb-question">What is alpha?</div>'
 assert_not_contains "A9: broken's article has no kb-question" "$BA" 'kb-question'
 assert_contains "A9: but its path and problems" "$BA" '<li>no header</li>'
 
@@ -1890,6 +1894,10 @@ assert "A10: no git: exit 0" test "$rc" -eq 0
 assert_contains "A10: no git: the one line" "$(text "$TMP/nogit/o/kb.html")" "Can't find the KB folder: give --kb-dir or set CLAUDERAPTOR_KB_DIR."
 out="$(report --db "$FX" --out "$KO/none/r.html" --kb-dir "$TMP/<b>x&y")"
 assert_contains "A12: the folder in the message is escaped" "$(cat "$KO/none/kb.html")" "No KB folder at $TMP/&lt;b&gt;x&amp;y:"
+EMP2="$TMP/<e>&mpty"; mkdir -p "$EMP2" "$KO/empty2"
+out="$(report --db "$FX" --out "$KO/empty2/r.html" --kb-dir "$EMP2")"
+assert_contains "A12: the folder in 'No articles in' is escaped" "$(cat "$KO/empty2/kb.html")" "No articles in $TMP/&lt;e&gt;&amp;mpty yet."
+assert_not_contains "A12: and not raw" "$(cat "$KO/empty2/kb.html")" "<e>&mpty"
 
 echo "-- the KB page: an unreadable article"
 if [ "$(id -u)" -eq 0 ]; then
@@ -1901,6 +1909,10 @@ else
   assert "A11: exit 0" test "$rc" -eq 0
   assert "A11: the other pages are written" test -f "$KO/unread/r.html" -a -f "$KO/unread/queue-stats.html"
   assert_contains "A11: kb.html says it can't read the folder, with the reason" "$(text "$KO/unread/kb.html")" "Can't read the KB folder $K3: Permission denied."
+  K3b="$TMP/<k>&3"; mkdir -p "$K3b" "$KO/unread2"; cp "$KBX/newer.md" "$K3b/locked.md"; chmod 000 "$K3b/locked.md"
+  out="$(report --db "$FX" --out "$KO/unread2/r.html" --kb-dir "$K3b")"
+  chmod 600 "$K3b/locked.md"
+  assert_contains "A12: the folder in the unreadable message is escaped" "$(cat "$KO/unread2/kb.html")" "Can't read the KB folder $TMP/&lt;k&gt;&amp;3: Permission denied."
 fi
 
 echo "-- the KB page: no double escaping, odd slugs"
@@ -1917,6 +1929,28 @@ HEX="$(printf '%s' 'a&b' | od -An -tx1 | tr -d ' \n')"
 assert_contains "A12: a&b's path is escaped once" "$OD" 'kb/a&amp;b.md'
 assert_contains "A12: and its id is kb-ax-<hex>" "$OD" "<article class=\"kb-article\" id=\"kb-ax-$HEX\">"
 assert_contains "A12: its link points there" "$OD" "<a href=\"#kb-ax-$HEX\">"
+
+echo "-- the KB page: several problems, escaping once, a file name that isn't UTF-8"
+K5="$TMP/kb5"; mkdir -p "$K5" "$KO/multi"
+printf -- '---\ntitle: Multi\ndate: 2026-02-02\nquestion: Why <x> & y?\ntags: []\n---\nBody\n\n![pic](a&<b>.svg)\n' >"$K5/multi.md"
+printf -- '---\ntitle: Twice\n---\nBody\n' >"$K5/twice.md"
+printf -- 'no header, so the title comes from the file name\n' >"$K5/x-"$'\xff'".md"
+out="$(report --db "$FX" --out "$KO/multi/r.html" --kb-dir "$K5")"; rc=$?
+assert "A12: a non-UTF-8 file name: exit 0" test "$rc" -eq 0
+assert "A12: and all three pages" test "$(find "$KO/multi" -type f | wc -l)" -eq 3
+MH="$(cat "$KO/multi/kb.html")"
+assert_contains "A12: its id is kb-ax-782dff" "$MH" 'id="kb-ax-782dff"'
+assert_contains "A12: its link points there" "$MH" '<a href="#kb-ax-782dff">'
+assert_contains "A12: its path shows the byte as \\xff" "$MH" 'kb/x-\xff.md'
+assert_contains "A12: and its default title too" "$MH" '<h2 class="kb-title">x \xff</h2>'
+MULTI="$(kbitem "$KO/multi/kb.html" Multi)"
+assert_contains "A7: two or more problems: the plural badge" "$(kbitem "$KO/multi/kb.html" Twice)" '<span class="badge warn">2 problems</span>'
+assert "A7: two or more problems: each is a list item" test "$(grep -o '<li>[^<]*</li>' <<<"$(kbitem "$KO/multi/kb.html" Twice)" | wc -l)" -eq 2
+assert_contains "A12: the question in the list is escaped once" "$MULTI" 'Q: Why &lt;x&gt; &amp; y?'
+assert_contains "A12: the question in the pane is escaped once" "$MH" '<div class="kb-question">Why &lt;x&gt; &amp; y?</div>'
+assert_contains "A12: a problem is escaped once" "$MH" '<li>image a&amp;&lt;b&gt;.svg not found</li>'
+assert_not_contains "A12: nowhere double escaped" "$MH" '&amp;amp;'
+assert_not_contains "A12: nor &amp;lt;" "$MH" '&amp;lt;'
 
 echo "-- the KB page: --kb-dir beats the env"
 mkdir -p "$KO/prec"

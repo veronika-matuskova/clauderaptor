@@ -553,6 +553,8 @@ eq "A1: with neither, <main checkout>/kb" "$(env -u CLAUDERAPTOR_KB_DIR python3 
   "$(dirname "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)")/kb"
 mkdir -p "$TMP/nogit"; cp "$KB" "$TMP/nogit/kb.py"
 eq "A1: git fails (no repo): None" "$(env -u CLAUDERAPTOR_KB_DIR GIT_CEILING_DIRECTORIES="$TMP" python3 -I -B "$TMP/drv3.py" "$TMP/nogit/kb.py" dir "")" "None"
+mkdir -p "$TMP/nopath"
+eq "A1: git can't be run (no git on PATH): None, no exception" "$(env -u CLAUDERAPTOR_KB_DIR PATH="$TMP/nopath" "$(command -v python3)" -I -B "$TMP/drv3.py" "$KB" dir "")" "None"
 eq "A1: it does not check that the folder exists" "$(fd "$TMP/does/not/exist")" "$TMP/does/not/exist"
 ai() { python3 -I -B "$TMP/drv3.py" "$KB" id "$1"; }
 eq "A2: a plain slug" "$(ai newer)" "kb-a-newer"

@@ -505,6 +505,7 @@ assert_not_contains "a string ended by a newline hides no rule: no body" "$v" "b
 assert_not_contains "a string ended by a newline: no rule text leaks" "$v" "background"
 v="$(sv "$W<style>.ok {fill: blue} x[t=\"$NL]{}${NL}body{background:red}${NL}x[t=\"]{fill:red}</style>$E")"
 assert_not_contains "a rule hidden after a newline in a string is not output" "$v" "body"
+assert_not_contains "a newline in a string drops the whole style" "$v" ".ok"
 v="$(sv "$W<style>x[t=\"}\"] {fill: red} .ok {fill: blue}</style>$E")"
 assert_not_contains "a selector with a brace is dropped" "$v" "x[t"
 assert_contains "the rule after the brace selector is kept" "$v" "#kb_a_1 .ok {fill: blue}"

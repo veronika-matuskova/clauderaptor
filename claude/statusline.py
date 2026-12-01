@@ -1,6 +1,53 @@
 #!/usr/bin/env python3
 """Claude Code statusline."""
-import json, math, os, subprocess, sys, time
+import datetime, json, math, os, re, subprocess, sys, time
+
+RED = '1;38;2;206;73;73'
+STALE_HOURS = 72
+
+def sync_state():
+    """The tasks sync's one-line status file (written by scripts/tasks-sync.sh) as (kind, text), or None.
+    kind is 'failed' (text: the file's line) or 'stale' (text: the time of the last good run); None for a
+    recent good run, a missing file, or one that can't be read or parsed."""
+    try:
+        base = os.environ.get('XDG_STATE_HOME') or os.path.join(os.path.expanduser('~'), '.local', 'state')
+        with open(os.path.join(base, 'clauderaptor-tasks', 'sync-status')) as fh:
+            line = fh.readline().rstrip('\n')
+        if line.startswith('failed '):
+            return ('failed', line)
+        if line.startswith('ok '):
+            t = datetime.datetime.fromisoformat(line[3:])
+            if t.tzinfo is not None and (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() > STALE_HOURS * 3600:
+                return ('stale', line[3:])
+    except Exception:
+        pass
+    return None
+
+def sync_warning():
+    """The status line's warning text, or ''."""
+    st = sync_state()
+    return '' if st is None else f"tasks sync {st[0]}"
+
+def session_message():
+    """The session-start message for the user, or ''."""
+    st = sync_state()
+    if st is None:
+        return ''
+    if st[0] == 'stale':
+        return f"tasks sync stale: last ok {st[1][:16]}"
+    m = re.match(r'failed (\d{4}-\d\d-\d\dT\d\d:\d\d)\S*: (.*)', st[1])
+    return f"tasks sync failed {m.group(1)}: {m.group(2)}" if m else f"tasks sync {st[1]}"
+
+if '--session-start' in sys.argv[1:]:
+    # A SessionStart hook: stdin is ignored, and only a JSON systemMessage is printed (plain stdout would go
+    # to Claude's context). Never fails.
+    try:
+        msg = session_message()
+        if msg:
+            sys.stdout.write(json.dumps({'systemMessage': msg}) + '\n')
+    except Exception:
+        pass
+    sys.exit(0)
 
 RAW = sys.stdin.read()
 try:
@@ -98,7 +145,7 @@ cwd = f('workspace.current_dir'); home = os.path.expanduser('~')
 emit('', '~' + cwd[len(home):] if home and cwd.startswith(home) else cwd)
 emit('', ' | '); emit('', git('rev-parse', '--abbrev-ref', 'HEAD') or f('workspace.git_worktree'))
 emit('', ' | ')
-emit('1;38;2;206;73;73', '✗') if git('status', '--porcelain') else emit('1;38;2;37;153;56', '✓')
+emit(RED, '✗') if git('status', '--porcelain') else emit('1;38;2;37;153;56', '✓')
 out.append('\n')
 
 # Line 3: rate limits as "label left% - time until reset"
@@ -118,5 +165,8 @@ def limit(label, key):
     return f"{label} \x1b[{color}m{left}%\x1b[0m" + (f" - {reset}" if reset else '')
 
 out.append(limit('7d:', 'seven_day') + ' | ' + limit('5h:', 'five_hour'))
+warning = sync_warning()
+if warning:
+    emit('', ' | '); emit(RED, warning)
 
 sys.stdout.write(''.join(out))

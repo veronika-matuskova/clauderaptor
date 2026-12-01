@@ -7,7 +7,7 @@
 #   scripts/tasks-sync.sh --install [<dir>]   write and enable the user units clauderaptor-tasks-sync.service
 #                                             and .timer (daily, catches up after the machine was off) in
 #                                             ${XDG_CONFIG_HOME:-~/.config}/systemd/user/; safe to re-run
-#   scripts/tasks-sync.sh --uninstall         disable the timer and remove both unit files
+#   scripts/tasks-sync.sh --uninstall         disable the timer, remove both unit files and the status file
 #   scripts/tasks-sync.sh -h | --help         this text
 #
 # <dir> defaults to the private/ folder of the checkout this script is in: the private repo, with tasks/ and kb/
@@ -17,6 +17,10 @@
 # Output: "tasks-sync: committed <n> file(s) as sync: <date>" or "nothing to commit", then
 # "pushed <k> commit(s) to <upstream>" or "nothing to push". A failure prints one "tasks-sync: <reason>" line
 # on stderr; run by the timer, it shows in: journalctl --user -u clauderaptor-tasks-sync.
+# Status file: each sync run replaces ${XDG_STATE_HOME:-~/.local/state}/clauderaptor-tasks/sync-status with one
+# line: "ok <time>" or "failed <time>: <reason>". claude/statusline.py shows a red "tasks sync failed" (until a
+# run succeeds) or "tasks sync stale" (last good run over 72 hours ago) at the end of line 3, and a new Claude
+# Code session shows a one-line warning with the reason (the SessionStart hook, added by scripts/setup/install.sh).
 # Exit codes: 0 success, 1 failure, 2 unknown argument.
 # Setup and troubleshooting: README.md, "Back up tasks/ and kb/ to a private repo".
 set -uo pipefail
@@ -25,7 +29,17 @@ SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 SELF_DIR="$(dirname "$SELF")"
 UNIT=clauderaptor-tasks-sync
 
-die() { echo "tasks-sync: $*" >&2; exit 1; }
+STATUS_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/clauderaptor-tasks/sync-status"
+# write_status <line>: replaces the status file (a sync run only); if it can't, says so and goes on
+write_status() {
+  { mkdir -p "$(dirname "$STATUS_FILE")" && printf '%s\n' "$1" > "$STATUS_FILE"; } 2>/dev/null ||
+    echo "tasks-sync: cannot write $STATUS_FILE" >&2
+}
+die() {
+  echo "tasks-sync: $*" >&2
+  if [ "${mode:-}" = run ]; then write_status "failed $(date -Iseconds): $*"; fi
+  exit 1
+}
 oneline() { local s="${1//$'\n'/ }"; echo "${s%"${s##*[![:space:]]}"}"; }
 
 mode=run dir="" have_dir=0
@@ -142,6 +156,7 @@ UNITEOF
 }
 
 do_uninstall() {
+  if [ -e "$STATUS_FILE" ]; then rm -f "$STATUS_FILE" && echo "removed: $STATUS_FILE"; fi
   if [ ! -e "$SERVICE" ] && [ ! -e "$TIMER" ]; then echo "not installed"; return; fi
   # disable --now on a unit file that is gone fails in systemd
   if [ -e "$TIMER" ]; then sysctl_user disable --now "$UNIT.timer"; fi
@@ -153,7 +168,7 @@ do_uninstall() {
 }
 
 case "$mode" in
-  run) do_sync ;;
+  run) do_sync; write_status "ok $(date -Iseconds)" ;;
   install) do_install ;;
   uninstall) do_uninstall ;;
 esac

@@ -3,7 +3,9 @@
 # and builds ~/.claude/settings.json from claude/settings.json (shared, committed)
 # merged with claude/settings.local.json (this machine only, gitignored): dicts merge,
 # lists combine (as Claude Code combines them across its settings files), other values: local wins.
-# Keys of the old settings.json that the repo doesn't set (e.g. another tool's hooks) are kept.
+# Keys of the old settings.json that the repo doesn't set (e.g. another tool's hooks) are kept. So are the old
+# entries of a hooks.<event> list the repo also sets (another tool's hook on the same event), after the repo's
+# own; every other list belongs to the repo.
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")/../.." && pwd)/claude"
 DEST="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
@@ -54,7 +56,7 @@ def merge(a, b):
     return a
 
 def keep(out, old, path=""):
-    """Copies into out every key of old that out doesn't set; returns their dotted paths."""
+    """Copies into out every key of old that out doesn't set (and a hook event's entries it lacks); returns their dotted paths."""
     kept = []
     for k, v in old.items():
         if k not in out:
@@ -62,6 +64,12 @@ def keep(out, old, path=""):
             kept.append(path + k)
         elif isinstance(out[k], dict) and isinstance(v, dict):
             kept += keep(out[k], v, path + k + ".")
+        elif path == "hooks." and isinstance(out[k], list) and isinstance(v, list):
+            have = {json.dumps(x, sort_keys=True) for x in out[k]}
+            extra = uniq([x for x in v if json.dumps(x, sort_keys=True) not in have])
+            if extra:
+                out[k] = out[k] + extra
+                kept.append(path + k)
     return kept
 
 out = {}

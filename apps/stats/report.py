@@ -6,7 +6,7 @@
 --db defaults to stats.py's db ($CLAUDERAPTOR_STATS_DIR/stats.db, else
 ${XDG_STATE_HOME:-~/.local/state}/clauderaptor-stats/stats.db), --out to report.html next to it. PAGES lists the
 pages: the first, Queue now, goes to --out; every other one to its file next to --out (Queue stats:
-queue-stats.html, KB: kb.html; an --out of such a name is refused, exit 2). The Knowledge / KB page lists the articles
+queue-stats.html, Tasks: tasks.html, KB: kb.html; an --out of such a name is refused, exit 2). The Knowledge / KB page lists the articles
 of kb.py's folder (--kb-dir, else $CLAUDERAPTOR_KB_DIR, else the main checkout's kb/) with a reading pane; with no
 usable folder it shows one line, never an error. Each page is self-contained (inline CSS and SVG, the
 logo and icon inlined as data: PNGs, no script, no fonts; the only links go to the pages and their sections), so
@@ -94,6 +94,10 @@ _kb_spec = importlib.util.spec_from_file_location("clauderaptor_kb", os.path.joi
     os.path.realpath(__file__)), "kb.py"))
 kb = importlib.util.module_from_spec(_kb_spec)
 _kb_spec.loader.exec_module(kb)
+_tasks_spec = importlib.util.spec_from_file_location("clauderaptor_tasks", os.path.join(os.path.dirname(
+    os.path.realpath(__file__)), "tasks.py"))
+tasks = importlib.util.module_from_spec(_tasks_spec)
+_tasks_spec.loader.exec_module(tasks)
 
 MIN_N = 5  # below this many, a share is "not enough data"
 WEEKS_FOR_TRENDS = 4
@@ -419,9 +423,11 @@ class Section(str):
     """A section's HTML, with its title and id, so the sidebar lists a page's sections from the sections themselves."""
 
 
-def section(title, body, sid):
-    s = Section('<section id="%s"%s><details open><summary><h2>%s</h2></summary>%s</details></section>'
-                % (e(sid), ' class="wide"' if sid in WIDE else "", e(title), body))
+def section(title, body, sid, wide=False, closed=False, head=""):
+    """A card. wide: spans both columns (also every id in WIDE); closed: starts folded; head: HTML after the title."""
+    s = Section('<section id="%s"%s><details%s><summary><h2>%s</h2>%s</summary>%s</details></section>'
+                % (e(sid), ' class="wide"' if wide or sid in WIDE else "", "" if closed else " open", e(title), head,
+                   body))
     s.title, s.sid = title, sid
     return s
 
@@ -1072,7 +1078,9 @@ ICON_REFRESH = svg(15, '<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 
 ICON_NOW = svg(16, '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', "ico")
 ICON_STATS = svg(16, '<path d="M3 3v18h18"/><path d="M8 17v-5"/><path d="M13 17V8"/><path d="M18 17v-9"/>', "ico")
 ICON_PAGE = svg(16, '<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/>', "ico")
-PAGE_ICONS = {"queue-now": ICON_NOW, "queue-stats": ICON_STATS}  # by Page.id; any other page gets ICON_PAGE
+ICON_TASKS = svg(16, '<path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
+                 "ico")
+PAGE_ICONS = {"queue-now": ICON_NOW, "queue-stats": ICON_STATS, "tasks": ICON_TASKS}  # by Page.id; any other page gets ICON_PAGE
 
 
 CSS = """
@@ -1221,6 +1229,14 @@ color:var(--warn)}
 @media (prefers-reduced-motion:reduce){.dot{animation:none}}
 .decide{display:inline-block;padding:0 9px;border:1px solid color-mix(in srgb,var(--series-2) 40%,transparent);border-radius:999px;
 background:color-mix(in srgb,var(--series-2) 12%,var(--surface-1));color:var(--warn);font-size:12px;font-weight:500;line-height:20px}
+.task-head{display:flex;align-items:center;gap:8px;margin-left:auto}
+.tasks{list-style:none;margin:0;padding:0}.tasks .tasks{margin:6px 0 0 18px}
+.task{padding:8px 0;border-bottom:1px solid var(--grid);overflow-wrap:anywhere}.task:last-child{border-bottom:0}
+.task-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.task-num{font-size:12px;font-variant-numeric:tabular-nums;color:var(--text-secondary)}
+.task-title{font-weight:600;color:var(--text-primary)}
+.task-kids{font-size:12px;color:var(--text-secondary)}
+.task-desc{margin:4px 0 0;font-size:13px;color:var(--text-secondary)}
 #kb-count{margin:0 0 12px;color:var(--text-secondary)}
 #kb-list{list-style:none;margin:0;padding:0;border:1px solid var(--border);border-radius:8px;background:var(--surface-1)}
 .kb-item{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:9px 12px;border-bottom:1px solid var(--grid);overflow-wrap:anywhere}
@@ -1330,6 +1346,84 @@ def p_kb(db, dbpath, kb_dir=None):
                        "".join(kb_article(a) for a in articles)), "kb")]
 
 
+def task_list(stories):
+    """A list of stories: in progress first, then the other open ones (stored order), the done ones last in a closed
+    <details>. "" for no stories."""
+    open_ = [s for s in stories if not tasks.is_done(s)]
+    ordered = ([s for s in open_ if s["status"] == "in progress"] + [s for s in open_ if s["status"] != "in progress"])
+    done = [s for s in stories if tasks.is_done(s)]
+    out = '<ul class="tasks">%s</ul>' % "".join(task_item(s) for s in ordered) if ordered else ""
+    if done:
+        out += ('<details class="task-done"><summary>Show done (%d)</summary><ul class="tasks">%s</ul></details>'
+                % (len(done), "".join(task_item(s) for s in done)))
+    return out
+
+
+def task_item(st):
+    subs = st.get("stories") or []
+    bits = ['<span class="task-num">%s</span>' % e(st["number"]) if st.get("number") else "",
+            '<span class="task-title">%s</span>' % e(st["title"]),
+            '<span class="badge%s">%s</span>' % (" run" if st["status"] == "in progress" else "", e(st["status"]))]
+    if subs:
+        bits.append('<span class="task-kids">%d/%d done</span>' % (sum(tasks.is_done(x) for x in subs), len(subs)))
+    desc = '<p class="task-desc">%s</p>' % e(st["description"]) if st.get("description") else ""
+    fold = '<details class="task-subs"><summary>Sub-stories</summary>%s</details>' % task_list(subs) if subs else ""
+    return '<li class="task"><div class="task-row">%s</div>%s%s</li>' % ("".join(bits), desc, fold)
+
+
+def epic_section(epic, tasks_dir, sid):
+    """One epic of the task store ({"name", "stories"}; stories [] for a folder only) as a wide section."""
+    stories = epic["stories"]
+    if not stories:
+        return section(epic["name"], '<p class="empty">no story list yet</p>', sid, wide=True)
+    n_done = sum(tasks.is_done(s) for s in stories)
+    all_done = n_done == len(stories)
+    head = ('<span class="badge">done</span>' if all_done else
+            '<span class="task-head">%d open · %d done</span>' % (len(stories) - n_done, n_done))
+    return section(epic["name"], task_list(stories), sid, wide=True, closed=all_done, head=head)
+
+
+def p_tasks(db, dbpath):
+    notes, epics = [], []
+    store = tasks.default_db()
+    if not os.path.exists(store):
+        notes.append("no task store yet at %s: start one with tasks.py add-epic &lt;name&gt;, or restore tasks.json "
+                     "with tasks.py import" % e(store))
+    else:
+        try:
+            epics = tasks.load(store)
+        except sqlite3.Error as err:
+            notes.append("can't read the task store %s: %s" % (e(store), e(err)))
+        else:
+            if not epics:
+                notes.append("no epics yet: add one with tasks.py add-epic &lt;name&gt;")
+    folder, folders = None, []
+    try:
+        folder = tasks.find_tasks_dir()
+    except tasks.Die as err:
+        notes.append(e(err))
+    if folder:
+        try:
+            names = {ep["name"] for ep in epics}
+            folders = sorted(n for n in os.listdir(folder) if not n.startswith(".") and n not in names
+                             and os.path.isdir(os.path.join(folder, n)))
+        except OSError as err:
+            notes.append("can't read the tasks folder %s: %s" % (e(folder), e(err.strerror or err)))
+    secs = []
+    if notes:
+        secs.append(section("Task store", "".join('<p class="empty">%s</p>' % n for n in notes), "task-store"))
+    seen = set()
+    for ep in epics + [{"name": n, "stories": []} for n in folders]:
+        base = "epic-" + (slug(ep["name"]) or "untitled")
+        sid, i = base, 1
+        while sid in seen:
+            i += 1
+            sid = "%s-%d" % (base, i)
+        seen.add(sid)
+        secs.append(epic_section(ep, folder, sid))
+    return secs
+
+
 STATS_INTRO = ('<h1>clauderaptor: how the PR queue is doing</h1><p class="sub">A round is one run of a branch through '
                'the queue. Shares show their n; below %d they say "not enough data".</p>' % MIN_N)
 # The pages, in sidebar order. The first is written to --out and served at /; every other one is written to its
@@ -1337,6 +1431,7 @@ STATS_INTRO = ('<h1>clauderaptor: how the PR queue is doing</h1><p class="sub">A
 PAGES = (
     Page("queue-now", "Queue now", "PR queue", None, p_queue_now),
     Page("queue-stats", "Queue stats", "PR queue", "queue-stats.html", p_queue_stats, STATS_INTRO),
+    Page("tasks", "Tasks", "Work", "tasks.html", p_tasks),
     Page("kb", "KB", "Knowledge", "kb.html", p_kb),
 )
 APP = "clauderaptor stats"
@@ -1500,7 +1595,7 @@ SCRIPT = """(function () {
 
 
 # A link to a page (and to another page's section) in the sidebar: served_page points it at the server.
-PAGE_LINK = re.compile(r'<a href="[^"#]*(#[a-z-]+)?" data-page="([a-z-]+)"')
+PAGE_LINK = re.compile(r'<a href="[^"#]*(#[a-z0-9-]+)?" data-page="([a-z-]+)"')
 
 
 def served_link(m, token):

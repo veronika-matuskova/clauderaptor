@@ -1797,7 +1797,7 @@ KO="$TMP/o/kb"; mkdir -p "$KO"
 out="$(report --db "$FX" --out "$KO/r.html")"; rc=$?
 KH="$KO/kb.html"
 assert "A3: exits 0" test "$rc" -eq 0
-assert "A3: three html files, the two from before and kb.html, no temp file" test "$(cd "$KO" && ls | sort | tr '\n' ' ')" = "kb.html queue-stats.html r.html "
+assert "A3: three html files, the two from before and kb.html, no temp file" test "$(find "$KO" -maxdepth 1 -type f -printf '%f\n' | sort | tr '\n' ' ')" = "kb.html queue-stats.html r.html "
 assert "A3: each 0600" test "$(stat -c %a "$KO/r.html" "$KO/queue-stats.html" "$KH" | sort -u | tr '\n' ' ')" = "600 "
 out="$(report --db "$FX" --out "$TMP/o/named/kb.html")"; rc=$?
 assert "A3: --out named kb.html exits 2" test "$rc" -eq 2
@@ -1876,11 +1876,11 @@ EMP="$TMP/kbempty"; mkdir -p "$EMP"
 for c in none empty; do mkdir -p "$KO/$c"; done
 out="$(report --db "$FX" --out "$KO/none/r.html" --kb-dir "$TMP/none")"; rc=$?
 assert "A10: a missing folder: exit 0" test "$rc" -eq 0
-assert "A10: and all three pages" test "$(ls "$KO/none" | wc -l)" -eq 3
+assert "A10: and all three pages" test "$(find "$KO/none" -type f | wc -l)" -eq 3
 assert_contains "A10: the one line" "$(text "$KO/none/kb.html")" "No KB folder at $TMP/none: give --kb-dir or set CLAUDERAPTOR_KB_DIR."
 out="$(report --db "$FX" --out "$KO/empty/r.html" --kb-dir "$EMP")"; rc=$?
 assert "A10: an empty folder: exit 0" test "$rc" -eq 0
-assert "A10: and all three pages" test "$(ls "$KO/empty" | wc -l)" -eq 3
+assert "A10: and all three pages" test "$(find "$KO/empty" -type f | wc -l)" -eq 3
 assert_contains "A10: the one line" "$(text "$KO/empty/kb.html")" "No articles in $EMP yet."
 assert_not_contains "A10: no count, list or pane when empty" "$(cat "$KO/empty/kb.html")" 'id="kb-count"'
 # no git: a copy of the scripts in a folder outside any repo, no option, no env: the folder can't be found

@@ -12,6 +12,9 @@ export TZ=UTC PR_QUEUE_DIR="$TMP/state" XDG_STATE_HOME="$TMP/xdg"
 unset REVIEW_DIR STATS_EVENTS_FILE CLAUDERAPTOR_STATS_DIR CLAUDERAPTOR_WINDOWS_USER
 # Never the real ~/.claude: the ingest reads transcripts from --projects, and $HOME is in the temp dir.
 export HOME="$TMP/home"; unset CLAUDE_CONFIG_DIR
+# The KB page reads this folder (made-up articles), never the user's private kb/ that git finds through the checkout.
+export CLAUDERAPTOR_KB_DIR="$TMP/kbfx"; mkdir -p "$CLAUDERAPTOR_KB_DIR"
+printf -- '---\ntitle: Served one\ndate: 2026-11-01\nquestion: Is it served?\ntags: [s]\n---\nBody.\n' >"$CLAUDERAPTOR_KB_DIR/served.md"
 export STATS_EDGE="$TMP/no-edge/msedge.exe" STATS_WINDOWS_USERS_DIR="$TMP/users"  # never the real Edge
 mkdir -p "$PR_QUEUE_DIR/reviews" "$HOME" "$TMP/projects/p" "$TMP/bin" "$TMP/users/alice/AppData/Local/Microsoft/Edge"
 # git, as the ingest runs it in the queue's checkouts: it waits while $HOLD is a fifo, until the test writes to it.
@@ -122,7 +125,7 @@ assert_contains "it is Queue now" "$R" '<title>Queue now · clauderaptor stats</
 # The sidebar's links on a served page point at the server, with its token.
 assert "pages A10: the served sidebar's page links carry the token" test \
   "$(grep -o '<nav.*</nav>' <<<"$R" | grep -o 'href="[^"]*"' | sed -E 's/#[a-z-]+"$/"/' | sort | uniq -c | tr -s ' ' | tr '\n' '|')" = \
-  " 1 href=\"/?t=$TOKEN\"| 10 href=\"/queue-stats.html?t=$TOKEN\"|"
+  " 1 href=\"/?t=$TOKEN\"| 1 href=\"/kb.html?t=$TOKEN\"| 10 href=\"/queue-stats.html?t=$TOKEN\"|"
 
 echo "-- the Queue stats page"
 R="$(req "$PORT" GET "/queue-stats.html?t=$TOKEN")"
@@ -141,8 +144,16 @@ assert_contains "pages A11: it is Queue stats" "$R" '<title>Queue stats · claud
 assert_contains "the page has the db's numbers" "$R" 'Merged branches</div><div class="tv">1<'
 assert "pages A10: its sidebar's page links carry the token" test \
   "$(grep -o '<nav.*</nav>' <<<"$R" | grep -o 'href="[^"]*"' | sed -E 's/^href="#[a-z-]+"$/#/' | sort | uniq -c | tr -s ' ' | tr '\n' '|')" = \
-  " 9 #| 1 href=\"/?t=$TOKEN\"| 1 href=\"/queue-stats.html?t=$TOKEN\"|"
+  " 9 #| 1 href=\"/?t=$TOKEN\"| 1 href=\"/kb.html?t=$TOKEN\"| 1 href=\"/queue-stats.html?t=$TOKEN\"|"
 assert "pages A12: no token: 403" test "$(code "$PORT" GET /queue-stats.html)" = 403
+echo "-- the KB page (request 33, part 3)"
+R="$(req "$PORT" GET "/kb.html?t=$TOKEN")"
+assert "A14: /kb.html with the token: 200" test "$(head -1 <<<"$R")" = 200
+assert_contains "A14: it is the KB page, with the article's title" "$R" 'data-kb-title="Served one"'
+assert "A14: with the nonce'd script" test "$(grep -c '<script nonce="' <<<"$R")" -eq 1
+assert "A14: /kb.html without a token: 403" test "$(code "$PORT" GET /kb.html)" = 403
+printf -- '---\ntitle: Added later\ndate: 2026-11-02\nquestion: Is it listed?\ntags: []\n---\nBody.\n' >"$CLAUDERAPTOR_KB_DIR/later.md"
+assert_not_contains "A14: before the refresh the new article is not there" "$(body "$PORT" GET "/kb.html?t=$TOKEN")" 'Added later'
 assert "pages A12: a wrong token: 403" test "$(code "$PORT" GET "/queue-stats.html?t=${TOKEN%?}x")" = 403
 assert "pages A12: an empty token: 403" test "$(code "$PORT" GET "/queue-stats.html?t=")" = 403
 assert "pages A12: another host: 403" test "$(code "$PORT" GET "/queue-stats.html?t=$TOKEN" "Host: evil.example:$PORT")" = 403
@@ -232,6 +243,7 @@ assert "and stays 0600" test "$(stat -c %a "$OUT")" = 600
 assert_not_contains "pages A14: the stats file has no script" "$(cat "$QS")" "<script"
 assert "pages A14: and stays 0600" test "$(stat -c %a "$QS")" = 600
 assert_contains "the ingest read --projects" "$(body "$PORT" GET "/queue-stats.html?t=$TOKEN")" '<tr><td>sessions</td><td class="num">1</td></tr>'
+assert_contains "A14: after the refresh, /kb.html lists the added article" "$(body "$PORT" GET "/kb.html?t=$TOKEN")" 'data-kb-title="Added later"'
 assert_contains "the page shows a failed refresh's error, and reloads only on ok" "$(body "$PORT" GET "/?t=$TOKEN")" \
   'if (r.ok && j.ok) { location.reload(); return; }
         say("Refresh failed: " + (j.error || "HTTP " + r.status));'

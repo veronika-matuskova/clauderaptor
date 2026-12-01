@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """The stats db as static, local HTML pages: what the PR queue is doing and how effective it is.
 
-  report.py [--db PATH] [--out PATH] [--open [--windows-user NAME]]
+  report.py [--db PATH] [--out PATH] [--kb-dir PATH] [--open [--windows-user NAME]]
 
 --db defaults to stats.py's db ($CLAUDERAPTOR_STATS_DIR/stats.db, else
 ${XDG_STATE_HOME:-~/.local/state}/clauderaptor-stats/stats.db), --out to report.html next to it. PAGES lists the
 pages: the first, Queue now, goes to --out; every other one to its file next to --out (Queue stats:
-queue-stats.html; an --out of that name is refused, exit 2). Each page is self-contained (inline CSS and SVG, the
+queue-stats.html, KB: kb.html; an --out of such a name is refused, exit 2). The Knowledge / KB page lists the articles
+of kb.py's folder (--kb-dir, else $CLAUDERAPTOR_KB_DIR, else the main checkout's kb/) with a reading pane; with no
+usable folder it shows one line, never an error. Each page is self-contained (inline CSS and SVG, the
 logo and icon inlined as data: PNGs, no script, no fonts; the only links go to the pages and their sections), so
 opening it makes no network requests. Every page has the same top bar (a breadcrumb "PR queue / <page>", and on the
 right Last ingested, the Theme picker and Refresh) and, on the left, the same sidebar (248px: the logo and the name
@@ -88,6 +90,10 @@ _spec = importlib.util.spec_from_file_location("clauderaptor_stats", os.path.joi
     os.path.realpath(__file__)), "stats.py"))
 stats = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(stats)
+_kb_spec = importlib.util.spec_from_file_location("clauderaptor_kb", os.path.join(os.path.dirname(
+    os.path.realpath(__file__)), "kb.py"))
+kb = importlib.util.module_from_spec(_kb_spec)
+_kb_spec.loader.exec_module(kb)
 
 MIN_N = 5  # below this many, a share is "not enough data"
 WEEKS_FOR_TRENDS = 4
@@ -406,7 +412,7 @@ def hints(m):
 
 # Sections that span both columns of the two-column layout (from a 1420px window: 1200px plus the sidebar); the
 # others sit in the two columns.
-WIDE = ("queue-now", "headline", "milestones", "tokens", "timeline", "repos")
+WIDE = ("queue-now", "headline", "milestones", "tokens", "timeline", "repos", "kb")
 
 
 class Section(str):
@@ -1151,8 +1157,9 @@ section>details:not([open])>summary::after{transform:rotate(-45deg)}
 section>details>summary h2{margin:0}
 #headline{background:none;border:0;box-shadow:none}
 #headline>details{padding:0}#headline>details>summary{margin:0;padding:0 0 12px}#headline>details>summary:hover{background:none}
+.kb-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
 @media (min-width:1420px){.sections{display:grid;grid-template-columns:1fr 1fr;column-gap:16px;row-gap:16px;
-align-items:start;margin:16px 0}.sections>section{margin:0;min-width:0}.wide{grid-column:1/-1}}
+align-items:start;margin:16px 0}.sections>section{margin:0;min-width:0}.wide{grid-column:1/-1}.kb-layout{grid-template-columns:minmax(260px,1fr) minmax(0,2fr)}}
 .sub,.empty,.legend{color:var(--text-secondary)}.empty{font-style:italic}
 .n{display:inline-flex;align-items:center;height:20px;padding:0 8px;margin-left:8px;border:1px solid var(--border);
 border-radius:999px;background:var(--tint);color:var(--text-secondary);font-size:12px;font-weight:500;vertical-align:1px}
@@ -1214,6 +1221,29 @@ color:var(--warn)}
 @media (prefers-reduced-motion:reduce){.dot{animation:none}}
 .decide{display:inline-block;padding:0 9px;border:1px solid color-mix(in srgb,var(--series-2) 40%,transparent);border-radius:999px;
 background:color-mix(in srgb,var(--series-2) 12%,var(--surface-1));color:var(--warn);font-size:12px;font-weight:500;line-height:20px}
+#kb-count{margin:0 0 12px;color:var(--text-secondary)}
+#kb-list{list-style:none;margin:0;padding:0;border:1px solid var(--border);border-radius:8px;background:var(--surface-1)}
+.kb-item{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:9px 12px;border-bottom:1px solid var(--grid);overflow-wrap:anywhere}
+.kb-item:last-child{border-bottom:0}
+.kb-item>a{font-weight:600;color:var(--text-primary);flex-basis:100%}
+.kb-item.kb-problem{border-left:3px solid color-mix(in srgb,var(--series-2) 60%,transparent)}
+.kb-date,.kb-path{font-size:12px;color:var(--text-secondary);font-variant-numeric:tabular-nums}
+.kb-q{flex-basis:100%;font-size:13px;color:var(--text-secondary)}
+.kb-tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border:1px solid var(--border);border-radius:999px;
+background:var(--tint);color:var(--text-secondary);font-size:12px}
+.kb-problems{flex-basis:100%;margin:2px 0 0;padding-left:18px;font-size:12px;color:var(--warn)}
+#kb-pane{min-width:0;border:1px solid var(--border);border-radius:8px;background:var(--surface-1);padding:14px 18px}
+.kb-article{display:none;overflow-wrap:anywhere}
+.kb-article:target{display:block}
+#kb-pane:not(:has(.kb-article:target)) .kb-article:first-child{display:block}
+.kb-title{margin:4px 0 8px}
+.kb-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-bottom:8px}
+.kb-question{margin:8px 0 12px;padding:8px 12px;border:1px solid var(--border);border-left:3px solid var(--accent,var(--series-1));
+border-radius:6px;background:var(--tint)}
+.kb-article pre{overflow-x:auto;padding:8px 12px;border-radius:6px;background:var(--tint)}
+.kb-article table{width:auto}
+.kb-figure{margin:12px 0}.kb-figure svg{display:block;max-width:100%;height:auto}
+.kb-figure figcaption{margin-top:4px;font-size:12px;color:var(--text-secondary)}
 @media (forced-colors:active){.s1,.s2,.s3{fill:CanvasText}nav a{color:LinkText}}
 """
 
@@ -1245,6 +1275,61 @@ def p_queue_stats(db, dbpath):
             s_repos(db), s_hints(m), s_data(db, dbpath)]
 
 
+def kb_meta(a):
+    """An article's date and tag chips (its fields are already escaped)."""
+    bits = ['<span class="kb-date">%s</span>' % a.date_shown] if a.date_shown else []
+    bits += ['<span class="kb-tag">%s</span>' % t for t in a.tags]
+    return bits
+
+
+def kb_problems(a):
+    if not a.problems:
+        return "", ""
+    n = len(a.problems)
+    return ('<span class="badge warn">%d problem%s</span>' % (n, "" if n == 1 else "s"),
+            '<ul class="kb-problems">%s</ul>' % "".join("<li>%s</li>" % pr for pr in a.problems))
+
+
+def kb_item(a):
+    badge, plist = kb_problems(a)
+    q = '<span class="kb-q">Q: %s</span>' % a.question if a.question else ""
+    return ('<li class="kb-item%s" data-kb-title="%s" data-kb-question="%s" data-kb-tags="%s"><a href="#%s">%s</a>%s%s%s%s</li>'
+            % (" kb-problem" if a.problems else "", a.title, a.question, ", ".join(a.tags), kb.article_id(a.slug),
+               a.title, "".join(kb_meta(a)), badge, q, plist))
+
+
+def kb_article(a):
+    _, plist = kb_problems(a)
+    q = '<div class="kb-question">%s</div>' % a.question if a.question else ""
+    return ('<article class="kb-article" id="%s"><span class="kb-path">%s</span><h2 class="kb-title">%s</h2>'
+            '<div class="kb-meta">%s</div>%s%s%s</article>'
+            % (kb.article_id(a.slug), a.path, a.title, "".join(kb_meta(a)), plist, q, a.html))
+
+
+def p_kb(db, dbpath, kb_dir=None):
+    folder = kb.find_kb_dir(kb_dir)
+    articles = None
+    if folder is None:
+        msg = "Can't find the KB folder: give --kb-dir or set CLAUDERAPTOR_KB_DIR."
+    elif not os.path.isdir(folder):
+        msg = "No KB folder at %s: give --kb-dir or set CLAUDERAPTOR_KB_DIR." % e(folder)
+    else:
+        try:
+            articles = kb.load_articles(folder)
+        except OSError as err:
+            msg = "Can't read the KB folder %s: %s." % (e(folder), e(err.strerror or err))
+        else:
+            msg = "No articles in %s yet." % e(folder)
+    if not articles:
+        return [section("Articles", '<p class="empty">%s</p>' % msg, "kb")]
+    n = len(articles)
+    return [section("Articles",
+                    '<p id="kb-count">%d article%s, newest first</p><div class="kb-layout"><ol id="kb-list">%s</ol>'
+                    '<div id="kb-pane">%s</div></div>'
+                    % (n, "" if n == 1 else "s", "".join(kb_item(a) for a in articles),
+                       "".join(kb_article(a) for a in articles)), "kb")]
+
+
 STATS_INTRO = ('<h1>clauderaptor: how the PR queue is doing</h1><p class="sub">A round is one run of a branch through '
                'the queue. Shares show their n; below %d they say "not enough data".</p>' % MIN_N)
 # The pages, in sidebar order. The first is written to --out and served at /; every other one is written to its
@@ -1252,6 +1337,7 @@ STATS_INTRO = ('<h1>clauderaptor: how the PR queue is doing</h1><p class="sub">A
 PAGES = (
     Page("queue-now", "Queue now", "PR queue", None, p_queue_now),
     Page("queue-stats", "Queue stats", "PR queue", "queue-stats.html", p_queue_stats, STATS_INTRO),
+    Page("kb", "KB", "Knowledge", "kb.html", p_kb),
 )
 APP = "clauderaptor stats"
 
@@ -1297,10 +1383,10 @@ def sidebar(built, current, first_file):
     return "".join(out)
 
 
-def render_pages(dbpath, out):
+def render_pages(dbpath, out, kb_dir=None):
     """{path: html} of every page in PAGES: the first at out, the others next to it."""
     db = Db(dbpath)
-    built = [(p, p.render(db, dbpath)) for p in PAGES]
+    built = [(p, p.render(db, dbpath, kb_dir) if p.id == "kb" else p.render(db, dbpath)) for p in PAGES]
     first_file = urllib.parse.quote(os.path.basename(out))
     # Refresh and the theme picker stay hidden in the file (no script there); the served page's script shows them.
     tools = ('<div class="tools"><span class="sub">Last ingested: %s.</span><span class="sub" id="refresh-note">%s</span>'
@@ -1551,6 +1637,8 @@ def main(argv):
     ap.add_argument("--db", default=None, help="the stats db (default: %s)" % stats.default_db())
     ap.add_argument("--out", default=None, help="the first page's HTML file (default: report.html next to the "
                     "default db); the other pages go next to it")
+    ap.add_argument("--kb-dir", default=None, help="the KB articles' folder (default: $CLAUDERAPTOR_KB_DIR, else the "
+                    "main checkout's kb/)")
     ap.add_argument("--open", action="store_true", help="then open it in an Edge app window (WSL)")
     ap.add_argument("--windows-user", default=os.environ.get("CLAUDERAPTOR_WINDOWS_USER") or None,
                     help="the Windows user whose Edge profile folder to use, when several have one")
@@ -1564,7 +1652,7 @@ def main(argv):
     if not os.path.isfile(dbpath):
         die("no stats db at %s: run apps/stats/stats.py ingest first" % dbpath)
     refuse_work_tree(out)
-    for path, text in render_pages(dbpath, out).items():
+    for path, text in render_pages(dbpath, out, a.kb_dir).items():
         write_atomic(path, text)
     if a.open:
         open_in_edge(out, a.windows_user)

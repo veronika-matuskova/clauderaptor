@@ -10,6 +10,11 @@ Stdlib only, no CLI, nothing from the network. Other code imports it with import
                            the HTML of a Markdown text (the subset below). With a kb_dir, an SVG image is inlined
                            (see below); scope is the prefix of the figure ids (`<scope>_<n>`), and problems, when it
                            is a list, gets the image problems appended.
+  find_kb_dir(option=None) the KB folder: the option, else $CLAUDERAPTOR_KB_DIR, else `<main checkout>/kb` (through
+                           git's common dir, like tasks.find_tasks_dir); None when git fails. It never raises and
+                           does not check that the folder exists.
+  article_id(slug)         the HTML id of an article's reading pane entry: `kb-a-<slug>` for a slug of only
+                           A-Za-z0-9-, else `kb-ax-<hex of the slug's UTF-8>`; the slug is the Article's (escaped) field.
   inline_svg(path, scope)  the cleaned `<svg>...</svg>` of an SVG file; raises OSError when the file cannot be
                            read and ValueError when it is not a valid SVG.
 
@@ -51,6 +56,7 @@ import datetime
 import html
 import os
 import re
+import subprocess
 import xml.etree.ElementTree as ET
 from collections import namedtuple
 
@@ -201,13 +207,15 @@ def _parse_article(slug, raw, kb_dir=None):
                 tags = _flow_items(raw_tags[1:-1])
             else:
                 problems.append("tags is not a list")
+    # a file name that isn't UTF-8 keeps its surrogate escapes in the slug (for the id); the text shown has them as \xNN
+    shown = slug.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
     if not title:
-        title = slug.replace("-", " ")
+        title = shown.replace("-", " ")
     if re.fullmatch(r"[A-Za-z0-9-]+", slug):
         scope = "kb_" + slug
     else:
         scope = "kbx_" + slug.encode("utf-8", "surrogateescape").hex()
-    return Article(esc(slug), esc("kb/%s.md" % slug), esc(title), date, date_shown, esc(question),
+    return Article(esc(slug), esc("kb/%s.md" % shown), esc(title), date, date_shown, esc(question),
                    [esc(t) for t in tags], render_markdown(body, kb_dir, scope, problems), problems)
 
 
@@ -227,6 +235,29 @@ def load_articles(kb_dir):
     articles.sort(key=lambda a: a.date, reverse=True)
     # the articles without a date have "" and so are last; the reverse sort keeps their order by slug
     return articles
+
+
+def find_kb_dir(option=None):
+    path = option or os.environ.get("CLAUDERAPTOR_KB_DIR")
+    if path:
+        return path
+    here = os.path.dirname(os.path.realpath(__file__))
+    try:
+        r = subprocess.run(["git", "-C", here, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                           capture_output=True, text=True)
+    except OSError:
+        return None
+    if r.returncode != 0 or not r.stdout.strip():
+        return None
+    return os.path.join(os.path.dirname(r.stdout.strip()), "kb")
+
+
+def article_id(slug):
+    """The id of an article's element on the KB page, from its slug (the Article's field, so already escaped)."""
+    plain = html.unescape(slug)
+    if re.fullmatch(r"[A-Za-z0-9-]+", plain):
+        return "kb-a-" + plain
+    return "kb-ax-" + plain.encode("utf-8", "surrogateescape").hex()
 
 
 # ---- SVG ----

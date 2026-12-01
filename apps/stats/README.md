@@ -46,7 +46,7 @@ The app is a set of pages in a shadcn-like look. Each has the same top bar and t
 shows a breadcrumb, "PR queue / <page>", and on the right the last ingest, the **Theme** picker and **Refresh**. The
 sidebar (248px, on the left) starts with the logo and the name "clauderaptor stats", then lists the categories and
 their pages, so far "PR queue" with **Queue now** (`report.html`) and **Queue stats** (`queue-stats.html`, next to
-it), and under each page the links to its sections (Queue now has only one, so none). Categories and pages can be
+it), and "Knowledge" with **KB** (`kb.html`, next to it, see KB below), and under each page the links to its sections (Queue now has only one, so none). Categories and pages can be
 folded (a page with sections by its chevron); the served pages remember what is folded while the window is open.
 Each section is a card that can be collapsed by clicking its heading, and the served page remembers collapsed
 sections across Refresh (the plain file starts with all open).
@@ -57,6 +57,27 @@ render larger than in one column (722px); tables use the section's full width. T
 switches between Default (light or dark, as the system is set) and Iris (skydeck's palette, MIT), which is dark only;
 the served page keeps the choice in a cookie on 127.0.0.1, so it survives Refresh and a new `raptor-stats` run (which
 gets a new port).
+
+## KB
+
+The **KB** page (category Knowledge, `kb.html`) lists the knowledge-base articles, newest first, with a reading pane on
+the same page. The first article shows at first; clicking another in the list shows that one, without a script
+(`:target` in CSS), and the address (`kb.html#kb-a-<slug>`) keeps it across a reload.
+
+- Where the articles live: one file per article, `kb/<slug>.md` (the private repo's `kb/`, reached through the
+  `kb` link in the main checkout). The page is private like the stats: `kb.html` is in `.gitignore` and the
+  pre-commit hook refuses it.
+- The header: a `---` first line, then `title`, `date` (YYYY-MM-DD), `question` and `tags` (`[a, b]` or a `- a` list),
+  and a closing `---`. An article with a broken header is still listed, marked with a "problem" badge and the
+  problems found (no header, no date, ...).
+- Diagrams: an image line `![caption](name.svg)` whose file sits next to the article is inlined as a cleaned SVG
+  (no script, no links); a missing or invalid file shows the caption and is listed as a problem.
+- How the folder is found: `report.py --kb-dir PATH`, else `$CLAUDERAPTOR_KB_DIR`, else `kb/` of the main checkout
+  (git's common dir, so also from a worktree). `serve.py` runs `report.py` without `--kb-dir`, so the served app
+  uses the variable or the default.
+- Empty page: never an error and every other page is still written. The section then holds one line: `Can't find
+  the KB folder: give --kb-dir or set CLAUDERAPTOR_KB_DIR.` (no git), `No KB folder at <path>: ...` (missing),
+  `No articles in <path> yet.` (empty) or `Can't read the KB folder <path>: <reason>.` (an unreadable file).
 
 ## Queue now
 

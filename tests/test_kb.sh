@@ -22,6 +22,8 @@ elif cmd == "rendp":  # rendp <kb_dir> <scope>: the problems
     print(json.dumps(p))
 elif cmd == "svg":  # svg <path> <scope>
     print(kb.inline_svg(sys.argv[3], sys.argv[4]))
+elif cmd == "finddir":  # finddir: find_kb_dir() with no option
+    print(kb.find_kb_dir())
 elif cmd == "slugs":
     print(",".join(a.slug for a in kb.load_articles(sys.argv[3])))
 else:  # get <dir> <slug> <field>
@@ -569,5 +571,10 @@ for t in find_kb_dir article_id kb-ax- inline_svg kb-figure "image <name> not fo
 
 echo "-- repo rules (A11)"
 assert "no real article names in tests or apps" test -z "$(grep -rIil "lang""graph" "$ROOT/tests" "$ROOT/apps")"
+
+echo "-- find_kb_dir: an empty env falls back to the main checkout's kb/"
+MAINKB="$(dirname "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)")/kb"
+eq "an empty CLAUDERAPTOR_KB_DIR: <main checkout>/kb" "$(CLAUDERAPTOR_KB_DIR="" python3 -I -B "$TMP/drv.py" "$KB" finddir)" "$MAINKB"
+eq "a set CLAUDERAPTOR_KB_DIR wins" "$(CLAUDERAPTOR_KB_DIR=/some/dir python3 -I -B "$TMP/drv.py" "$KB" finddir)" "/some/dir"
 
 finish

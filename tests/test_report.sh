@@ -1871,6 +1871,17 @@ s = sys.argv[1]
 want = ["kb/newer.md", "<h2 class=\"kb-title\">Alpha &amp; &lt;Beta&gt;</h2>", "<span class=\"kb-tag\">x</span>", "<div class=\"kb-question\">", "<figure id=\"kb_newer_1\" class=\"kb-figure\"><svg"]
 pos = [s.find(w) for w in want]
 sys.exit(0 if all(p >= 0 for p in pos) and pos == sorted(pos) else 1)' "$NA"
+OA="$(python3 -I -B -c 'import re, sys
+print(re.search(r"<article class=\"kb-article\" id=\"kb-a-older\">.*?</article>", open(sys.argv[1]).read(), flags=re.S).group(0))' "$KH")"
+LA="$(python3 -I -B -c 'import re, sys
+print(re.search(r"<article class=\"kb-article\" id=\"kb-a-lost\">.*?</article>", open(sys.argv[1]).read(), flags=re.S).group(0))' "$KH")"
+assert_contains "A9: older's article holds its own body" "$OA" 'Body of older.'
+assert_not_contains "A9: and not newer's" "$OA" 'Body of newer.'
+assert_contains "A9: newer's article shows its date" "$NA" '<span class="kb-date">20. 11. 2026</span>'
+assert "A9: lost's article lists its problems before the question" python3 -I -B -c 'import sys
+s = sys.argv[1]
+p, q = s.find("<ul class=\"kb-problems\">"), s.find("<div class=\"kb-question\">")
+sys.exit(0 if 0 <= p < q else 1)' "$LA"
 assert_contains "A9: newer's kb-question box holds the question, not the title" "$NA" '<div class="kb-question">What is alpha?</div>'
 assert_not_contains "A9: broken's article has no kb-question" "$BA" 'kb-question'
 assert_contains "A9: but its path and problems" "$BA" '<li>no header</li>'
@@ -1882,6 +1893,10 @@ out="$(report --db "$FX" --out "$KO/none/r.html" --kb-dir "$TMP/none")"; rc=$?
 assert "A10: a missing folder: exit 0" test "$rc" -eq 0
 assert "A10: and all three pages" test "$(find "$KO/none" -type f | wc -l)" -eq 3
 assert_contains "A10: the one line" "$(text "$KO/none/kb.html")" "No KB folder at $TMP/none: give --kb-dir or set CLAUDERAPTOR_KB_DIR."
+KFILE="$TMP/kbfile"; printf 'x\n' >"$KFILE"; mkdir -p "$KO/isfile"
+out="$(report --db "$FX" --out "$KO/isfile/r.html" --kb-dir "$KFILE")"; rc=$?
+assert "A10: a file instead of a folder: exit 0" test "$rc" -eq 0
+assert_contains "A10: the one line" "$(text "$KO/isfile/kb.html")" "No KB folder at $KFILE: give --kb-dir or set CLAUDERAPTOR_KB_DIR."
 out="$(report --db "$FX" --out "$KO/empty/r.html" --kb-dir "$EMP")"; rc=$?
 assert "A10: an empty folder: exit 0" test "$rc" -eq 0
 assert "A10: and all three pages" test "$(find "$KO/empty" -type f | wc -l)" -eq 3
@@ -1983,6 +1998,9 @@ for sel, body in re.findall(r"([^{}@]+)\{([^{}]*)\}", css):
 assert_contains "A17: kb rules exist (the check above is not empty)" "$(rule .kb-tag)" "var(--border)"
 assert_contains "A16: the figure's svg fits its column" "$(rule '.kb-figure svg')" "max-width:100%;height:auto"
 assert_contains "the list and the pane sit side by side in the 1420px media rule" "$MQ" ".kb-layout{grid-template-columns:"
+assert "the base .kb-layout rule comes before the 1420px media rule, so the media rule wins" python3 -I -B -c 'import sys
+css, mq = sys.argv[1], sys.argv[2]
+sys.exit(0 if 0 <= css.find(".kb-layout{display:grid") < css.find(mq) else 1)' "$KBC" "$MQ"
 
 echo "-- no bytecode in the checkout"
 assert "no __pycache__ in scripts/" test -z "$(find "$ROOT/scripts" -name __pycache__)"

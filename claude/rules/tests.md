@@ -13,11 +13,13 @@ Every test of a change covers:
 Before `pr-queue.sh add`, run the queue's own test review of your branch, at most two runs (its mutation
 check included):
 
-1. Commit all your work. Then start the review in the background (the Bash tool's `run_in_background`): it
-   takes up to an hour, and the lock lets one agent's review run at a time on the machine. If the task has a
-   brief, keep `REVIEW_BRIEF=<brief file>`; if it has none, leave it out.
+1. Commit all your work. Then start the review with the Bash tool, with both `run_in_background: true` and
+   `timeout: 7200000` (2 hours). The review takes up to an hour, and the lock lets one agent's review run at a
+   time on the machine, waiting for it at most 50 minutes (`-w 3000`). The default timeout (10 minutes)
+   stops the review, and the run is lost. If the task has a brief, keep `REVIEW_BRIEF=<brief file>`; if it has
+   none, leave it out.
 
-       REVIEW_BRIEF=<brief file> flock ~/.local/state/pr-queue/agent-review.lock ~/code/clauderaptor/scripts/queue/review.sh --tests <worktree>
+       REVIEW_BRIEF=<brief file> flock -w 3000 -E 2 ~/.local/state/pr-queue/agent-review.lock ~/code/clauderaptor/scripts/queue/review.sh --tests <worktree>
 
    Until it ends, don't edit or commit in the worktree: `review.sh` then fails with "moved or changed during
    the review".
@@ -29,4 +31,5 @@ check included):
    - Any other (2: the review didn't run): `pr-queue.sh add` anyway.
 3. Your report names each run's review file (its last line, "(saved to <file>)") and its verdict. After a
    second run that still needs changes, it lists the must-fix findings left. For a run that didn't run, it
-   says "test review didn't run: <reason>", with the reason from its `review:` line.
+   says "test review didn't run: <reason>", with the reason from its `review:` line, or "the lock wait ran
+   out" when it printed nothing.

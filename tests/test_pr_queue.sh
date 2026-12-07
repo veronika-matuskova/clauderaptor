@@ -1011,11 +1011,12 @@ assert_contains "events: two rounds escalated" "$(ev fix/real 'one("escalated")[
 reset_pr; mkwt agentrev; : > "$TQ/claude.log"
 PATH="$TQ/bin:$PATH" bash "$ROOT/scripts/queue/review.sh" --tests "$TMP/wt-agentrev" >/dev/null 2>&1
 ah="$(git -C "$TMP/wt-agentrev" rev-parse --short=12 HEAD)"
-assert "A3 (24a-2): the agent's test review: by agent" test "$(by "fix-agentrev-$ah-tests.json")" = agent
+assert "A3 (24a-2): the agent's test review: by agent" test "$(by "fix-agentrev-$ah-tests-agent.json")" = agent
 Q add "$TMP/wt-agentrev" fix "Agent review" >/dev/null; out="$(Q run)"
 assert_contains "A3 (24a-2): the queue reuses it" "$(cat "$RQ/logs/fix/agentrev.log")" "test review: already reviewed as ready"
+assert "24a: the queue wrote no test review of its own" test ! -e "$PR_QUEUE_DIR/reviews/fix-agentrev-$ah-tests.md"
 assert "A3 (24a-2): one test review session, the agent's" test "$(test_reviews | wc -l)" -eq 1
-assert "A3 (24a-2): its sidecar still by agent" test "$(by "fix-agentrev-$ah-tests.json")" = agent
+assert "A3 (24a-2): its sidecar still by agent" test "$(by "fix-agentrev-$ah-tests-agent.json")" = agent
 assert "A3 (24a-2): the queue's own code review: by queue" test "$(by "fix-agentrev-$ah-medium-notests.json")" = queue
 assert_contains "A3 (24a-2): then merged" "$out" "MERGED fix/agentrev"
 

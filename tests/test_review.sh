@@ -1425,7 +1425,8 @@ SN1="$(git -C "$SN" rev-parse HEAD)"
 echo "New rule: HEAD's." > "$SN/CLAUDE.md"; git -C "$SN" commit -q -am two
 printf 'Mode: claims\nAuthor: developer\n1: All tests pass, BUNDLE-CANARY.\n' > "$TMP/bundle.md"
 printf 'Claim (line 1): All tests pass. | evidence named: none | found: no | too good to be true: no\n' > "$STUB/result"
-listing() { ls -laR "$REVIEW_DIR" "$BRIEF_DIR" 2>&1; }
+# -A, not -a: '..' is $TMP, which the test itself changes (sniff-marker), and on tmpfs a folder's size counts its entries
+listing() { ls -lAR "$REVIEW_DIR" "$BRIEF_DIR" 2>&1; }
 before_ls="$(listing)"; touch "$TMP/sniff-marker"
 out="$(rv --sniff "$SN" "$SN1" "$TMP/bundle.md")"
 assert_contains "A6: --sniff prints the session's result" "$out" "Claim (line 1): All tests pass. | evidence named: none"

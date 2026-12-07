@@ -2186,6 +2186,18 @@ assert_contains "tasks A11: the note" "$(text "$TD/nodir/tasks.html")" "no tasks
 assert "tasks A11: Task store first, then the store's epics only" test "$(secids "$TD/nodir/tasks.html")" = "task-store epic-c1 epic-c2 epic-c3 epic-ord epic-nodone epic-par "
 assert "tasks A11: with their stories" test "$(outline "$TD/nodir/tasks.html" epic-c1 | head -1)" = "  1 Alpha [in progress] - first one"
 
+# A11b: the tasks folder exists but can't be read: the note with the reason, the store's epics still there
+if [ "$(id -u)" -eq 0 ]; then
+  echo "  skip tasks A11b (root reads mode 000 dirs)"
+else
+  LD="$TMP/locked-tasks"; mkdir -p "$LD"; chmod 000 "$LD"
+  out="$(rt lockdir "$TS2" "$LD")"; rc=$?
+  chmod 700 "$LD"
+  assert "tasks A11b: an unreadable tasks folder: exit 0" test "$rc" -eq 0
+  assert_contains "tasks A11b: the note, with the reason" "$(text "$TD/lockdir/tasks.html")" "can't read the tasks folder $LD: Permission denied"
+  assert "tasks A11b: the store's epics still show" test "$(secids "$TD/lockdir/tasks.html")" = "task-store epic-c1 epic-c2 epic-c3 epic-ord epic-nodone epic-par "
+fi
+
 # A12: store text and folder names go in escaped
 XS="$TMP/xstate"; XD="$TMP/xtasks"
 mkstore "$XS" "$XD" '{"epics": {"<i>x\"": [[null, "<script>alert(1)</script>\"><img src=x onerror=alert(1)>", "\"><b>d</b>", "idea", []]], "plain": []}}' || echo "mkstore failed"

@@ -2118,6 +2118,14 @@ assert_not_contains "tasks: and no raw <b> from that path is in the page" "$E2" 
 rt esc3 "$TMP/ts<b>none" "$TMP/tx<b>gone" >/dev/null; E3="$(cat "$TD/esc3/tasks.html")"
 assert_contains "tasks: a missing tasks folder's path (the error) is escaped in the Task store note" "$E3" "no tasks folder at $TMP/tx&lt;b&gt;gone"
 assert_not_contains "tasks: and no raw <b> from that path is in the page" "$E3" "tx<b>gone"
+# The sqlite error in the note is escaped too: a db whose stories view reads a dropped table named <b>x
+mkdir -p "$TMP/ts-view"; python3 -I -B -c 'import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.executescript("create table epics(id integer primary key, name text); create table \"<b>x\"(a); create view stories as select * from \"<b>x\"; drop table \"<b>x\"")
+c.commit()' "$TMP/ts-view/tasks.db"
+rt esc4 "$TMP/ts-view" "$TMP/tx<b>ok" >/dev/null; E4="$(cat "$TD/esc4/tasks.html")"
+assert_contains "tasks: the sqlite error in the unreadable-store note is escaped" "$E4" "main.&lt;b&gt;x"
+assert_not_contains "tasks: and no raw <b>x from the error is in the page" "$E4" "main.<b>x"
 
 # A5-A8: counts, folding, rows and order. Stories are [number, title, description, status, sub-stories].
 TS2="$TMP/tstate2"; TX2="$TMP/tasksfx2"

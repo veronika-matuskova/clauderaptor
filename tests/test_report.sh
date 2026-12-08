@@ -2192,6 +2192,39 @@ assert "tasks A8b: R's only sub-story R1 is an idea with all its sub-stories don
     -- Show done (1)
       R2 [done]"
 
+# A8c: a parent whose own status is done or dropped but with an open sub-story is open (is_done judges it by its sub-stories)
+PS2="$TMP/pstate"; PX2="$TMP/ptasks"
+mkstore "$PS2" "$PX2" '{"epics": {"pd": [[null, "Z", "", "idea", []], [null, "PD", "", "done", [[null, "PS", "", "idea", []]]], [null, "PX", "", "dropped", [[null, "PY", "", "in progress", []]]], [null, "Fin", "", "done", []]]}}' || echo "mkstore failed"
+rt pd "$PS2" "$PX2" >/dev/null
+assert "tasks A8c: a done and a dropped parent with open sub-stories sit in the open list above Show done, sub-stories in their fold-outs" test "$(outline "$TD/pd/tasks.html" epic-pd)" = "  Z [idea]
+  PD [done] 0/1 done
+  -- fold closed
+    PS [idea]
+  PX [dropped] 0/1 done
+  -- fold closed
+    PY [in progress]
+-- Show done (1)
+  Fin [done]"
+assert "tasks A8c: the epic counts them as open" test "$(shead "$TD/pd/tasks.html" epic-pd)" = "open: pd 3 open · 1 done"
+
+# A8d: the markup of a row: classes, the in-progress badge, no empty spans, the order inside a row, the fold's summary
+MS="$TMP/mstate"; MX="$TMP/mtasks"
+mkstore "$MS" "$MX" '{"epics": {"mk": [["7", "T", "desc here", "idea", [[null, "S", "", "idea", []]]]]}}' || echo "mkstore failed"
+rt mk "$MS" "$MX" >/dev/null; MK="$(cat "$TD/mk/tasks.html")"
+CPH="$(cat "$CP")"
+assert_contains "tasks A8d: an in-progress story's badge has the run class" "$CPH" '<span class="badge run">in progress</span>'
+assert_contains "tasks A8d: an idea's badge has no run class" "$CPH" '<span class="badge">idea</span>'
+assert_not_contains "tasks A8d: a done badge has no run class either" "$CPH" '<span class="badge run">done</span>'
+assert_contains "tasks A8d: a numbered story has its number span" "$CPH" '<span class="task-num">1</span>'
+assert "tasks A8d: a story with no number has no (empty) number span: only Alpha's in the counts page" test "$(grep -o 'class="task-num"' "$CP" | wc -l)" -eq 1
+assert_not_contains "tasks A8d: a story with no description has no empty description paragraph" "$CPH" '<p class="task-desc"></p>'
+assert_not_contains "tasks A8d: a list with nothing open has no empty <ul> (epic c3)" "$CPH" '<ul class="tasks"></ul>'
+assert_contains "tasks A8d: a row is a div.task-row inside li.task" "$CPH" '<li class="task"><div class="task-row">'
+assert_contains "tasks A8d: the epic heading's counts are in span.task-head" "$CPH" '<span class="task-head">2 open · 1 done</span>'
+assert_contains "tasks A8d: the fold-out's summary is Sub-stories" "$(cat "$TD/cnt/tasks.html")" '<summary>Sub-stories</summary>'
+assert_contains "tasks A8d: in a row, the counts, then the description, then the fold-out" "$MK" '<span class="task-kids">0/1 done</span></div><p class="task-desc">desc here</p><details class="task-subs">'
+assert_contains "tasks A8d: the Tasks link in the sidebar follows the Tasks icon (the generic page icon is the KB's)" "$(cat "$TD/mk/r.html")" '<path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg><a href="tasks.html" data-page="tasks">Tasks</a>'
+
 # A9: no store at all, and a store with no epics
 NS="$TMP/nostate"; SD1="$TMP/solo"; mkdir -p "$SD1/solo"
 out="$(rt nodb "$NS" "$SD1")"; rc=$?
@@ -2205,6 +2238,8 @@ ES="$TMP/estate"; mkstore "$ES" "$TMP/efx" '{"epics": {}}' || echo "mkstore fail
 out="$(rt noepics "$ES" "$SD1")"; rc=$?
 assert "tasks A9: a db with no epics: exit 0" test "$rc" -eq 0
 assert_contains "tasks A9: its note" "$(text "$TD/noepics/tasks.html")" "no epics yet: add one with tasks.py add-epic <name>"
+assert "tasks A9: the notes' section is titled Task store, open" test "$(shead "$TD/nodb/tasks.html" task-store)" = "open: Task store"
+assert_contains "tasks A9: each note is a p.empty" "$(cat "$TD/nodb/tasks.html")" '<p class="empty">no task store yet at '
 assert_not_contains "tasks A9: and no missing-store note" "$(text "$TD/noepics/tasks.html")" "no task store yet"
 
 # A10: a store that can't be read

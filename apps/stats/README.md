@@ -30,7 +30,9 @@ rebuilds all pages, then reloads the page you are on; an error shows next to the
 
 The button needs `serve.py`, which `raptor-stats` starts in the background: Python's standard library only, on
 `127.0.0.1` and a free port, for this stats folder. Running `raptor-stats` again while it is up reuses it and
-opens another window. It answers only with a random token that it keeps in `serve.json` (0600) in the stats
+opens another window, unless the stats app's code changed since it started (a hash of the folder's `.py` files,
+kept in `serve.json`): then it stops that server and starts a new one. Until then the old server answers Refresh,
+and a page it doesn't know, with "the stats app was updated: run raptor-stats again". It answers only with a random token that it keeps in `serve.json` (0600) in the stats
 folder, only for a Host of `127.0.0.1:<port>` or `localhost:<port>`, and a POST only from its own page. Edge gets
 a one-time link, not the token. The page's script runs under a CSP nonce and can talk only to that server. The
 page sends a heartbeat every minute; the server stops 10 minutes after its last request (`--idle`), so soon

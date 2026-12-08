@@ -4,8 +4,9 @@
   serve.py open [--db PATH] [--out PATH] [--projects DIR] [--idle SECONDS] [--windows-user NAME]
   serve.py run  [--db PATH] [--out PATH] [--projects DIR] [--idle SECONDS]
 
-open (what raptor-stats runs): reuses the server of this stats folder if one answers, else starts `run`
-detached, and opens the report in an Edge app window (report.py's Edge and profile); outside WSL it prints a
+open (what raptor-stats runs): reuses the server of this stats folder if one answers and runs the same code
+(a sha256 of the folder's *.py files, in serve.json as "code"); if it answers with other or no code, it says so,
+sends it SIGTERM and starts a new one; else starts `run` detached, and opens the report in an Edge app window (report.py's Edge and profile); outside WSL it prints a
 link to open. run: the server itself. --db defaults to stats.py's db, --out to report.html next to the db (which
 report.py writes first), --projects goes to stats.py ingest, --idle (default 600) is how long the server stays
 up without an authorized request: the page sends a heartbeat every 60 s, so an open window keeps it up, and it
@@ -21,6 +22,8 @@ a Host of 127.0.0.1:<port> or localhost:<port> (against DNS rebinding) and the t
   (http://<Host>): /refresh runs stats.py ingest and report.py --out, which rebuilds every page (subprocesses),
   one at a time (409 while one runs), and says {"ok": ...} with a short message, never a traceback or a path (those go to the log);
   /heartbeat keeps the server up; /ticket makes a ticket (what open asks for).
+A running server whose code on disk changed answers POST /refresh, and GET of an unknown path with a valid
+token, with 409 "the stats app was updated: run raptor-stats again" (Refresh then runs nothing).
 Other paths are 404, other methods 501.
 The token never goes into a process's arguments nor a world-readable file: the server writes it, with its pid
 and port, to serve.json in the stats folder (0600; removed when it stops), and open reads it from there. Edge
@@ -30,6 +33,7 @@ The stats folder is never in a git work tree: serve.py refuses one (exit 2), lik
 import argparse
 import contextlib
 import fcntl
+import hashlib
 import hmac
 import http.client
 import http.server
@@ -48,6 +52,24 @@ import urllib.parse
 
 sys.dont_write_bytecode = True  # importing report.py leaves no __pycache__ in the checkout
 HERE = os.path.dirname(os.path.realpath(__file__))
+
+
+def code_fingerprint(folder):
+    """A sha256 hex digest of the *.py files directly in the folder (names and bytes, sorted by name): what the
+    server loads. None if one can't be read, which never equals anything."""
+    h = hashlib.sha256()
+    try:
+        for name in sorted(n for n in os.listdir(folder) if n.endswith(".py")):
+            with open(os.path.join(folder, name), "rb") as fh:
+                data = fh.read()
+            h.update(name.encode("utf-8", "surrogateescape") + b"\0" + data + b"\0")
+    except OSError:
+        return None
+    return h.hexdigest()
+
+
+CODE = code_fingerprint(HERE)  # before report is imported: a change during the import counts as outdated
+STALE = "the stats app was updated: run raptor-stats again"
 _spec = importlib.util.spec_from_file_location("clauderaptor_report", os.path.join(HERE, "report.py"))
 report = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(report)
@@ -150,6 +172,12 @@ class Server(http.server.ThreadingHTTPServer):
         self.lock = threading.Lock()  # self.tickets and self.last
         self.refreshing = threading.Lock()
         self.last = time.monotonic()
+        self.code = CODE
+
+    def outdated(self):
+        """True if the stats app's code on disk is not what this server started with."""
+        now = code_fingerprint(HERE)
+        return now is None or self.code is None or now != self.code
 
     def authorized(self, token):
         return isinstance(token, str) and hmac.compare_digest(token.encode("utf-8", "replace"),
@@ -174,6 +202,8 @@ class Server(http.server.ThreadingHTTPServer):
 
     def refresh(self):
         """(status, reply) of an ingest and a rebuild of the report: 409 while another runs."""
+        if self.outdated():
+            return 409, {"ok": False, "error": STALE}
         if not self.refreshing.acquire(blocking=False):
             return 409, {"ok": False, "error": "a refresh is already running"}
         try:
@@ -250,10 +280,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.forbidden()
         u = urllib.parse.urlsplit(self.path)
         f = page_file(srv.out, u.path)
-        if f is None:
-            return self.reply(404, {"ok": False, "error": "not found"})
         q = urllib.parse.parse_qs(u.query, keep_blank_values=True)
         t, k = q.get("t", []), q.get("k", [])
+        if f is None:
+            if len(t) == 1 and not k and srv.authorized(t[0]) and srv.outdated():
+                return self.reply(409, body=(STALE + "\n").encode("utf-8"), ctype="text/plain")
+            return self.reply(404, {"ok": False, "error": "not found"})
         # A ticket opens only / (the page's script then moves to /?t=), and isn't used up on another path.
         if not ((len(t) == 1 and not k and srv.authorized(t[0]))
                 or (len(k) == 1 and not t and u.path == "/" and srv.use_ticket(k[0]))):
@@ -305,7 +337,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 def run(a, db, out):
     p = files(db)
     srv = Server(db, out, a.projects, a.idle)
-    write_private(p["json"], json.dumps({"pid": os.getpid(), "port": srv.port, "token": srv.token}))
+    write_private(p["json"], json.dumps({"pid": os.getpid(), "port": srv.port, "token": srv.token,
+                                           "code": CODE}))
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: threading.Thread(target=srv.shutdown, daemon=True).start())
     stop = threading.Event()
@@ -380,9 +413,14 @@ def open_window(a, db, out):
     with locked(p["lock"]):
         st = read_state(p["json"])
         ticket = ask_ticket(st) if st else None
-        if ticket:
+        if ticket and st.get("code") is not None and st["code"] == code_fingerprint(HERE):
             print("report: reusing the server at http://127.0.0.1:%d/ (pid %d)" % (st["port"], st["pid"]))
         else:
+            if ticket:
+                print("report: the stats app was updated: replacing the server at http://127.0.0.1:%d/ (pid %d)"
+                      % (st["port"], st["pid"]))
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(st["pid"], signal.SIGTERM)  # no wait: it takes this lock when it stops
             st = start(a, db, out, p)
             ticket = ask_ticket(st)
             if not ticket:

@@ -2151,6 +2151,27 @@ assert "tasks A8: parents: P (all sub-stories done) is done, Q open; folds close
 assert "tasks A8: the epic's counts take P as done and Q as open" test "$(shead "$CP" epic-par)" = "open: par 1 open · 1 done"
 assert_not_contains "tasks A8: Show done is closed (no open attribute)" "$(cat "$CP")" '<details class="task-done" open'
 
+# A5b: folder-only epics are listed sorted by name, whatever order they were made in
+FS="$TMP/fstate"; FD="$TMP/ftasks"
+mkstore "$FS" "$FD" '{"epics": {}}' || echo "mkstore failed"
+mkdir -p "$FD/zeta" "$FD/alpha" "$FD/mid" "$FD/beta"
+out="$(rt fold "$FS" "$FD")"; rc=$?
+assert "tasks A5b: several folder-only epics: exit 0" test "$rc" -eq 0
+assert "tasks A5b: their sections are in name order" test "$(secids "$TD/fold/tasks.html")" = "task-store epic-alpha epic-beta epic-mid epic-zeta "
+
+# A8b: a parent's k/n counts a sub-story as done when all of its own sub-stories are done
+DS="$TMP/dstate"; DX="$TMP/dtasks"
+mkstore "$DS" "$DX" '{"epics": {"deep": [[null, "R", "", "idea", [[null, "R1", "", "idea", [[null, "R2", "", "done", []]]]]]]}}' || echo "mkstore failed"
+rt deep "$DS" "$DX" >/dev/null
+assert "tasks A8b: R's only sub-story R1 is an idea with all its sub-stories done: R shows 1/1 done, and so does R1 for R2" test "$(outline "$TD/deep/tasks.html" epic-deep)" = "-- Show done (1)
+  R [idea] 1/1 done
+  -- fold closed
+  -- Show done (1)
+    R1 [idea] 1/1 done
+    -- fold closed
+    -- Show done (1)
+      R2 [done]"
+
 # A9: no store at all, and a store with no epics
 NS="$TMP/nostate"; SD1="$TMP/solo"; mkdir -p "$SD1/solo"
 out="$(rt nodb "$NS" "$SD1")"; rc=$?
@@ -2221,10 +2242,10 @@ assert_contains "tasks A12: text() shows the strings as text" "$(text "$TD/esc/t
 
 # A13: ids are unique and made of [a-z0-9-]; no link dangles
 IS="$TMP/istate"; ID="$TMP/itasks"
-mkstore "$IS" "$ID" '{"epics": {"a b": [], "a-b": [], "ňň": [], "šš": []}}' || echo "mkstore failed"
+mkstore "$IS" "$ID" '{"epics": {"a b": [], "a-b": [], "a_b": [], "ňň": [], "šš": []}}' || echo "mkstore failed"
 out="$(rt ids "$IS" "$ID")"; rc=$?
 assert "tasks A13: exit 0" test "$rc" -eq 0
-assert "tasks A13: a b and a-b get epic-a-b and epic-a-b-2; names with no letters a unique, non-empty id" test "$(secids "$TD/ids/tasks.html")" = "epic-a-b epic-a-b-2 epic-untitled epic-untitled-2 "
+assert "tasks A13: a b, a-b and a_b get epic-a-b, epic-a-b-2 and epic-a-b-3; names with no letters a unique, non-empty id" test "$(secids "$TD/ids/tasks.html")" = "epic-a-b epic-a-b-2 epic-a-b-3 epic-untitled epic-untitled-2 "
 assert "tasks A13: every section id matches [a-z0-9-]+" test -z "$(secids "$TD/ids/tasks.html" | tr ' ' '\n' | grep . | grep -vE '^[a-z0-9-]+$')"
 for f in "$TD/ids/tasks.html" "$TD/ids/r.html" "$TD/ids/queue-stats.html" "$TD/esc/tasks.html" "$TD/esc/r.html"; do
   b="$(basename "$f")"; t="$(dirname "$f")/tasks.html"
@@ -2236,7 +2257,7 @@ for f in "$TD/ids/tasks.html" "$TD/ids/r.html" "$TD/ids/queue-stats.html" "$TD/e
     assert "tasks A13: tasks.html#$id is a section of tasks.html ($b)" test "$(grep -o "<[a-z]* id=\"$id\"" "$t")" = "<section id=\"$id\""
   done < <(grep -o 'href="tasks.html#[a-z0-9-]*"' "$f" | sed -E 's/href="tasks.html#//; s/"//')
 done
-assert "tasks A13: the other pages link to the 4 epics of the ids store" test "$(grep -o 'href="tasks.html#epic-[a-z0-9-]*"' "$TD/ids/r.html" | wc -l)" -eq 4
+assert "tasks A13: the other pages link to the 5 epics of the ids store" test "$(grep -o 'href="tasks.html#epic-[a-z0-9-]*"' "$TD/ids/r.html" | wc -l)" -eq 5
 
 # A14: served_page points the Tasks links at the server and keeps #epic-… on the Tasks page
 SQ="$(served "$TD/ids/r.html")"; ST="$(served "$TD/ids/tasks.html")"

@@ -601,6 +601,11 @@ jr() { printf '%b' "$1" > "$STUB/result"; rv --judge "$W" "$TMP/code-review.md";
 out="$(jr 'To fix: 2\nVerdict: needs changes\n')"
 assert_contains "A5: round 2 with no tag -> exit 3" "$out" "exit=3"
 assert_contains "A5: says a critical finding, the user decides" "$out" "the judge confirmed a critical finding in judged round 2 (also changes in $first): the user decides"
+# The word "confirmed" in the prose, or a [CONFIRMED] tag with no severity, doesn't tell the severity either.
+out="$(jr 'I confirmed both findings.\nTo fix: 2\nVerdict: needs changes\n')"
+assert_contains "A5: 'confirmed' in the prose only -> exit 3" "$out" "exit=3"
+out="$(jr 'Verdicts:\n1. [CONFIRMED] a.js:3: x\nTo fix: 1\nVerdict: needs changes\n')"
+assert_contains "A5: a [CONFIRMED] tag with no severity -> exit 3" "$out" "exit=3"
 # A4: only a [CONFIRMED critical] verdict counts, in any case and with markdown around it.
 out="$(jr 'Verdicts:\n1. **[Confirmed Critical]** a.js:3: x\nTo fix: 1\nVerdict: needs changes\n')"
 assert_contains "A4: **[Confirmed Critical]** -> exit 3" "$out" "exit=3"
@@ -652,7 +657,7 @@ printf 'Verdict: failed\n' > "$STUB/result"
 assert_contains "judge: failed -> exit 2"     "$(rv --judge "$W" "$TMP/code-review.md")" "exit=2"
 failed="$REVIEW_DIR/feat-notes-$sha-judge.md"
 # Only an earlier "needs changes" makes a second round, not an escalation (commit 21) or a judge that failed
-# (commit 26): the rulings that needed changes (commits 20 and 22 to 25) are set aside for this.
+# (the one after the second commit 23): the rulings that needed changes (commits 20 and 22 to 25, 30 and 31) are set aside for this.
 mkdir "$TMP/aside"
 for f in "$REVIEW_DIR"/feat-notes-*-judge.md; do
   if grep -q 'Verdict: needs changes' "$f" && [ "$f" != "$failed" ]; then mv "$f" "$TMP/aside/"; fi

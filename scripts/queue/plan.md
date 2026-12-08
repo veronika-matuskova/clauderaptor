@@ -27,6 +27,7 @@ The task above gives the repo, the commit to plan at and the file with the reque
    - each error path, fallback, guard and early return: a test that runs it;
    - each user-visible message, hint and failure reason: a test that asserts its text;
    - each option the change passes on: a test that checks it arrives where it should.
+   - each async race: a test that holds the request and acts meanwhile.
    List only the ones the change adds, not those in code it doesn't touch. They apply to every change.
 4. Keep the scope as small as the request allows. List what the agent must not change, and what you left out
    on purpose.

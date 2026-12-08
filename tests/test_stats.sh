@@ -1145,6 +1145,19 @@ got="$(DB2="$TMP/out/ten.db" q "SELECT value FROM meta WHERE key = 'last_ingest'
 assert "meta's last_ingest: UTC ISO with ms" python3 -I -c 'import re, sys; sys.exit(not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", sys.argv[1]))' "$got"
 assert "and it is this run's time" test "${got:0:19}" '>' "$before" -o "${got:0:19}" = "$before"
 
+echo "-- 24a: an agent's own test review, saved as -tests-agent.md, next to the queue's of the same commit"
+# The name alone (no title line) gives its kind and commit; both rows are kept, each with its run_by.
+S24="$TMP/q24"; mkdir -p "$S24/reviews"
+printf 'Verdict: needs changes\n' > "$S24/reviews/feat-ag-666666666666-tests-agent.md"
+printf '{"v":1,"file":"feat-ag-666666666666-tests-agent.md","cost_usd":0.2,"by":"agent"}\n' > "$S24/reviews/feat-ag-666666666666-tests-agent.json"
+printf 'Verdict: needs changes\n' > "$S24/reviews/feat-ag-666666666666-tests.md"
+printf '{"v":1,"file":"feat-ag-666666666666-tests.md","cost_usd":0.3,"by":"queue"}\n' > "$S24/reviews/feat-ag-666666666666-tests.json"
+PR_QUEUE_DIR="$S24" REVIEW_DIR='' ingest "$TMP/out/24a.db" >/dev/null
+assert_contains "24a: both test reviews of the commit, each by its runner" \
+  "$(DB2="$TMP/out/24a.db" q "SELECT id, kind, sha, run_by, cost_usd FROM reviews ORDER BY id")" \
+  "feat-ag-666666666666-tests-agent.md|tests|666666666666|agent|0.2
+feat-ag-666666666666-tests.md|tests|666666666666|queue|0.3"
+
 echo "-- no bytecode in the checkout"
 # Run as a script and imported (the py helper), stats.py leaves no __pycache__ next to it.
 assert "no __pycache__ in scripts/" test -z "$(find "$ROOT/scripts" -name __pycache__)"

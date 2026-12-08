@@ -654,12 +654,15 @@ assert "A9: refresh works while the code matches" test "$(code "$QP" POST /refre
 assert "A10: an unknown page is 404 with the token" test "$(code "$QP" GET "/new.html?t=$QT")" = 404
 assert_contains "A10: with 'not found'" "$(body "$QP" GET "/new.html?t=$QT")" "not found"
 M0="$(stat -c %Y.%y "$OUT")"; D0="$(grep -c 'refresh: done' "$SD/serve.log")"
+nev() { python3 -I -B -c 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("select count(*) from events_raw").fetchone()[0])' "$DB"; }
+event 7; N0="$(nev)"  # an event the ingest would pick up
 echo "# changed a third time" >> "$APP/report.py"
 r="$(req "$QP" POST /refresh "X-Raptor-Token: $QT")"
 assert "A9: refresh on outdated code is 409" test "$(head -1 <<<"$r")" = 409
 assert_contains "A9: with the message" "$(sed '1,/^$/d' <<<"$r")" "{\"ok\": false, \"error\": \"$UPD\"}"
 assert "A9: report.html is untouched" test "$(stat -c %Y.%y "$OUT")" = "$M0"
 assert "A9: no new 'refresh: done'" test "$(grep -c 'refresh: done' "$SD/serve.log")" = "$D0"
+assert "A9: the ingest did not run either: the new event is not in the db" test "$(nev)" = "$N0"
 r="$(req "$QP" GET "/new.html?t=$QT")"
 assert "A10: an unknown page with the token is 409" test "$(head -1 <<<"$r")" = 409
 assert_contains "A10: text/plain" "$r" "Content-Type: text/plain; charset=utf-8"
@@ -668,6 +671,54 @@ assert "A10: without a token it stays 404" test "$(code "$QP" GET /new.html)" = 
 assert "A10: with a wrong token it stays 404" test "$(code "$QP" GET "/new.html?t=nope")" = 404
 assert "A10: a known page is still served" test "$(code "$QP" GET "/tasks.html?t=$QT")" = 200
 kill "$Q8"; assert "the copy's server stops" gone "$Q8"
+
+echo "-- open: the old server gets SIGTERM, so a refresh in flight ends first"
+out="$(sopen2)"; reg; Q9="$(cur pid)"; QP="$(cur port)"; QT="$(cur token)"
+mkfifo "$HOLD"
+cat > "$TMP/term.py" <<'EOF2'
+import errno, http.client, os, sys, threading, time
+port, token, fifo, held, release = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+res = {}
+def refresh():
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+    c.request("POST", "/refresh", headers={"X-Raptor-Token": token})
+    res["status"] = c.getresponse().status
+t = threading.Thread(target=refresh)
+t.start()
+fd, deadline = None, time.monotonic() + 30
+while fd is None and time.monotonic() < deadline:
+    try:
+        fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+    except OSError as e:
+        if e.errno != errno.ENXIO:
+            raise
+        time.sleep(0.05)
+if fd is None:
+    sys.exit("the ingest never ran git")
+open(held, "w").close()  # the ingest is held now
+deadline = time.monotonic() + 30
+while not os.path.exists(release) and time.monotonic() < deadline:
+    time.sleep(0.05)
+os.unlink(fifo)
+os.write(fd, b"go\n")
+os.close(fd)
+t.join(60)
+print("refresh", res.get("status"))
+EOF2
+python3 -I -B "$TMP/term.py" "$QP" "$QT" "$HOLD" "$TMP/held" "$TMP/release" >"$TMP/term.out" 2>&1 &
+tpy=$!
+for _ in $(seq 300); do [ -e "$TMP/held" ] && break; sleep 0.1; done
+assert "SIGTERM: the refresh is held" test -e "$TMP/held"
+echo "# changed a fourth time" >> "$APP/report.py"
+out="$(sopen2)"; reg; Q10="$(cur pid)"
+assert_contains "SIGTERM: open replaces the server with a refresh running" "$out" "replacing the server at http://127.0.0.1:$QP/ (pid $Q9)"
+sleep 1
+assert "SIGTERM: the old server is still up while its refresh runs (SIGKILL would end it)" alive "$Q9"
+touch "$TMP/release"; wait "$tpy"
+assert_contains "SIGTERM: the held refresh finished with 200" "$(cat "$TMP/term.out")" "refresh 200"
+assert "SIGTERM: then the old server is gone" gone "$Q9"
+rm -f "$HOLD"
+kill "$Q10"; assert "the newest copy server stops" gone "$Q10"
 
 echo "-- no bytecode in the checkout"
 assert "no __pycache__ in apps/" test -z "$(find "$ROOT/apps" -name __pycache__)"

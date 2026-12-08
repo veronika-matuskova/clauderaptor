@@ -15,6 +15,8 @@ export HOME="$TMP/home"; unset CLAUDE_CONFIG_DIR
 # The KB page reads this folder (made-up articles), never the user's private kb/ that git finds through the checkout.
 export CLAUDERAPTOR_KB_DIR="$TMP/kbfx"; mkdir -p "$CLAUDERAPTOR_KB_DIR"
 printf -- '---\ntitle: Served one\ndate: 2026-11-01\nquestion: Is it served?\ntags: [s]\n---\nBody.\n' >"$CLAUDERAPTOR_KB_DIR/served.md"
+# The Tasks page reads these (a made-up folder, no store), never the real tasks/ or ~/.local/state/clauderaptor-tasks.
+export CLAUDERAPTOR_TASKS_DIR="$TMP/tasksfx" CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/tstate"; mkdir -p "$CLAUDERAPTOR_TASKS_DIR"
 export STATS_EDGE="$TMP/no-edge/msedge.exe" STATS_WINDOWS_USERS_DIR="$TMP/users"  # never the real Edge
 mkdir -p "$PR_QUEUE_DIR/reviews" "$HOME" "$TMP/projects/p" "$TMP/bin" "$TMP/users/alice/AppData/Local/Microsoft/Edge"
 # git, as the ingest runs it in the queue's checkouts: it waits while $HOLD is a fifo, until the test writes to it.
@@ -125,7 +127,7 @@ assert_contains "it is Queue now" "$R" '<title>Queue now · clauderaptor stats</
 # The sidebar's links on a served page point at the server, with its token.
 assert "pages A10: the served sidebar's page links carry the token" test \
   "$(grep -o '<nav.*</nav>' <<<"$R" | grep -o 'href="[^"]*"' | sed -E 's/#[a-z-]+"$/"/' | sort | uniq -c | tr -s ' ' | tr '\n' '|')" = \
-  " 1 href=\"/?t=$TOKEN\"| 1 href=\"/kb.html?t=$TOKEN\"| 10 href=\"/queue-stats.html?t=$TOKEN\"|"
+  " 1 href=\"/?t=$TOKEN\"| 1 href=\"/kb.html?t=$TOKEN\"| 10 href=\"/queue-stats.html?t=$TOKEN\"| 1 href=\"/tasks.html?t=$TOKEN\"|"
 
 echo "-- the Queue stats page"
 R="$(req "$PORT" GET "/queue-stats.html?t=$TOKEN")"
@@ -144,8 +146,19 @@ assert_contains "pages A11: it is Queue stats" "$R" '<title>Queue stats · claud
 assert_contains "the page has the db's numbers" "$R" 'Merged branches</div><div class="tv">1<'
 assert "pages A10: its sidebar's page links carry the token" test \
   "$(grep -o '<nav.*</nav>' <<<"$R" | grep -o 'href="[^"]*"' | sed -E 's/^href="#[a-z-]+"$/#/' | sort | uniq -c | tr -s ' ' | tr '\n' '|')" = \
-  " 9 #| 1 href=\"/?t=$TOKEN\"| 1 href=\"/kb.html?t=$TOKEN\"| 1 href=\"/queue-stats.html?t=$TOKEN\"|"
+  " 9 #| 1 href=\"/?t=$TOKEN\"| 1 href=\"/kb.html?t=$TOKEN\"| 1 href=\"/queue-stats.html?t=$TOKEN\"| 1 href=\"/tasks.html?t=$TOKEN\"|"
 assert "pages A12: no token: 403" test "$(code "$PORT" GET /queue-stats.html)" = 403
+echo "-- the Tasks page (request 28, part 3)"
+R="$(req "$PORT" GET "/tasks.html?t=$TOKEN")"
+assert "tasks A15: /tasks.html with the token: 200" test "$(head -1 <<<"$R")" = 200
+tn="$(sed -n "s/^Content-Security-Policy:.*'nonce-\([A-Za-z0-9_-]*\)'.*/\1/p" <<<"$R")"
+assert "tasks A15: the CSP has a nonce" test "${#tn}" -ge 16
+assert "tasks A15: one script, with that nonce" test "$(grep -c "<script nonce=\"$tn\">" <<<"$R")" -eq 1 -a "$(grep -o '<script' <<<"$R" | wc -l)" -eq 1
+assert_contains "tasks A15: it is the Tasks page" "$R" '<title>Tasks · clauderaptor stats</title>'
+assert "tasks A15: /tasks.html without a token: 403" test "$(code "$PORT" GET /tasks.html)" = 403
+assert "tasks A15: /Tasks.html: 404" test "$(code "$PORT" GET "/Tasks.html?t=$TOKEN")" = 404
+mkdir -p "$CLAUDERAPTOR_TASKS_DIR/delta"
+assert_not_contains "tasks A15: before the refresh the new folder is not there" "$(body "$PORT" GET "/tasks.html?t=$TOKEN")" 'delta'
 echo "-- the KB page (request 33, part 3)"
 R="$(req "$PORT" GET "/kb.html?t=$TOKEN")"
 assert "A14: /kb.html with the token: 200" test "$(head -1 <<<"$R")" = 200
@@ -243,6 +256,7 @@ assert "and stays 0600" test "$(stat -c %a "$OUT")" = 600
 assert_not_contains "pages A14: the stats file has no script" "$(cat "$QS")" "<script"
 assert "pages A14: and stays 0600" test "$(stat -c %a "$QS")" = 600
 assert_contains "the ingest read --projects" "$(body "$PORT" GET "/queue-stats.html?t=$TOKEN")" '<tr><td>sessions</td><td class="num">1</td></tr>'
+assert_contains "tasks A15: after the refresh, /tasks.html shows the added folder" "$(body "$PORT" GET "/tasks.html?t=$TOKEN")" '<section id="epic-delta" class="wide">'
 assert_contains "A14: after the refresh, /kb.html lists the added article" "$(body "$PORT" GET "/kb.html?t=$TOKEN")" 'data-kb-title="Added later"'
 assert_contains "the page shows a failed refresh's error, and reloads only on ok" "$(body "$PORT" GET "/?t=$TOKEN")" \
   'if (r.ok && j.ok) { location.reload(); return; }

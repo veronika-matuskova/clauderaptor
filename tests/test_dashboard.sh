@@ -13,6 +13,8 @@ unset REVIEW_DIR STATS_EVENTS_FILE CLAUDERAPTOR_STATS_DIR CLAUDERAPTOR_WINDOWS_U
 export HOME="$TMP/home"; unset CLAUDE_CONFIG_DIR
 # The KB page reads this folder (made-up, empty), never the user's private kb/ that git finds through the checkout.
 export CLAUDERAPTOR_KB_DIR="$TMP/kbfx"; mkdir -p "$CLAUDERAPTOR_KB_DIR"
+# The Tasks page reads these (a made-up folder, no store), never the real tasks/ or ~/.local/state/clauderaptor-tasks.
+export CLAUDERAPTOR_TASKS_DIR="$TMP/tasksfx" CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/tstate"; mkdir -p "$CLAUDERAPTOR_TASKS_DIR"
 mkdir -p "$HOME"
 # shellcheck disable=SC2329 # called by the trap
 stop_servers() { local p; while read -r p; do kill -9 "$p" 2>/dev/null; done < <(cat "$TMP/pids" 2>/dev/null); rm -rf "$TMP"; }
@@ -43,6 +45,7 @@ assert "with --windows-user: exit 0" test "$rc" -eq 0
 assert_contains "ingest's counts" "$out" "1 jobs"
 assert "the report next to the db" test -f "$SD/report.html"
 assert "pages A16: and the Queue stats page" test -f "$SD/queue-stats.html"
+assert "tasks A18: and the Tasks page" test -f "$SD/tasks.html"
 assert "and the KB page, from the env's folder" grep -q 'No articles in '"$CLAUDERAPTOR_KB_DIR"' yet.' "$SD/kb.html"
 assert_contains "the report has the ingested numbers" "$(cat "$SD/queue-stats.html")" "Merged branches</div><div class=\"tv\">1<"
 assert_contains "the report written as a file" "$out" "report: $SD/report.html"

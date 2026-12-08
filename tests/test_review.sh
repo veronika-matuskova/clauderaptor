@@ -6,7 +6,7 @@ source "$(dirname "$0")/lib.sh"
 
 mkdir -p "$TMP/bin"
 unset REVIEW_TIMEOUT REVIEW_MODEL REVIEW_EFFORT REVIEW_CONFIG   # the documented overrides, if the user exported one
-unset REVIEW_SNIFF SNIFF_CONFIG SNIFF_IN_SESSION REVIEW_BY   # REVIEW_BY: a queue's test review of this repo sets it
+unset REVIEW_SNIFF SNIFF_CONFIG SNIFF_IN_SESSION REVIEW_BY REVIEW_BRIEF   # REVIEW_BY, REVIEW_BRIEF: a test review of this repo sets them
 # The user's rules: a stand-in for ~/.claude, which the tests never touch.
 export REVIEW_DIR="$TMP/reviews" STUB="$TMP/stub" CLAUDE_CONFIG_DIR="$TMP/claude-config"
 # rules is a link, as install.sh makes ~/.claude/rules.
@@ -370,6 +370,11 @@ out="$(rv "$W")"
 assert_contains "24a: code: the main checkout moved -> exit 2" "$out" "exit=2"
 assert_contains "24a: code: the main checkout moved -> says so" "$out" "or the main checkout $TMP/repo moved or changed during the review"
 git -C "$TMP/repo" reset -q --hard HEAD~1
+printf '1. important: a.js:3: x.\nVerdict: needs changes\n' > "$TMP/code-review.md"; printf 'To fix: none\nVerdict: ready\n' > "$STUB/result"
+out="$(rv --judge "$W" "$TMP/code-review.md")"
+assert_contains "24a: judge: the main checkout moved -> exit 2" "$out" "exit=2"
+assert_contains "24a: judge: the main checkout moved -> says so" "$out" "or the main checkout $TMP/repo moved or changed during the review"
+git -C "$TMP/repo" reset -q --hard HEAD~1
 commit 17b; echo "git -C '$TMP/repo' checkout -q -b other2" > "$STUB/hook"
 assert_contains "24a: tests: the main checkout switched branch -> exit 2" "$(rv --tests "$W")" "moved or changed during the review"
 git -C "$TMP/repo" checkout -q main; rm "$STUB/hook"
@@ -383,6 +388,10 @@ assert_contains "24a: the queue's run saved as -tests.md" "$out" "(saved to $REV
 assert_contains "24a: the agent's review kept" "$(cat "$REVIEW_DIR/feat-notes-$sha-tests-agent.md")" "Agent run."
 assert_contains "24a: the agent's sidecar kept" "$(cat "$REVIEW_DIR/feat-notes-$sha-tests-agent.json")" '"by": "agent"'
 assert_contains "24a: the queue's sidecar" "$(cat "$REVIEW_DIR/feat-notes-$sha-tests.json")" '"by": "queue"'
+# Only REVIEW_BY=queue exactly is the queue's: any other value (Queue) is an agent's run, saved apart.
+commit 18b; out="$(REVIEW_BY=Queue rv --tests "$W")"
+assert_contains "24a: REVIEW_BY=Queue: saved as the agent's" "$out" "(saved to $REVIEW_DIR/feat-notes-$sha-tests-agent.md)"
+assert "24a: REVIEW_BY=Queue: no -tests.md" test ! -e "$REVIEW_DIR/feat-notes-$sha-tests.md"
 # An agent's run reuses the queue's ready review of the commit.
 commit 19; printf 'Queue run.\nVerdict: ready\n' > "$STUB/result"; REVIEW_BY=queue rv --tests "$W" >/dev/null
 out="$(rv --tests "$W")"

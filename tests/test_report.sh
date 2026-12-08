@@ -2229,6 +2229,14 @@ else
   assert "tasks A11b: an unreadable tasks folder: exit 0" test "$rc" -eq 0
   assert_contains "tasks A11b: the note, with the reason" "$(text "$TD/lockdir/tasks.html")" "can't read the tasks folder $LD: Permission denied"
   assert "tasks A11b: the store's epics still show" test "$(secids "$TD/lockdir/tasks.html")" = "task-store epic-c1 epic-c2 epic-c3 epic-ord epic-nodone epic-par "
+  # the folder path with markup in it goes into the note escaped
+  LB="$TMP/locked<b>tasks"; mkdir -p "$LB"; chmod 000 "$LB"
+  out="$(rt lockesc "$TS2" "$LB")"; rc=$?
+  chmod 700 "$LB"
+  LH="$(cat "$TD/lockesc/tasks.html")"
+  assert "tasks A11b: a folder name with markup: exit 0" test "$rc" -eq 0
+  assert_contains "tasks A11b: the folder name is escaped in the raw html" "$LH" "locked&lt;b&gt;tasks"
+  assert_not_contains "tasks A11b: no raw <b> from the folder name" "$LH" "locked<b>tasks"
 fi
 
 # A12: store text and folder names go in escaped

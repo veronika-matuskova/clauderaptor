@@ -62,6 +62,10 @@
   every finding to a file and prints a summary with the file's path.
 - Shared test infrastructure (a local database stack, a mail catcher, fixed ports) stays one shared instance.
   Use it only under `~/code/clauderaptor/scripts/queue/pr-queue.sh lock`. Don't give each worktree its own copy (memory is limited: WSL has 8 GB).
+  `pr-queue.sh lock` holds the lock for one command only, so one lock call covers the whole run (e.g.
+  `~/code/clauderaptor/scripts/queue/pr-queue.sh lock sh -c 'npm run e2e:db:start && npm run test:e2e'`).
+  When the run has ended and you start no other run in the same turn, stop the stack in that turn, in a separate locked call
+  (`~/code/clauderaptor/scripts/queue/pr-queue.sh lock npm run e2e:db:stop`), and say so in your reply. Don't leave it up for a run that may come later.
 - To make a slow suite faster, parallelize inside one run: several test workers, each with its own data
   (separate test accounts, unique record names, cleanup of only its own records or mail). Before raising the
   worker count, find what tests share: accounts, per-user rows, global cleanup. Measure the time before and after.

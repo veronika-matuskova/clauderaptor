@@ -8,7 +8,7 @@ export TQ="$TMP/t" PR_QUEUE_DIR="$TMP/state" PR_QUEUE_CHECKS_WAIT=0 PR_QUEUE_POL
 export CLAUDE_CONFIG_DIR="$TMP/claude-config"; mkdir -p "$CLAUDE_CONFIG_DIR"
 echo "Stand-in user rule." > "$CLAUDE_CONFIG_DIR/CLAUDE.md"
 unset REVIEW_DIR REVIEW_TIMEOUT PR_QUEUE_REVIEW REVIEW_MODEL REVIEW_EFFORT REVIEW_CONFIG   # reviews go to $PR_QUEUE_DIR/reviews, not a real folder
-unset SNIFF_CONFIG SNIFF_IN_SESSION REVIEW_SNIFF REVIEW_BY   # REVIEW_BY: a queue's test review of this repo sets it
+unset SNIFF_CONFIG SNIFF_IN_SESSION REVIEW_SNIFF REVIEW_BY REVIEW_BRIEF   # REVIEW_BY, REVIEW_BRIEF: a test review of this repo sets them
 mkdir -p "$TQ/bin" "$TQ/passed"
 Q() { PATH="$TQ/bin:$PATH" bash "$ROOT/scripts/queue/pr-queue.sh" "$@" </dev/null 2>&1; }
 
@@ -1022,6 +1022,8 @@ assert_contains "A8: round 2, confirmed critical: needs the user" "$out" \
 assert "A8: no PR"                           test ! -s "$TQ/created.log"
 assert "A8: job in failed/"                  in_failed crit8
 assert_contains "A8: escalated confirmed_critical" "$(ev fix/crit8 'one("escalated")["reason"], one("escalated")["review_file"].endswith("-judge.md")')" "('confirmed_critical', True)"
+assert_contains "A8: job_failed judge/judge" "$(ev fix/crit8 'failed()')" "judge/judge"
+assert_contains "A8: job_failed has found: the code review" "$(ev fix/crit8 'one("job_failed")["found"]')" "['code']"
 # The round limit (A10): rounds 3 and 4 go back to the agent, round 5 to the user.
 echo '1. [CONFIRMED important] crit8.txt:1: x' > "$TQ/judge_sniff"
 for r in 3 4 5; do
@@ -1034,17 +1036,20 @@ done
 assert_contains "A10: round 5: needs the user" "$out" \
   "FAILED fix/crit8: needs your decision: the branch still had changes to make after 5 judged rounds (judge: $PR_QUEUE_DIR/reviews/fix-crit8-"
 assert_contains "A10: escalated round_limit" "$(ev fix/crit8 '[r["reason"] for r in evs if r["event"] == "escalated"]')" "['round_limit']"
+assert_contains "A10: job_failed judge/judge" "$(ev fix/crit8 'failed()')" "judge/judge"
+assert_contains "A10: job_failed has found: the code review" "$(ev fix/crit8 'one("job_failed")["found"]')" "['code']"
 
 # An agent's own ready test review (review.sh --tests, REVIEW_BY unset) that the queue then reuses keeps its mark;
 # the code review the queue runs is the queue's.
 reset_pr; mkwt agentrev; : > "$TQ/claude.log"
 PATH="$TQ/bin:$PATH" bash "$ROOT/scripts/queue/review.sh" --tests "$TMP/wt-agentrev" >/dev/null 2>&1
 ah="$(git -C "$TMP/wt-agentrev" rev-parse --short=12 HEAD)"
-assert "A3 (24a-2): the agent's test review: by agent" test "$(by "fix-agentrev-$ah-tests.json")" = agent
+assert "A3 (24a-2): the agent's test review: by agent" test "$(by "fix-agentrev-$ah-tests-agent.json")" = agent
 Q add "$TMP/wt-agentrev" fix "Agent review" >/dev/null; out="$(Q run)"
 assert_contains "A3 (24a-2): the queue reuses it" "$(cat "$RQ/logs/fix/agentrev.log")" "test review: already reviewed as ready"
+assert "24a: the queue wrote no test review of its own" test ! -e "$PR_QUEUE_DIR/reviews/fix-agentrev-$ah-tests.md"
 assert "A3 (24a-2): one test review session, the agent's" test "$(test_reviews | wc -l)" -eq 1
-assert "A3 (24a-2): its sidecar still by agent" test "$(by "fix-agentrev-$ah-tests.json")" = agent
+assert "A3 (24a-2): its sidecar still by agent" test "$(by "fix-agentrev-$ah-tests-agent.json")" = agent
 assert "A3 (24a-2): the queue's own code review: by queue" test "$(by "fix-agentrev-$ah-medium-notests.json")" = queue
 assert_contains "A3 (24a-2): then merged" "$out" "MERGED fix/agentrev"
 

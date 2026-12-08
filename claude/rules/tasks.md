@@ -1,0 +1,37 @@
+# Task store
+
+This rule is for the main session: the one that talks to the user, writes requests and runs the queue. Agents in
+worktrees and the queue's `claude -p` sessions (plan, code and test reviews, judge, sniff) never change the store,
+and a review raises no finding about it.
+
+The store is `~/code/clauderaptor/apps/stats/tasks.py` (below, `tasks.py` means that path; run it with `python3`).
+A ref is `<epic>/<number>` or `@<id>`, as `tasks.py list` prints them. The epic is the request's top-level folder in
+`tasks/`; a file is written relative to the epic folder (`requests/7b-x.md`, not `tasks/...` and not absolute).
+
+- **You write a request file in `tasks/<epic>/…`:** first run `tasks.py list <epic>`.
+  - No story for it: `tasks.py add <epic> "<title>" --number <n> --desc "<one line>" --status in-progress --file <path>`.
+    Add `--parent <epic>/<m>` when it is a part of request `<m>`. If the epic is missing, run `tasks.py add-epic <folder>` first.
+  - A story exists (the idea it came from): `tasks.py edit <ref> --number <n> --add-file <path>`, then
+    `tasks.py status <ref> in-progress`.
+  - A later file for the same request (a replan, a mockup): `tasks.py edit <ref> --add-file <path>`.
+- **Its branch merges:** `tasks.py status <ref> done`.
+  - If the merged brief has `## Later parts`, add each part under the request's top story with
+    `tasks.py add <epic> "<part title>" --parent <ref> --status idea` (no number), so the top story stays open.
+    When that part's request is written, take its story over as above. The top story is done when its last part merges.
+- **You drop the request:** `tasks.py status <ref> dropped`.
+- **"add an idea to <project>: <text>":** the epic is the one epic whose name contains the project's name; with no
+  match or several, ask the user which (offer `tasks.py add-epic`) and add nothing. Then
+  `tasks.py add <epic> "<short title>" --desc "<whole text, line breaks turned into spaces>"` (status idea, no
+  number). Quote the `added @<id> …` line in the reply.
+- **`tasks: <reason>` (exit 2):** follow its hint (e.g. `tasks.py import` when the db is empty but `tasks.json`
+  holds a backup; a db that has epics needs `tasks.py import --replace`) or show the error to the user. Never edit
+  `tasks.db` or `tasks.json` by hand, and never repoint `$CLAUDERAPTOR_TASKS_STATE_DIR` or `$CLAUDERAPTOR_TASKS_DIR`
+  to get past a guard.
+
+Where it lives: the db is `${XDG_STATE_HOME:-~/.local/state}/clauderaptor-tasks/tasks.db` (or
+`$CLAUDERAPTOR_TASKS_STATE_DIR`), never in a checkout. Every change rewrites `tasks.json` in the main checkout's
+`tasks/`, also when run from a worktree.
+
+Privacy: nothing from the store, `tasks.json` or `tasks/` (titles, descriptions, epic names, file text) goes into a
+public repo: not its files, tests, commits, PR bodies or issues. Tests use made-up data. Request numbers in commit
+subjects, such as `(request 28c)`, are fine.

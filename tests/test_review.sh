@@ -6,7 +6,7 @@ source "$(dirname "$0")/lib.sh"
 
 mkdir -p "$TMP/bin"
 unset REVIEW_TIMEOUT REVIEW_MODEL REVIEW_EFFORT REVIEW_CONFIG   # the documented overrides, if the user exported one
-unset REVIEW_SNIFF SNIFF_CONFIG SNIFF_IN_SESSION REVIEW_BY   # REVIEW_BY: a queue's test review of this repo sets it
+unset REVIEW_SNIFF SNIFF_CONFIG SNIFF_IN_SESSION REVIEW_BY REVIEW_BRIEF   # REVIEW_BY, REVIEW_BRIEF: a test review of this repo sets them
 # The user's rules: a stand-in for ~/.claude, which the tests never touch.
 export REVIEW_DIR="$TMP/reviews" STUB="$TMP/stub" CLAUDE_CONFIG_DIR="$TMP/claude-config"
 # rules is a link, as install.sh makes ~/.claude/rules.
@@ -315,8 +315,8 @@ EOF
 out="$(rv --tests "$W/sub")"
 assert_contains "tests: needs changes -> exit 1" "$out" "exit=1"
 assert_contains "tests: prints the findings"  "$out" "no test fails"
-assert_contains "tests: names the saved file" "$out" "(saved to $REVIEW_DIR/feat-notes-$sha-tests.md)"
-assert_contains "tests: title, cost and time" "$(head -1 "$REVIEW_DIR/feat-notes-$sha-tests.md")" \
+assert_contains "tests: names the saved file (an agent's: -tests-agent)" "$out" "(saved to $REVIEW_DIR/feat-notes-$sha-tests-agent.md)"
+assert_contains "tests: title, cost and time" "$(head -1 "$REVIEW_DIR/feat-notes-$sha-tests-agent.md")" \
   "# Test review of feat/notes at $sha (cost \$0.42, 61 s, sonnet at medium effort)"
 assert_contains "tests: runs in the worktree" "$(cat "$STUB/cwd")" "$W"
 args="$(cat "$STUB/args")"; mb="$(git -C "$W" merge-base main HEAD)"
@@ -357,6 +357,47 @@ git -C "$TMP/repo" update-ref -d refs/remotes/origin/main
 commit 15; echo "echo x >> '$W/new.txt'" > "$STUB/hook"
 assert_contains "tests: changed worktree -> exit 2" "$(rv --tests "$W")" "moved or changed during the review"
 rm "$W/new.txt" "$STUB/hook"
+# 24a: a merge moves the main checkout's HEAD (the queue fast-forwards it) while an agent's own test review runs:
+# the test review is still saved. A code review still fails on it, and a test review still fails when the main
+# checkout switches branch.
+commit 17; echo "git -C '$TMP/repo' commit -q --allow-empty -m merged" > "$STUB/hook"
+out="$(rv --tests "$W")"
+assert_contains "24a: tests: the main checkout moved -> still reviewed (exit 0)" "$out" "exit=0"
+assert_not_contains "24a: tests: the main checkout moved -> no failure" "$out" "moved or changed during the review"
+assert "24a: tests: the main checkout moved -> saved" test -f "$REVIEW_DIR/feat-notes-$sha-tests-agent.md"
+git -C "$TMP/repo" reset -q --hard HEAD~1
+out="$(rv "$W")"
+assert_contains "24a: code: the main checkout moved -> exit 2" "$out" "exit=2"
+assert_contains "24a: code: the main checkout moved -> says so" "$out" "or the main checkout $TMP/repo moved or changed during the review"
+git -C "$TMP/repo" reset -q --hard HEAD~1
+printf '1. important: a.js:3: x.\nVerdict: needs changes\n' > "$TMP/code-review.md"; printf 'To fix: none\nVerdict: ready\n' > "$STUB/result"
+out="$(rv --judge "$W" "$TMP/code-review.md")"
+assert_contains "24a: judge: the main checkout moved -> exit 2" "$out" "exit=2"
+assert_contains "24a: judge: the main checkout moved -> says so" "$out" "or the main checkout $TMP/repo moved or changed during the review"
+git -C "$TMP/repo" reset -q --hard HEAD~1
+commit 17b; echo "git -C '$TMP/repo' checkout -q -b other2" > "$STUB/hook"
+assert_contains "24a: tests: the main checkout switched branch -> exit 2" "$(rv --tests "$W")" "moved or changed during the review"
+git -C "$TMP/repo" checkout -q main; rm "$STUB/hook"
+# 24a: the queue's test review of a commit doesn't overwrite an agent's own one: each has its file and sidecar.
+commit 18; printf 'Agent run.\nVerdict: needs changes\n' > "$STUB/result"
+assert_contains "24a: the agent's run saved apart" "$(rv --tests "$W")" "(saved to $REVIEW_DIR/feat-notes-$sha-tests-agent.md)"
+printf 'Queue run.\nVerdict: needs changes\n' > "$STUB/result"
+out="$(REVIEW_BY=queue rv --tests "$W")"
+assert_contains "24a: the queue's run reviewed again (needs changes isn't reused)" "$out" "Queue run."
+assert_contains "24a: the queue's run saved as -tests.md" "$out" "(saved to $REVIEW_DIR/feat-notes-$sha-tests.md)"
+assert_contains "24a: the agent's review kept" "$(cat "$REVIEW_DIR/feat-notes-$sha-tests-agent.md")" "Agent run."
+assert_contains "24a: the agent's sidecar kept" "$(cat "$REVIEW_DIR/feat-notes-$sha-tests-agent.json")" '"by": "agent"'
+assert_contains "24a: the queue's sidecar" "$(cat "$REVIEW_DIR/feat-notes-$sha-tests.json")" '"by": "queue"'
+# Only REVIEW_BY=queue exactly is the queue's: any other value (Queue) is an agent's run, saved apart.
+commit 18b; out="$(REVIEW_BY=Queue rv --tests "$W")"
+assert_contains "24a: REVIEW_BY=Queue: saved as the agent's" "$out" "(saved to $REVIEW_DIR/feat-notes-$sha-tests-agent.md)"
+assert "24a: REVIEW_BY=Queue: no -tests.md" test ! -e "$REVIEW_DIR/feat-notes-$sha-tests.md"
+# An agent's run reuses the queue's ready review of the commit.
+commit 19; printf 'Queue run.\nVerdict: ready\n' > "$STUB/result"; REVIEW_BY=queue rv --tests "$W" >/dev/null
+out="$(rv --tests "$W")"
+assert_contains "24a: the agent reuses the queue's ready review" "$out" "(saved to $REVIEW_DIR/feat-notes-$sha-tests.md)"
+assert "24a: the agent's reuse runs no session" test ! -f "$STUB/args"
+assert "24a: the agent's reuse writes no file" test ! -e "$REVIEW_DIR/feat-notes-$sha-tests-agent.md"
 commit 16; mkdir "$TMP/bare"; cp "$ROOT/scripts/queue/review.sh" "$ROOT/scripts/queue/review.conf" "$TMP/bare/"
 out="$(PATH="$TMP/bin:$PATH" bash "$TMP/bare/review.sh" --tests "$W" 2>&1)"
 assert_contains "tests: instructions file missing" "$out" "missing $TMP/bare/review-tests.md"
@@ -593,6 +634,10 @@ commit 25; out="$(jr "$imp")"
 assert_contains "A10: round 5 -> exit 3" "$out" "exit=3"
 assert_contains "A10: round 5 says the limit" "$out" "the judge found changes to make in 5 judged rounds (also in $first): the user decides"
 assert_not_contains "A10: round 5 isn't a critical finding" "$out" "confirmed a critical finding"
+# After the limit, every later round (the user answered the round-5 escalation with "fix it") goes to the user too.
+commit 30; out="$(jr "$imp")"
+assert_contains "A10: round 6 -> exit 3" "$out" "exit=3"
+assert_contains "A10: round 6 says the limit" "$out" "the judge found changes to make in 6 judged rounds (also in $first): the user decides"
 rm "$REVIEW_DIR/feat-notes-x-0123456789ab-judge.md"
 
 # An escalation is a judge's verdict only; from a code review it is no verdict.
@@ -680,8 +725,8 @@ assert "sidecar: private (0600)"              test "$(stat -c %a "$j")" = 600
 assert "sidecar: no temp file left"           test -z "$(find "$REVIEW_DIR" -name '.sidecar-*')"
 assert_contains "sidecar: the review is unchanged" "$(cat "$REVIEW_DIR/feat-notes-$sha-high.md")" "CANARY-7f3a"
 full_json $'CANARY-7f3a\nVerdict: ready'
-out="$(rv --tests "$W")"; j="$REVIEW_DIR/feat-notes-$sha-tests.json"
-assert_contains "sidecar: tests ids"          "$(sc "$j" "$ids_of")" "[1, \"tests\", \"feat/notes\", \"$full\", null, \"feat-notes-$sha-tests.md\", \"sess-1234\", null]"
+out="$(rv --tests "$W")"; j="$REVIEW_DIR/feat-notes-$sha-tests-agent.json"
+assert_contains "sidecar: tests ids"          "$(sc "$j" "$ids_of")" "[1, \"tests\", \"feat/notes\", \"$full\", null, \"feat-notes-$sha-tests-agent.md\", \"sess-1234\", null]"
 assert_contains "sidecar: tests numbers"      "$(sc "$j" "$nums_of + [d[\"usage\"], d[\"model_usage\"]]")" "${nums%]}, $usage, $musage]"
 assert_contains "sidecar: tests verdict and exit" "$(sc "$j" '[d["verdict"], d["exit"]]')" '["ready", 0]'
 assert_not_contains "sidecar: tests: not the text" "$(cat "$j")" "CANARY"
@@ -689,6 +734,8 @@ assert_contains "A1 (24a-2): REVIEW_BY unset: the tests sidecar is by agent" "$(
 # A cached "already reviewed as ready" run writes no new sidecar: the queue's reuse of an agent's review keeps its mark.
 out="$(REVIEW_BY=queue rv --tests "$W")"
 assert_contains "sidecar: a cached run by the queue" "$out" "already reviewed as ready"
+assert_contains "24a: the queue reuses the agent's ready review" "$out" "(saved to $REVIEW_DIR/feat-notes-$sha-tests-agent.md)"
+assert "24a: the queue's reuse writes no file of its own" test ! -e "$REVIEW_DIR/feat-notes-$sha-tests.md"
 assert_contains "sidecar: a cached run keeps the agent's mark" "$(sc "$j" 'd["by"]')" '"agent"'
 rm "$j"; out="$(rv --tests "$W")"
 assert_contains "sidecar: cached run"         "$out" "already reviewed as ready"
@@ -709,7 +756,7 @@ REVIEW_BY='' rv "$W" >/dev/null
 assert_contains "A1 (24a-2): REVIEW_BY empty: by agent" "$(sc "$j" 'd["by"]')" '"agent"'
 REVIEW_BY=Queue rv "$W" >/dev/null
 assert_contains "A1 (24a-2): REVIEW_BY=Queue: by agent" "$(sc "$j" 'd["by"]')" '"agent"'
-rm "$REVIEW_DIR/feat-notes-$sha-tests.md"; REVIEW_BY=queue rv --tests "$W" >/dev/null   # (the ready one would be reused)
+rm "$REVIEW_DIR/feat-notes-$sha-tests-agent.md"; REVIEW_BY=queue rv --tests "$W" >/dev/null   # (the ready one would be reused)
 assert_contains "A1 (24a-2): REVIEW_BY=queue: the tests sidecar by queue" "$(sc "$REVIEW_DIR/feat-notes-$sha-tests.json" 'd["by"]')" '"queue"'
 REVIEW_BY=queue rv --judge "$W" "$TMP/code-review.md" >/dev/null
 assert_contains "A1 (24a-2): REVIEW_BY=queue: the judge sidecar by queue" "$(sc "$REVIEW_DIR/feat-notes-$sha-judge.json" 'd["by"]')" '"queue"'
@@ -1466,7 +1513,8 @@ SN1="$(git -C "$SN" rev-parse HEAD)"
 echo "New rule: HEAD's." > "$SN/CLAUDE.md"; git -C "$SN" commit -q -am two
 printf 'Mode: claims\nAuthor: developer\n1: All tests pass, BUNDLE-CANARY.\n' > "$TMP/bundle.md"
 printf 'Claim (line 1): All tests pass. | evidence named: none | found: no | too good to be true: no\n' > "$STUB/result"
-listing() { ls -laR "$REVIEW_DIR" "$BRIEF_DIR" 2>&1; }
+# -A, not -a: '..' is $TMP, which the test itself changes (sniff-marker), and on tmpfs a folder's size counts its entries
+listing() { ls -lAR "$REVIEW_DIR" "$BRIEF_DIR" 2>&1; }
 before_ls="$(listing)"; touch "$TMP/sniff-marker"
 out="$(rv --sniff "$SN" "$SN1" "$TMP/bundle.md")"
 assert_contains "A6: --sniff prints the session's result" "$out" "Claim (line 1): All tests pass. | evidence named: none"

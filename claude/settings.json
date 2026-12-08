@@ -12,6 +12,19 @@
     "type": "command",
     "command": "~/.claude/statusline.py"
   },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/statusline.py --session-start"
+          }
+        ]
+      }
+    ]
+  },
   "theme": "custom:iris-neon-dark",
   "modelSettings": {
     "claude-opus-5-5": {

@@ -34,7 +34,9 @@
 # ready isn't reviewed again with other ones: the cache goes by commit and level, not by model or effort.
 # REVIEW_SKIP_TESTS=1 tells /code-review to leave the quality of tests to the test review.
 # Reviews are saved to $REVIEW_DIR (default $PR_QUEUE_DIR/reviews, the folder pr-queue.sh uses) as
-# <branch>-<sha>-<level>.md (<level>-notests.md with REVIEW_SKIP_TESTS=1) or <branch>-<sha>-tests.md.
+# <branch>-<sha>-<level>.md (<level>-notests.md with REVIEW_SKIP_TESTS=1) or <branch>-<sha>-tests.md
+# (<branch>-<sha>-tests-agent.md for an agent's own test review: REVIEW_BY not queue). A test review doesn't fail
+# when the main checkout's HEAD moves meanwhile (after a merge, the queue fast-forwards it); the other reviews do.
 # A commit already reviewed as ready isn't reviewed again: for the code, at that level or a higher one, and
 # a review that left out the tests counts only for another one that does. Prints the findings and a last
 # line "Verdict: ready" or "Verdict: needs changes", then "(saved to <file>)".
@@ -106,10 +108,13 @@ verdict() {
 }
 # state: what must not change during a review: the worktree's HEAD and files, and where the main checkout is
 # (its files may change: someone may be working there). An audit or a plan may run in a checkout someone works in.
+# A test review leaves out the main checkout's HEAD (its branch still counts): an agent's own run
+# (claude/rules/tests.md) may overlap a merge, after which the queue fast-forwards the main checkout.
 state() {
   git -C "$wt" rev-parse HEAD; git -C "$wt" branch --show-current
   if [ "$mode" != suite ] && [ "$mode" != plan ]; then git -C "$wt" status --porcelain; fi
-  git -C "$main" rev-parse HEAD; git -C "$main" branch --show-current
+  if [ "$mode" != tests ]; then git -C "$main" rev-parse HEAD; fi
+  git -C "$main" branch --show-current
 }
 
 # change_base: sets against, the default branch to compare with (the branch origin/HEAD points to, else
@@ -312,10 +317,14 @@ that names it (e.g. A2) and says what is missing."
     title="Review of $branch at $sha (/code-review $level, "
     ;;
   tests)
-    out="$base-tests.md"
-    if [ "$(verdict "$out")" = ready ]; then
-      cat "$out"; echo "already reviewed as ready"; echo "(saved to $out)"; exit 0
-    fi
+    # An agent's own run is saved apart, so that the queue's run of the same commit doesn't overwrite it. A ready
+    # one of either is reused by both.
+    out="$base-tests.md"; [ "${REVIEW_BY:-}" = queue ] || out="$base-tests-agent.md"
+    for k in "$base-tests.md" "$base-tests-agent.md"; do
+      if [ "$(verdict "$k")" = ready ]; then
+        cat "$k"; echo "already reviewed as ready"; echo "(saved to $k)"; exit 0
+      fi
+    done
     change_base; rules_at="$mb"; rules_what="the base of the change, against $against"
     task="Review the tests of one change, following the instructions below (a change review).
 - Repo: $wt, branch $branch. The change: git diff ${mb:0:12} $sha (against $against). Review exactly commit $sha."

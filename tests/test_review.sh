@@ -638,6 +638,11 @@ assert_not_contains "A10: round 5 isn't a critical finding" "$out" "confirmed a 
 commit 30; out="$(jr "$imp")"
 assert_contains "A10: round 6 -> exit 3" "$out" "exit=3"
 assert_contains "A10: round 6 says the limit" "$out" "the judge found changes to make in 6 judged rounds (also in $first): the user decides"
+# A confirmed critical finding after the limit is still reported as one, not as the round limit.
+commit 31; out="$(jr 'Verdicts:\n1. [CONFIRMED critical] a.js:3: x\nTo fix: 1\nVerdict: needs changes\n')"
+assert_contains "A10: round 7 with a confirmed critical -> exit 3" "$out" "exit=3"
+assert_contains "A10: round 7 says a critical finding" "$out" "the judge confirmed a critical finding in judged round 7 (also changes in $first): the user decides"
+assert_not_contains "A10: round 7 isn't the round limit" "$out" "judged rounds"
 rm "$REVIEW_DIR/feat-notes-x-0123456789ab-judge.md"
 
 # An escalation is a judge's verdict only; from a code review it is no verdict.

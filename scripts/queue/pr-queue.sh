@@ -26,8 +26,11 @@
 #      - ready: nothing to fix, the job goes on;
 #      - needs changes: fails the job with "the judge confirmed changes to make (judge: <file>)", the agent's
 #        To fix list;
-#      - escalate (it rejected a finding that would be critical if real), or a second judged round with changes
-#        to make: fails the job with "needs your decision", for the user, not the agent.
+#        A judged round after the first with no critical finding says "judged round <n>, no critical finding" and
+#        to re-queue with --tests none once the findings are fixed;
+#      - escalate (it rejected a finding that would be critical if real), a confirmed critical finding in a judged
+#        round after the first, or changes to make in the 5th judged round or later: fails the job with "needs
+#        your decision", for the user, not the agent.
 #      PR_QUEUE_JUDGE=0 skips the judge: "needs changes" then fails the job as it is. The reviews and the
 #      judgements are saved in $REVIEW_DIR (default $PR_QUEUE_DIR/reviews), and the failure names them. A
 #      commit already reviewed (the code: at that level) or judged as ready isn't reviewed or judged again.
@@ -606,17 +609,31 @@ process() {
       local jfile; jfile="$(sed -n 's/^(saved to \(.*\))$/\1/p' <<<"$judged" | tail -1)"
       case "$review_rc" in
         0) echo "   the judge found nothing to fix (judge: $jfile)" | tee -a "$LOG" ;;
-        1) failjob judge judge "${findings#; }; the judge confirmed changes to make (judge: $jfile)$stail" found:list="${found_kinds%$'\n'}"; return ;;
-        3)
-          if grep -q 'two judged rounds' <<<"$judged"; then
-            emit escalated reason=two_rounds review_file:opt="${jfile##*/}"
-            failjob judge judge "needs your decision: the branch still had changes to make after two judged rounds (judge: $jfile)$stail" \
-              found:list="${found_kinds%$'\n'}"
-          else
-            emit escalated reason=critical_finding review_file:opt="${jfile##*/}"
-            failjob judge judge "needs your decision: the judge rejected a finding that would be critical if real (judge: $jfile)$stail" \
-              found:list="${found_kinds%$'\n'}"
+        1)
+          local rn; rn="$(sed -n 's/^judged round \([0-9][0-9]*\) with changes to make, none critical$/\1/p' <<<"$judged" | tail -1)"
+          if [ -n "$rn" ]; then
+            failjob judge judge "${findings#; }; the judge confirmed changes to make (judge: $jfile); judged round $rn, no critical finding: once the confirmed findings, code and tests, are fixed, re-queue with --tests none (code review and e2e still run)$stail" found:list="${found_kinds%$'\n'}"; return
           fi
+          failjob judge judge "${findings#; }; the judge confirmed changes to make (judge: $jfile)$stail" found:list="${found_kinds%$'\n'}"; return ;;
+        3)
+          local rn
+          rn="$(sed -n 's/^the judge confirmed a critical finding in judged round \([0-9][0-9]*\) .*$/\1/p' <<<"$judged" | tail -1)"
+          if [ -n "$rn" ]; then
+            emit escalated reason=confirmed_critical review_file:opt="${jfile##*/}"
+            failjob judge judge "needs your decision: the judge confirmed a critical finding in judged round $rn (judge: $jfile)$stail" \
+              found:list="${found_kinds%$'\n'}"
+            return
+          fi
+          rn="$(sed -n 's/^the judge found changes to make in \([0-9][0-9]*\) judged rounds .*$/\1/p' <<<"$judged" | tail -1)"
+          if [ -n "$rn" ]; then
+            emit escalated reason=round_limit review_file:opt="${jfile##*/}"
+            failjob judge judge "needs your decision: the branch still had changes to make after $rn judged rounds (judge: $jfile)$stail" \
+              found:list="${found_kinds%$'\n'}"
+            return
+          fi
+          emit escalated reason=critical_finding review_file:opt="${jfile##*/}"
+          failjob judge judge "needs your decision: the judge rejected a finding that would be critical if real (judge: $jfile)$stail" \
+            found:list="${found_kinds%$'\n'}"
           return ;;
         *) failjob judge review_error "${findings#; }; the judge didn't run: $(tail -1 <<<"$judged")$stail" found:list="${found_kinds%$'\n'}"; return ;;
       esac

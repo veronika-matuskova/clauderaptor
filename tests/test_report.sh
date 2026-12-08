@@ -2107,6 +2107,18 @@ assert_not_contains "tasks A4: the hidden folder is not an epic" "$(cat "$TP")" 
 assert_not_contains "tasks A4: notes.md neither" "$(cat "$TP")" 'epic-notes'
 assert "tasks A4: every epic section is wide" test "$(grep -o '<section id="epic-[a-z]*" class="wide">' "$TP" | wc -l)" -eq 3
 
+# The "Task store" notes escape the paths they show: a path with <b> in it comes out as &lt;b&gt;, never as a tag
+mkdir -p "$TMP/tx<b>ok" "$TMP/ts<b>bad"; printf 'not a database' >"$TMP/ts<b>bad/tasks.db"
+rt esc1 "$TMP/ts<b>none" "$TMP/tx<b>ok" >/dev/null; E1="$(cat "$TD/esc1/tasks.html")"
+assert_contains "tasks: a missing store's path is escaped in the Task store note" "$E1" "no task store yet at $TMP/ts&lt;b&gt;none/tasks.db"
+assert_not_contains "tasks: and no raw <b> from that path is in the page" "$E1" "ts<b>none"
+rt esc2 "$TMP/ts<b>bad" "$TMP/tx<b>ok" >/dev/null; E2="$(cat "$TD/esc2/tasks.html")"
+assert_contains "tasks: an unreadable store's path is escaped in the Task store note" "$E2" "can't read the task store $TMP/ts&lt;b&gt;bad/tasks.db: "
+assert_not_contains "tasks: and no raw <b> from that path is in the page" "$E2" "ts<b>bad"
+rt esc3 "$TMP/ts<b>none" "$TMP/tx<b>gone" >/dev/null; E3="$(cat "$TD/esc3/tasks.html")"
+assert_contains "tasks: a missing tasks folder's path (the error) is escaped in the Task store note" "$E3" "no tasks folder at $TMP/tx&lt;b&gt;gone"
+assert_not_contains "tasks: and no raw <b> from that path is in the page" "$E3" "tx<b>gone"
+
 # A5-A8: counts, folding, rows and order. Stories are [number, title, description, status, sub-stories].
 TS2="$TMP/tstate2"; TX2="$TMP/tasksfx2"
 mkstore "$TS2" "$TX2" '{"epics": {

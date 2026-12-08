@@ -37,7 +37,7 @@ page sends a heartbeat every minute; the server stops 10 minutes after its last 
 after the window closes. Opened as a plain file, the page has no script and the button stays hidden.
 
 The server serves Queue now at `/` (the `--out` file, `report.html`) and every other page at `/<file>` (Queue
-stats at `/queue-stats.html`, from the file next to `report.html`), each with the token; the sidebar's links on a
+stats at `/queue-stats.html`, Tasks at `/tasks.html`, from the files next to `report.html`), each with the token; the sidebar's links on a
 served page carry it. Any other path is 404, and Edge's one-time link opens only `/`.
 
 ## Layout
@@ -46,7 +46,7 @@ The app is a set of pages in a shadcn-like look. Each has the same top bar and t
 shows a breadcrumb, "PR queue / <page>", and on the right the last ingest, the **Theme** picker and **Refresh**. The
 sidebar (248px, on the left) starts with the logo and the name "clauderaptor stats", then lists the categories and
 their pages, so far "PR queue" with **Queue now** (`report.html`) and **Queue stats** (`queue-stats.html`, next to
-it), and "Knowledge" with **KB** (`kb.html`, next to it, see KB below), and under each page the links to its sections (Queue now has only one, so none). Categories and pages can be
+it), "Work" with **Tasks** (`tasks.html`, next to it, see Tasks below, and one link per epic), and "Knowledge" with **KB** (`kb.html`, next to it, see KB below), and under each page the links to its sections (Queue now has only one, so none). Categories and pages can be
 folded (a page with sections by its chevron); the served pages remember what is folded while the window is open.
 Each section is a card that can be collapsed by clicking its heading, and the served page remembers collapsed
 sections across Refresh (the plain file starts with all open).
@@ -172,6 +172,18 @@ Every change also writes the readable backup `tasks.json` (version 1) in the tas
 subcommand), else `$CLAUDERAPTOR_TASKS_DIR`, else the `tasks/` folder of the main checkout (also from a worktree),
 which git ignores. A db with no epics never overwrites a `tasks.json` that holds a backup. The Tasks page reads the
 db with `tasks.load(db)`.
+
+The **Tasks** page (category Work, `tasks.html`) shows the epics and stories, open work first: one wide section per
+epic, in stored order, then one for each folder of the tasks folder that is not a store epic (a folder only: "no story
+list yet"; hidden folders and files are skipped). An epic's heading shows "N open · M done" (its top-level stories,
+counted as `tasks.py list` does), or a "done" badge and a folded section when all of them are done. A story row has its
+number, title, description and status; a parent also "k/n done" and a fold-out with its sub-stories, at any depth. In
+every list the "in progress" stories come first, then the other open ones (stored order), and the done ones last in a
+closed "Show done (n)". The page reads the same db and tasks folder as `tasks.py` (no option of its own:
+`$CLAUDERAPTOR_TASKS_STATE_DIR` and `$CLAUDERAPTOR_TASKS_DIR`, which Refresh's rebuild inherits). It never fails: a
+first section "Task store" notes what is missing, `no task store yet at <db>: ...`, `no epics yet: ...`,
+`can't read the task store <db>: <reason>`, or `no tasks folder at <path>` (then only the store's epics show). Like the
+db, `tasks.html` is in `.gitignore` and the pre-commit hook refuses it.
 
 ## Data
 The db and the report stay on this machine, in `${XDG_STATE_HOME:-~/.local/state}/clauderaptor-stats/`, never in

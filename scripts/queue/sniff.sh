@@ -36,8 +36,8 @@
 #   that sha, not flagged on result=pass, else soft "no record".
 # - weasel words (soft): "should work", "probably", "seems to", "robust" or "comprehensive" in a line that
 #   claims something is done, fixed, passing or proven.
-# - too good to be true (soft), for a review: the input is a review file <branch>-<sha>-<low|medium|high|xhigh|
-#   tests>[-notests].md with its sidecar <review>.json next to it (as review.sh writes them), of kind code or
+# - too good to be true (soft), for a review: the input is a review file <branch>-<sha>-<low|medium|high|
+#   xhigh>[-notests].md or <branch>-<sha>-tests[-agent].md with its sidecar <review>.json next to it (as review.sh writes them), of kind code or
 #   tests, whose verdict is ready. It is flagged when its diff (added plus deleted lines of the sidecar's sha
 #   against its merge-base with the default branch: origin/HEAD's, else origin/main, main, origin/master or
 #   master) has more lines than max_diff_lines, or its session's duration_ms, cost_usd or num_turns is below that
@@ -924,7 +924,7 @@ if not_proven_none and not (brief or findings):
 # --- too good to be true: a ready review, against sniff.conf's thresholds ---
 CONF_KEYS = ["max_diff_lines", "code_min_seconds", "code_min_cost", "code_min_turns",
              "tests_min_seconds", "tests_min_cost", "tests_min_turns"]
-REVIEW_NAME_RE = re.compile(r"^.+-[0-9a-f]{7,40}-(?:low|medium|high|xhigh|tests)(?:-notests)?\.md$")
+REVIEW_NAME_RE = re.compile(r"^.+-[0-9a-f]{7,40}-(?:(?:low|medium|high|xhigh)(?:-notests)?|tests(?:-agent)?)\.md$")
 VERDICT_RE = re.compile(r"verdict:[\s*_`]*(ready|needs changes|escalate|questions|failed)", re.I)
 
 def read_conf(strict):

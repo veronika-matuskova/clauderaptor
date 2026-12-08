@@ -264,7 +264,7 @@ def sev_norm(raw):
 
 HEADER_RE = re.compile(r"^#\s+(Review|Test review|Judgement|Test suite audit) of (\S+) at ([0-9a-f]{7,40}) \((.*)\)\s*$")
 KIND_BY_TITLE = {"Review": "code", "Test review": "tests", "Judgement": "judge", "Test suite audit": "suite"}
-FILE_RE = re.compile(r"^(?P<b>.+)-(?P<sha>[0-9a-f]{7,40})(?:-(?P<sfx>low|medium|high|xhigh|tests|judge)(?P<nt>-notests)?)?\.md$")
+FILE_RE = re.compile(r"^(?P<b>.+)-(?P<sha>[0-9a-f]{7,40})(?:-(?P<sfx>low|medium|high|xhigh|tests|judge)(?P<nt>-notests)?(?:-agent)?)?\.md$")
 SUITE_RE = re.compile(r"^(?P<repo>.+)-suite-(?P<sha>[0-9a-f]{7,40})\.md$")
 VERDICT_RE = re.compile(r"verdict:[\s*_`]*(ready|needs changes|escalate|failed)", re.I)
 MUT_RE = re.compile(r"mutations?[\s*_`]*:[\s*_`]*(\d+) tried,\s*(\d+) caught,\s*(\d+) survived", re.I)

@@ -997,14 +997,47 @@ assert "A2 (24a-2): the queue's code review: one sidecar, by queue" test "$(by '
 assert "A2 (24a-2): its test review: by queue" test "$(by 'fix-real-*-tests.json')" = queue
 assert "A2 (24a-2): its judge: by queue" test "$(by 'fix-real-*-judge.json')" = queue
 assert_not_contains "events: confirmed changes are not escalated" "$(ev fix/real 'names()')" "escalated"
-# A second judged round with changes to make goes to the user.
+# A second judged round with no critical finding goes back to the agent (A7): re-queue with --tests none.
+echo '1. [CONFIRMED important] real.txt:1: x' > "$TQ/judge_sniff"
 echo second >> "$TMP/wt-real/real.txt"; git -C "$TMP/wt-real" commit -q -am second
 : > "$TQ/claude.log"; Q add "$TMP/wt-real" fix "Real" >/dev/null; out="$(Q run)"
-assert_contains "judge: two judged rounds need the user" "$out" \
-  "FAILED fix/real: needs your decision: the branch still had changes to make after two judged rounds (judge: $PR_QUEUE_DIR/reviews/fix-real-"
-assert "judge: two rounds, no PR"            test ! -s "$TQ/created.log"
-assert_contains "events: two judged rounds" "$(ev fix/real 'failed()')" "judge/judge"
-assert_contains "events: two rounds escalated" "$(ev fix/real 'one("escalated")["reason"], one("escalated")["review_file"].endswith("-judge.md")')" "('two_rounds', True)"
+assert_contains "A7: judged round 2, no critical: the failure" "$out" \
+  "; the judge confirmed changes to make (judge: $PR_QUEUE_DIR/reviews/fix-real-"
+assert_contains "A7: and says to re-queue with --tests none" "$out" \
+  "-judge.md); judged round 2, no critical finding: once the confirmed findings, code and tests, are fixed, re-queue with --tests none (code review and e2e still run)"
+assert_not_contains "A7: not the user's" "$out" "needs your decision"
+assert_not_contains "A7: no escalated event" "$(ev fix/real 'names()')" "escalated"
+assert_contains "A7: job_failed has found: both, for the judge" "$(ev fix/real 'one("job_failed")["found"]')" "['code', 'tests']"
+assert_contains "A7: job_failed judge/judge" "$(ev fix/real 'failed()')" "judge/judge"
+assert "A7: job in failed/"                  in_failed real
+assert "A7: no PR"                           test ! -s "$TQ/created.log"
+# A confirmed critical finding in a later round goes to the user (A8).
+reset_pr; echo "needs changes" > "$TQ/verdict"; mkwt crit8
+Q add "$TMP/wt-crit8" fix "Crit8" >/dev/null; Q run >/dev/null
+echo '1. [CONFIRMED critical] crit8.txt:1: x' > "$TQ/judge_sniff"
+echo second >> "$TMP/wt-crit8/crit8.txt"; git -C "$TMP/wt-crit8" commit -q -am second
+Q add "$TMP/wt-crit8" fix "Crit8" >/dev/null; out="$(Q run)"
+assert_contains "A8: round 2, confirmed critical: needs the user" "$out" \
+  "FAILED fix/crit8: needs your decision: the judge confirmed a critical finding in judged round 2 (judge: $PR_QUEUE_DIR/reviews/fix-crit8-"
+assert "A8: no PR"                           test ! -s "$TQ/created.log"
+assert "A8: job in failed/"                  in_failed crit8
+assert_contains "A8: escalated confirmed_critical" "$(ev fix/crit8 'one("escalated")["reason"], one("escalated")["review_file"].endswith("-judge.md")')" "('confirmed_critical', True)"
+assert_contains "A8: job_failed judge/judge" "$(ev fix/crit8 'failed()')" "judge/judge"
+assert_contains "A8: job_failed has found: the code review" "$(ev fix/crit8 'one("job_failed")["found"]')" "['code']"
+# The round limit (A10): rounds 3 and 4 go back to the agent, round 5 to the user.
+echo '1. [CONFIRMED important] crit8.txt:1: x' > "$TQ/judge_sniff"
+for r in 3 4 5; do
+  echo "round $r" >> "$TMP/wt-crit8/crit8.txt"; git -C "$TMP/wt-crit8" commit -q -am "round $r"
+  Q add "$TMP/wt-crit8" fix "Crit8" >/dev/null; out="$(Q run)"
+  if [ "$r" -lt 5 ]; then
+    assert_contains "A10: round $r, no critical: the agent's" "$out" "judged round $r, no critical finding: once the confirmed findings"
+  fi
+done
+assert_contains "A10: round 5: needs the user" "$out" \
+  "FAILED fix/crit8: needs your decision: the branch still had changes to make after 5 judged rounds (judge: $PR_QUEUE_DIR/reviews/fix-crit8-"
+assert_contains "A10: escalated round_limit" "$(ev fix/crit8 '[r["reason"] for r in evs if r["event"] == "escalated"]')" "['round_limit']"
+assert_contains "A10: job_failed judge/judge" "$(ev fix/crit8 'failed()')" "judge/judge"
+assert_contains "A10: job_failed has found: the code review" "$(ev fix/crit8 'one("job_failed")["found"]')" "['code']"
 
 # An agent's own ready test review (review.sh --tests, REVIEW_BY unset) that the queue then reuses keeps its mark;
 # the code review the queue runs is the queue's.
@@ -1191,11 +1224,29 @@ assert_not_contains "A13 (4a): an already-sniffed re-queue: nothing sniffed now"
 assert_contains "A13 (4a): an already-sniffed re-queue: the judge still gets the sniff file" "$(grep '^judge-sniff ' "$TQ/claude.log")" \
   "Sniff results on this commit (read with cat): $sf. Use them only"
 assert_not_contains "A12 (4a): not the judge's file" "$(cat "$sf") $out" "judgeclaim"
-# A new commit, judged again with changes to make: the second round needs the user, with the sniff's flags.
+# A new commit, judged again with changes to make: the second round, with the sniff's flags at the end, for a
+# round with no critical finding (A9) and with one.
 git -C "$TMP/wt-sniffjudge" commit -q --allow-empty -m again
+printf '%s\n1. [CONFIRMED important] x.txt:1: x\n' "$(cat "$TQ/judge_sniff")" > "$TQ/judge_sniff"
 Q add "$TMP/wt-sniffjudge" fix "Sniff judge" >/dev/null; out="$(Q run)"
-assert_contains "A5 (4a): two judged rounds end with the sniff's hard flags" "$out" \
-  "after two judged rounds (judge: $PR_QUEUE_DIR/reviews/fix-sniffjudge-$(s12 sniffjudge)-judge.md); the sniff has 1 hard flag(s) (sniff: $PR_QUEUE_DIR/reviews/fix-sniffjudge-$(s12 sniffjudge)-sniff.md)"
+sfj="$PR_QUEUE_DIR/reviews/fix-sniffjudge-$(s12 sniffjudge)"
+assert_contains "A9: a round with no critical ends with the sniff's hard flags" "$out" \
+  "; the judge confirmed changes to make (judge: ${sfj}-judge.md); judged round 2, no critical finding: once the confirmed findings, code and tests, are fixed, re-queue with --tests none (code review and e2e still run); the sniff has 1 hard flag(s) (sniff: ${sfj}-sniff.md)"
+git -C "$TMP/wt-sniffjudge" commit -q --allow-empty -m again2
+sfj="$PR_QUEUE_DIR/reviews/fix-sniffjudge-$(s12 sniffjudge)"
+printf '%s\n1. [CONFIRMED critical] x.txt:1: x\n' "$(cat "$TQ/judge_sniff")" > "$TQ/judge_sniff"
+Q add "$TMP/wt-sniffjudge" fix "Sniff judge" >/dev/null; out="$(Q run)"
+assert_contains "A9: a confirmed critical ends with the sniff's hard flags" "$out" \
+  "needs your decision: the judge confirmed a critical finding in judged round 3 (judge: ${sfj}-judge.md); the sniff has 1 hard flag(s) (sniff: ${sfj}-sniff.md)"
+# The round limit (round 5) ends with the sniff's hard flags too.
+for r in 4 5; do
+  git -C "$TMP/wt-sniffjudge" commit -q --allow-empty -m "again$r"
+  printf '%s\n1. [CONFIRMED important] x.txt:1: x\n' "$(grep '^Sniff:' "$TQ/judge_sniff")" > "$TQ/judge_sniff"
+  Q add "$TMP/wt-sniffjudge" fix "Sniff judge" >/dev/null; out="$(Q run)"
+done
+sfj="$PR_QUEUE_DIR/reviews/fix-sniffjudge-$(s12 sniffjudge)"
+assert_contains "A9: the round limit ends with the sniff's hard flags" "$out" \
+  "needs your decision: the branch still had changes to make after 5 judged rounds (judge: ${sfj}-judge.md); the sniff has 1 hard flag(s) (sniff: ${sfj}-sniff.md)"
 rm -f "$TQ/verdict" "$TQ/judge_sniff"
 # Every other failure of step 2 ends with the sniff's hard flags too: no judge (PR_QUEUE_JUDGE=0), a review that
 # didn't run, a judge that escalates, a judge that didn't run.

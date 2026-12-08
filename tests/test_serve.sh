@@ -489,6 +489,8 @@ out="$(sopen)"
 P3="$(state "$SD" pid)"; echo "$P3" >> "$TMP/pids"
 assert_contains "a server that doesn't take serve.json's token is not reused" "$out" "report: serving it at"
 assert "another pid again" test -n "$P3" -a "$P3" != "$P2"
+sleep 3  # a signalled server would have stopped by now
+assert "A5: and the one that did not answer is not signalled" alive "$P2"
 kill "$P2"; assert "the old one stops" gone "$P2"
 assert "and leaves the new one's serve.json alone" test "$(state "$SD" pid)" = "$P3"
 kill "$P3"; assert "the new one stops" gone "$P3"
@@ -554,6 +556,169 @@ t = srv.new_ticket()
 print(srv.use_ticket(t), srv.use_ticket(t))
 srv.server_close()' "$SV" 2>&1)"
 assert_contains "an expired ticket is refused; one in time works once" "$out" $'False\nTrue False'
+
+echo "-- open: a server running old code"
+# A copy of the stats app in the temp dir, so HERE is the copy: only the copy is changed, never the checkout.
+APP="$TMP/app"; cp -r "$ROOT/apps/stats" "$APP"; find "$APP" -name __pycache__ -prune -exec rm -rf {} +
+sopen2() { PATH="$TMP/bin:$PATH" STATS_EDGE="$TMP/bin/msedge.exe" python3 -I -B "$APP/serve.py" open --db "$DB" --idle 60 --windows-user alice 2>&1; }
+cur() { state "$SD" "$1"; }
+reg() { cur pid >> "$TMP/pids"; }
+UPD="the stats app was updated: run raptor-stats again"
+rm -f "$EDGE_ARGV"
+out="$(sopen2)"; reg; Q1="$(cur pid)"; QP="$(cur port)"
+assert_contains "the copy starts a server" "$out" "report: serving it at http://127.0.0.1:$QP/ (pid $Q1;"
+assert "A1: serve.json has a 64-hex-character code" test "$(python3 -I -B -c 'import json, re, sys; print(bool(re.fullmatch("[0-9a-f]{64}", json.load(open(sys.argv[1]))["code"])))' "$SD/serve.json")" = True
+out="$(sopen2)"
+assert_contains "A1: the same code: reuses the server" "$out" "report: reusing the server at http://127.0.0.1:$QP/ (pid $Q1)"
+assert_not_contains "A1: no replacing line" "$out" "replacing"
+assert "A1: the same pid in serve.json" test "$(cur pid)" = "$Q1"
+touch "$APP/report.py"
+out="$(sopen2)"
+assert_contains "A4: only the mtime changed: reuses" "$out" "report: reusing the server"
+assert_not_contains "A4: and does not replace" "$out" "replacing"
+echo "x = 1" > "$APP/extra.py"
+out="$(sopen2)"; rc=$?; reg; Q2="$(cur pid)"
+assert "A4: a new .py file: exit 0" test "$rc" -eq 0
+assert_contains "A4: a new .py file replaces the server" "$out" "report: the stats app was updated: replacing the server at http://127.0.0.1:$QP/ (pid $Q1)"
+assert "A4: the old one is gone" gone "$Q1"
+assert "A4: a new pid" test "$Q2" != "$Q1"
+mv "$APP/extra.py" "$APP/extrb.py"
+out="$(sopen2)"; rc=$?; reg; Q2b="$(cur pid)"
+assert "A4: a renamed .py file (same bytes, same place in the order): exit 0" test "$rc" -eq 0
+assert_contains "A4: the name is part of the fingerprint: replaces" "$out" "report: the stats app was updated: replacing the server at"
+assert "A4: the old one is gone (renamed)" gone "$Q2"
+rm -f "$APP/extrb.py"
+out="$(sopen2)"; reg; Q2c="$(cur pid)"
+assert_contains "A4: a removed .py file replaces too" "$out" "report: the stats app was updated: replacing the server at"
+assert "A4: the old one is gone (removed)" gone "$Q2b"
+# an unreadable file (a dangling link, sorted last), added under a running server whose code matched
+ln -s "$TMP/nowhere" "$APP/zz.py"
+r="$(req "$(cur port)" POST /refresh "X-Raptor-Token: $(cur token)")"
+assert "A4: a running server whose code became unreadable: refresh is 409" test "$(head -1 <<<"$r")" = 409
+assert_contains "A4: with the message" "$r" "$UPD"
+out="$(sopen2)"; rc=$?; reg; Q3="$(cur pid)"
+assert "A4: an unreadable .py file: exit 0" test "$rc" -eq 0
+assert_contains "A4: it replaces the server" "$out" "report: the stats app was updated: replacing the server at"
+assert_contains "A4: and serves a new one" "$out" "report: serving it at"
+assert "A4: the old one is gone (2)" gone "$Q2c"
+out="$(sopen2)"; rc=$?; reg; Q3b="$(cur pid)"
+assert "A4: still unreadable, so none matches: exit 0" test "$rc" -eq 0
+assert_contains "A4: a server that started with unreadable code is replaced again" "$out" "replacing the server"
+assert "A4: and it is gone" gone "$Q3"
+rm -f "$APP/zz.py"
+out="$(sopen2)"; reg; Q4="$(cur pid)"
+assert_contains "A4: readable again: replaces the server that could not read its code" "$out" "replacing the server"
+assert "and is gone" gone "$Q3b"
+# A2, A7
+rm -f "$EDGE_ARGV"; QP="$(cur port)"
+echo "# changed" >> "$APP/report.py"
+out="$(PATH="$TMP/bin:$PATH" STATS_EDGE="$TMP/bin/msedge.exe" timeout 30 python3 -I -B "$APP/serve.py" open --db "$DB" --idle 60 --windows-user alice 2>&1)"; rc=$?
+reg; Q5="$(cur pid)"; NP="$(cur port)"
+assert "A2/A7: exit 0, not a timeout" test "$rc" -eq 0
+assert_contains "A2: says it replaces the server" "$out" "report: the stats app was updated: replacing the server at http://127.0.0.1:$QP/ (pid $Q4)"
+assert_contains "A2: then serves a new one" "$out" "report: serving it at http://127.0.0.1:$NP/ (pid $Q5;"
+assert "A2: a new pid" test "$Q5" != "$Q4"
+assert "A2/A7: the old pid is gone" gone "$Q4"
+assert "A2: Edge started" wait_argv
+assert_contains "A2: Edge opened on the new port" "$(cat "$EDGE_ARGV")" "--app=http://127.0.0.1:$NP/?k="
+assert "A2: serve.json is still the new server's" test "$(cur pid)" = "$Q5"
+# A3
+python3 -I -B -c 'import json, sys; d = json.load(open(sys.argv[1])); del d["code"]; json.dump(d, open(sys.argv[1], "w"))' "$SD/serve.json"
+out="$(sopen2)"; reg; Q6="$(cur pid)"
+assert_contains "A3: a serve.json without code is replaced" "$out" "report: the stats app was updated: replacing the server at http://127.0.0.1:$NP/ (pid $Q5)"
+assert "A3: the old pid is gone" gone "$Q5"
+# A6
+(true) & DEAD=$!; wait "$DEAD"
+python3 -I -B -c 'import json, sys; d = json.load(open(sys.argv[1])); json.dump({"pid": int(sys.argv[2]), "port": d["port"], "token": d["token"]}, open(sys.argv[1], "w"))' "$SD/serve.json" "$DEAD"
+out="$(sopen2)"; rc=$?; reg; Q7="$(cur pid)"
+assert "A6: a pid that can't be signalled: exit 0" test "$rc" -eq 0
+assert_contains "A6: a new server is started" "$out" "report: serving it at"
+assert "A6: serve.json has the new pid" test "$Q7" != "$DEAD" -a "$Q7" != "$Q6"
+kill "$Q6" 2>/dev/null; assert "A6: (the previous server is stopped)" gone "$Q6"
+assert "A6: and the new server's serve.json stays" test "$(cur pid)" = "$Q7"
+# A8
+echo "# changed again" >> "$APP/report.py"
+PATH="$TMP/bin:$PATH" STATS_EDGE="$TMP/no-edge/msedge.exe" python3 -I -B "$APP/serve.py" open --db "$DB" --idle 60 --windows-user alice >"$TMP/q1" 2>&1 &
+qo1=$!
+PATH="$TMP/bin:$PATH" STATS_EDGE="$TMP/no-edge/msedge.exe" python3 -I -B "$APP/serve.py" open --db "$DB" --idle 60 --windows-user alice >"$TMP/q2" 2>&1 &
+qo2=$!
+wait "$qo1" "$qo2"
+reg; Q8="$(cur pid)"; both="$(cat "$TMP/q1" "$TMP/q2")"
+assert "A8: exactly one replacing line" test "$(grep -c '^report: the stats app was updated: replacing' <<<"$both")" -eq 1
+assert "A8: exactly one serving line" test "$(grep -c '^report: serving it at' <<<"$both")" -eq 1
+assert "A8: the other reuses the new server" test "$(grep -c "^report: reusing the server at .* (pid $Q8)" <<<"$both")" -eq 1
+assert "A8: the old server is gone" gone "$Q7"
+# A9, A10 on the running server Q8 (the copy's code matches it now)
+QP="$(cur port)"; QT="$(cur token)"
+assert "A9: refresh works while the code matches" test "$(code "$QP" POST /refresh "X-Raptor-Token: $QT")" = 200
+assert "A10: an unknown page is 404 with the token" test "$(code "$QP" GET "/new.html?t=$QT")" = 404
+assert_contains "A10: with 'not found'" "$(body "$QP" GET "/new.html?t=$QT")" "not found"
+M0="$(stat -c %Y.%y "$OUT")"; D0="$(grep -c 'refresh: done' "$SD/serve.log")"
+nev() { python3 -I -B -c 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("select count(*) from events_raw").fetchone()[0])' "$DB"; }
+event 7; N0="$(nev)"  # an event the ingest would pick up
+echo "# changed a third time" >> "$APP/report.py"
+r="$(req "$QP" POST /refresh "X-Raptor-Token: $QT")"
+assert "A9: refresh on outdated code is 409" test "$(head -1 <<<"$r")" = 409
+assert_contains "A9: with the message" "$(sed '1,/^$/d' <<<"$r")" "{\"ok\": false, \"error\": \"$UPD\"}"
+assert "A9: report.html is untouched" test "$(stat -c %Y.%y "$OUT")" = "$M0"
+assert "A9: no new 'refresh: done'" test "$(grep -c 'refresh: done' "$SD/serve.log")" = "$D0"
+assert "A9: the ingest did not run either: the new event is not in the db" test "$(nev)" = "$N0"
+r="$(req "$QP" GET "/new.html?t=$QT")"
+assert "A10: an unknown page with the token is 409" test "$(head -1 <<<"$r")" = 409
+assert_contains "A10: text/plain" "$r" "Content-Type: text/plain; charset=utf-8"
+assert "A10: with the message" test "$(sed '1,/^$/d' <<<"$r")" = "$UPD"
+assert "A10: without a token it stays 404" test "$(code "$QP" GET /new.html)" = 404
+assert "A10: with a wrong token it stays 404" test "$(code "$QP" GET "/new.html?t=nope")" = 404
+assert "A10: a known page is still served" test "$(code "$QP" GET "/tasks.html?t=$QT")" = 200
+kill "$Q8"; assert "the copy's server stops" gone "$Q8"
+
+echo "-- open: the old server gets SIGTERM, so a refresh in flight ends first"
+out="$(sopen2)"; reg; Q9="$(cur pid)"; QP="$(cur port)"; QT="$(cur token)"
+mkfifo "$HOLD"
+cat > "$TMP/term.py" <<'EOF2'
+import errno, http.client, os, sys, threading, time
+port, token, fifo, held, release = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+res = {}
+def refresh():
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+    c.request("POST", "/refresh", headers={"X-Raptor-Token": token})
+    res["status"] = c.getresponse().status
+t = threading.Thread(target=refresh)
+t.start()
+fd, deadline = None, time.monotonic() + 30
+while fd is None and time.monotonic() < deadline:
+    try:
+        fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+    except OSError as e:
+        if e.errno != errno.ENXIO:
+            raise
+        time.sleep(0.05)
+if fd is None:
+    sys.exit("the ingest never ran git")
+open(held, "w").close()  # the ingest is held now
+deadline = time.monotonic() + 30
+while not os.path.exists(release) and time.monotonic() < deadline:
+    time.sleep(0.05)
+os.unlink(fifo)
+os.write(fd, b"go\n")
+os.close(fd)
+t.join(60)
+print("refresh", res.get("status"))
+EOF2
+python3 -I -B "$TMP/term.py" "$QP" "$QT" "$HOLD" "$TMP/held" "$TMP/release" >"$TMP/term.out" 2>&1 &
+tpy=$!
+for _ in $(seq 300); do [ -e "$TMP/held" ] && break; sleep 0.1; done
+assert "SIGTERM: the refresh is held" test -e "$TMP/held"
+echo "# changed a fourth time" >> "$APP/report.py"
+out="$(sopen2)"; reg; Q10="$(cur pid)"
+assert_contains "SIGTERM: open replaces the server with a refresh running" "$out" "replacing the server at http://127.0.0.1:$QP/ (pid $Q9)"
+sleep 1
+assert "SIGTERM: the old server is still up while its refresh runs (SIGKILL would end it)" alive "$Q9"
+touch "$TMP/release"; wait "$tpy"
+assert_contains "SIGTERM: the held refresh finished with 200" "$(cat "$TMP/term.out")" "refresh 200"
+assert "SIGTERM: then the old server is gone" gone "$Q9"
+rm -f "$HOLD"
+kill "$Q10"; assert "the newest copy server stops" gone "$Q10"
 
 echo "-- no bytecode in the checkout"
 assert "no __pycache__ in apps/" test -z "$(find "$ROOT/apps" -name __pycache__)"

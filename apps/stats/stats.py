@@ -17,10 +17,14 @@ Sources, all in $PR_QUEUE_DIR (default ${XDG_STATE_HOME:-~/.local/state}/pr-queu
   authoritative numbers (and tests_skipped, else the -notests in a code review's name), and who ran the review:
   reviews.run_by is agent for a sidecar's "by": "agent" (an agent's own review.sh run, before it queues the
   branch), else queue (pr-queue.sh's "by": "queue", no by, no sidecar, any other value).
+  A review's finished is its sidecar's; without one, the job logs' time (see fix_review_times), else its .md's
+  mtime.
 - the brief sidecars in $BRIEF_DIR (default briefs/), written by review.sh --plan: only their session id, which
   makes that session a planner. Briefs are not reviews: they stay out of the reviews table and its costs.
 - results.log files (repos/*/results.log and the old single queue's): FAILED, MERGED and READY lines fill in
   the rounds of the time before a repo had events.
+- the job logs (repos/*/logs/**/*.log and the old single queue's logs/): each "== <time> <branch>" round and
+  the "(saved to <file>)" lines in it, the times of the reviews without a sidecar.
 - Claude Code's transcripts in --projects DIR (default ${CLAUDE_CONFIG_DIR:-~/.claude}/projects): */*.jsonl, one
   session each, and */<session>/subagents/*.jsonl, its subagents. Read incrementally like events.jsonl. Only an
   allowlist of fields is read, and nothing else is stored: message.id, message.model, the token counts in
@@ -563,6 +567,55 @@ def ingest_reviews(db, rdir):
         done += 1
     return done
 
+
+LOG_ROUND_RE = re.compile(r"^== (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) ")
+LOG_SAVED_RE = re.compile(r"^\(saved to (.+)\)\s*$")
+
+
+def log_review_rounds(state):
+    """{review file basename: the local start time of the last job-log round that saved it}, from the job logs
+    (logs/**/*.log of the old single queue, and repos/*/logs/**/*.log)."""
+    out = {}
+    paths = glob.glob(os.path.join(glob.escape(state), "logs", "**", "*.log"), recursive=True) + \
+        glob.glob(os.path.join(glob.escape(state), "repos", "*", "logs", "**", "*.log"), recursive=True)
+    for path in sorted(paths):
+        start = None
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                m = LOG_ROUND_RE.match(ln)
+                if m:
+                    start = m.group(1)
+                    continue
+                m = LOG_SAVED_RE.match(ln)
+                if m and start:
+                    out[os.path.basename(m.group(1).strip())] = start
+    return out
+
+
+def fix_review_times(db, state):
+    """finished of each review without a sidecar (the reviews from before the sidecars), from the job logs
+    rather than its .md's mtime, which a copy or a move of the review folder resets: the start of the round
+    that saved it plus its duration, and a judge's plus the longest code or test review of its commit (it runs
+    after them). A judge no log names gets the latest such log time of a review of its commit. A review neither
+    covers keeps its mtime."""
+    rounds = log_review_rounds(state)
+    rows = db.execute("SELECT id, kind, branch, sha, duration_s FROM reviews WHERE sidecar = 0").fetchall()
+    longest = {}  # (branch, sha) -> the longest duration of its code and test reviews
+    for kind, branch, sha, dur in db.execute("SELECT kind, branch, sha, duration_s FROM reviews"):
+        if kind in ("code", "tests") and dur is not None:
+            longest[(branch, sha)] = max(longest.get((branch, sha), 0), dur)
+    times, latest = {}, {}  # review id -> its log time; (branch, sha) -> the latest of its reviews' log times
+    for rid, kind, branch, sha, dur in rows:
+        start = local_ts(rounds[rid]) if rid in rounds else None
+        if start:
+            extra = (dur or 0) + (longest.get((branch, sha), 0) if kind == "judge" else 0)
+            times[rid] = iso(epoch(start) + extra)
+            if kind in ("code", "tests"):
+                latest[(branch, sha)] = max(latest.get((branch, sha), ""), times[rid])
+    for rid, kind, branch, sha, _ in rows:
+        if kind == "judge" and rid not in times and (branch, sha) in latest:
+            times[rid] = latest[(branch, sha)]
+    db.executemany("UPDATE reviews SET finished = ? WHERE id = ?", [(t, rid) for rid, t in times.items()])
 
 # --- transcripts ----------------------------------------------------------------------------------------------
 
@@ -1353,6 +1406,7 @@ def ingest(dbpath, projects=None):
     with db:
         new = ingest_events(db, events)
         changed = ingest_reviews(db, rdir)
+        fix_review_times(db, state)
         link_reviews(db, *rebuild_jobs(db, state))
         files, new_msgs, skipped = ingest_transcripts(db, projects or default_projects())
         classify_sessions(db, state)

@@ -1178,6 +1178,13 @@ printf '{"v":1,"kind":"tests","file":"feat-s-888888888888-tests.md","cost_usd":0
 # shellcheck disable=SC2016  # literal dollar signs, not expansions
 { printf '# Judgement of feat/u at eeeeeeeeeeee (cost $0.10, 10 s)\nVerdict: ready\n' > "$RL/feat-u2-eeeeeeeeeeee-judge.md"
   printf '# Judgement of feat/u at eeeeeeeeeeee (cost $0.10, 10 s)\nVerdict: ready\n' > "$RL/feat-u3-eeeeeeeeeeee-judge.md"; }
+# feat/g's commit: a code review (60 s) that sorts first by id but finishes later than its test review (30 s),
+# a logged judge that ran longest (200 s), and a judge no log names.
+# shellcheck disable=SC2016  # literal dollar signs, not expansions
+{ printf '# Review of feat/g at aaaaaaaaaaaa (/code-review medium, cost $0.40, 60 s)\nVerdict: needs changes\n' > "$RL/feat-g-aaaaaaaaaaaa-medium.md"
+  printf '# Test review of feat/g at aaaaaaaaaaaa (cost $0.30, 30 s)\nVerdict: needs changes\n' > "$RL/feat-g-aaaaaaaaaaaa-tests.md"
+  printf '# Judgement of feat/g at aaaaaaaaaaaa (cost $0.10, 200 s)\nVerdict: needs changes\n' > "$RL/feat-g-aaaaaaaaaaaa-judge.md"
+  printf '# Judgement of feat/g at aaaaaaaaaaaa (cost $0.10, 10 s)\nVerdict: ready\n' > "$RL/feat-g2-aaaaaaaaaaaa-judge.md"; }
 touch -d '2026-12-07 22:31:46' "$RL"/*.md
 # feat/t's test review ran in two rounds at the same commit: the file is the second's.
 cat > "$SL/repos/one/logs/feat/t.log" <<EOF
@@ -1197,6 +1204,12 @@ cat > "$SL/logs/feat/u.log" <<EOF
 (saved to $RL/feat-u-eeeeeeeeeeee-medium.md)
 == 2026-05-02 15:00:00 feat/u
 (saved to $RL/feat-u2-eeeeeeeeeeee-judge.md)
+== 2026-05-04 13:00:00 feat/g
+(saved to $RL/feat-g-aaaaaaaaaaaa-tests.md)
+== 2026-05-04 14:00:00 feat/g
+(saved to $RL/feat-g-aaaaaaaaaaaa-medium.md)
+== 2026-05-04 15:00:00 feat/g
+(saved to $RL/feat-g-aaaaaaaaaaaa-judge.md)
 EOF
 PR_QUEUE_DIR="$SL" ingest "$DBL" >/dev/null
 FT="SELECT finished FROM reviews WHERE id"
@@ -1211,6 +1224,10 @@ assert "a judge no log names: the latest review of its commit" \
 assert "a logged judge: its own log time" test "$(QL "$FT = 'feat-u2-eeeeeeeeeeee-judge.md'")" = 2026-05-02T15:02:10.000Z
 assert "a judge no log names: not another judge's later log time" \
   test "$(QL "$FT = 'feat-u3-eeeeeeeeeeee-judge.md'")" = 2026-05-02T09:02:00.000Z
+assert "a logged judge longer than the reviews: its own duration plus only the longest code or test review" \
+  test "$(QL "$FT = 'feat-g-aaaaaaaaaaaa-judge.md'")" = 2026-05-04T15:04:20.000Z
+assert "a judge no log names: the latest log time of its commit's reviews, not the first by id" \
+  test "$(QL "$FT = 'feat-g2-aaaaaaaaaaaa-judge.md'")" = 2026-05-04T14:01:00.000Z
 assert "a judge with no log and no logged review of its commit: its mtime" \
   test "$(QL "$FT = 'feat-w-999999999999-judge.md'")" = 2026-12-07T22:31:46.000Z
 assert "a saved line before any round: its mtime" test "$(QL "$FT = 'feat-v-ffffffffffff-medium.md'")" = 2026-12-07T22:31:46.000Z
@@ -1219,7 +1236,7 @@ touch -d '2026-12-08 00:00:00' "$RL/feat-t-dddddddddddd-medium.md"
 PR_QUEUE_DIR="$SL" ingest "$DBL" >/dev/null
 assert "a .md read again keeps its log time" test "$(QL "$FT = 'feat-t-dddddddddddd-medium.md'")" = 2026-05-01T10:01:00.000Z
 assert "ingesting again changes no time" test "$(QL "SELECT group_concat(finished, ' ') FROM (SELECT finished FROM reviews ORDER BY id)")" \
-  = "2026-05-03T08:00:00.000Z 2026-05-01T12:01:10.000Z 2026-05-01T10:01:00.000Z 2026-05-01T11:00:30.000Z 2026-05-02T09:02:00.000Z 2026-05-02T09:02:00.000Z 2026-05-02T15:02:10.000Z 2026-05-02T09:02:00.000Z 2026-12-07T22:31:46.000Z 2026-12-07T22:31:46.000Z"
+  = "2026-05-04T15:04:20.000Z 2026-05-04T14:01:00.000Z 2026-05-04T13:00:30.000Z 2026-05-04T14:01:00.000Z 2026-05-03T08:00:00.000Z 2026-05-01T12:01:10.000Z 2026-05-01T10:01:00.000Z 2026-05-01T11:00:30.000Z 2026-05-02T09:02:00.000Z 2026-05-02T09:02:00.000Z 2026-05-02T15:02:10.000Z 2026-05-02T09:02:00.000Z 2026-12-07T22:31:46.000Z 2026-12-07T22:31:46.000Z"
 
 echo "-- no bytecode in the checkout"
 # Run as a script and imported (the py helper), stats.py leaves no __pycache__ next to it.

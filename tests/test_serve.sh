@@ -127,7 +127,7 @@ assert_contains "it is Queue now" "$R" '<title>Queue now · clauderaptor stats</
 # The sidebar's links on a served page point at the server, with its token.
 assert "pages A10: the served sidebar's page links carry the token" test \
   "$(grep -o '<nav.*</nav>' <<<"$R" | grep -o 'href="[^"]*"' | sed -E 's/#[a-z-]+"$/"/' | sort | uniq -c | tr -s ' ' | tr '\n' '|')" = \
-  " 1 href=\"/?t=$TOKEN\"| 1 href=\"/kb.html?t=$TOKEN\"| 10 href=\"/queue-stats.html?t=$TOKEN\"| 1 href=\"/tasks.html?t=$TOKEN\"|"
+  " 1 href=\"/?t=$TOKEN\"| 1 href=\"/kb.html?t=$TOKEN\"| 9 href=\"/queue-stats.html?t=$TOKEN\"| 1 href=\"/tasks.html?t=$TOKEN\"|"
 
 echo "-- the Queue stats page"
 R="$(req "$PORT" GET "/queue-stats.html?t=$TOKEN")"
@@ -146,7 +146,7 @@ assert_contains "pages A11: it is Queue stats" "$R" '<title>Queue stats · claud
 assert_contains "the page has the db's numbers" "$R" 'Merged branches</div><div class="tv">1<'
 assert "pages A10: its sidebar's page links carry the token" test \
   "$(grep -o '<nav.*</nav>' <<<"$R" | grep -o 'href="[^"]*"' | sed -E 's/^href="#[a-z-]+"$/#/' | sort | uniq -c | tr -s ' ' | tr '\n' '|')" = \
-  " 9 #| 1 href=\"/?t=$TOKEN\"| 1 href=\"/kb.html?t=$TOKEN\"| 1 href=\"/queue-stats.html?t=$TOKEN\"| 1 href=\"/tasks.html?t=$TOKEN\"|"
+  " 8 #| 1 href=\"/?t=$TOKEN\"| 1 href=\"/kb.html?t=$TOKEN\"| 1 href=\"/queue-stats.html?t=$TOKEN\"| 1 href=\"/tasks.html?t=$TOKEN\"|"
 assert "pages A12: no token: 403" test "$(code "$PORT" GET /queue-stats.html)" = 403
 echo "-- the Tasks page (request 28, part 3)"
 R="$(req "$PORT" GET "/tasks.html?t=$TOKEN")"

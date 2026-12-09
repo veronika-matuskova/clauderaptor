@@ -1840,20 +1840,22 @@ kill -TERM "$rpid"; { wait "$rpid"; } 2>/dev/null
 rm -f "$TQ/hang" "$RQ"/running/*
 # A repo whose queue another runner has when this one starts gets a runner of this one once that runner ends,
 # while this one still works on another repo, and is said once.
-reset_pr; touch "$TQ/e2e_fail"; mkwt work; mkwt2 held
+reset_pr; rm -f "$TQ/held_started"; touch "$TQ/e2e_fail"; mkwt work; mkwt2 held
 # The other runner holds repo2's queue (hold) until the first job's e2e run sees the busy line. That run then
-# lets go and waits (up to 30 s) until repo2's job has a result, so this runner is still working meanwhile.
+# lets go and waits (up to 30 s) until repo2's job is running (its own e2e run waits for the lock this one holds,
+# so it has no result before this run ends), so this runner is still working meanwhile. It then touches a marker.
 Q add "$TMP/wt-work" fix "Work" >/dev/null; Q add --review none --tests none "$TMP/wt2-held" fix "Held" >/dev/null
 # shellcheck disable=SC2016  # expands when on_e2e runs
 printf 'for _ in $(seq 600); do grep -q "repo2: a runner is already working" %q && break; sleep 0.05; done
 touch %q
-for _ in $(seq 600); do grep -q "fix/held" %q 2>/dev/null && break; sleep 0.05; done\n' \
-  "$TQ/busy.out" "$TQ/release" "$RQ2/results.log" > "$TQ/on_e2e"
+for _ in $(seq 600); do [ -n "$(find %q -name "*held.job" 2>/dev/null)" ] && { touch %q; break; }; sleep 0.05; done\n' \
+  "$TQ/busy.out" "$TQ/release" "$RQ2/running" "$TQ/held_started" > "$TQ/on_e2e"
 hold "$RQ2/run.lock"
 PR_QUEUE_POLL=0.2 PR_QUEUE_REVIEW=0 PR_QUEUE_TEST_REVIEW=0 Q run > "$TQ/busy.out"; out="$(cat "$TQ/busy.out")"
 release; rm -f "$TQ/on_e2e"
 assert_contains "busy repo: said it was busy" "$out" "repo2: a runner is already working on the queue"
 assert "busy repo: said once"                test "$(grep -c "repo2: a runner is already working" <<<"$out")" = 1
+assert "busy repo: its job started while this runner worked" test -e "$TQ/held_started"
 assert "busy repo: its job ran once the lock was free" grep -q "fix/held" "$RQ2/results.log"
 assert_not_contains "busy repo: not left out at the end" "$out" "jobs left in the queue of"
 assert "busy repo: no job left queued"       test -z "$(find "$RQ/queue" "$RQ2/queue" -name '*.job')"

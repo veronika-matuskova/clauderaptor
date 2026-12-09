@@ -111,7 +111,8 @@ OUT="$TMP/out/fx.html"; QS="$TMP/out/queue-stats.html"
 out="$(report --db "$FX" --out "$OUT")"; rc=$?
 assert "exits 0" test "$rc" -eq 0
 assert "prints where it wrote: the --out page, one line" test "$out" = "report: $OUT"
-assert "pages A1: four files (kb.html and tasks.html too), no temp file" test "$(cd "$TMP/out" && find . -name '*.html' | sort | tr '\n' ' ')" = "./fx.html ./kb.html ./queue-stats.html ./tasks.html "
+assert "pages A1: five files (done.html, kb.html and tasks.html too), no temp file" test "$(cd "$TMP/out" && find . -name '*.html' | sort | tr '\n' ' ')" = "./done.html ./fx.html ./kb.html ./queue-stats.html ./tasks.html "
+assert "done A1: done.html is 0600" test "$(stat -c %a "$TMP/out/done.html")" = 600
 assert "tasks A1: tasks.html is 0600" test "$(stat -c %a "$TMP/out/tasks.html")" = 600
 assert "pages A1: the --out page holds only Queue now" test "$(grep -o '<section id="[a-z-]*"' "$OUT" | tr '\n' ' ')" = '<section id="queue-now" '
 assert "pages A1: queue-stats.html holds the other nine, in order" test "$(grep -o '<section id="[a-z-]*"' "$QS" | sed -E 's/.*id="//; s/"//' | tr '\n' ' ')" = \
@@ -172,6 +173,7 @@ no_network() {
   assert "the only other tags with an href are links to the pages and their sections" test -z "$(grep 'href=' <<<"$tags" | grep -vxE \
     -e '<a href="#[a-z0-9-]+">' -e "<a href=\"$o\" data-page=\"queue-now\"( aria-current=\"page\")?>" \
     -e '<a href="tasks\.html(#[a-z0-9-]+)?" data-page="tasks"( aria-current="page")?>' \
+    -e '<a href="done\.html" data-page="done"( aria-current="page")?>' \
     -e '<a href="queue-stats\.html(#[a-z-]+)?" data-page="queue-stats"( aria-current="page")?>' \
     -e '<a href="kb\.html" data-page="kb"( aria-current="page")?>' -e '<a href="#kb-[a-zA-Z0-9-]+">')"
   assert_contains "a CSP that allows nothing but inline styles and data: images" "$h" \
@@ -182,6 +184,7 @@ H="$(cat "$QS")"; HN="$(cat "$OUT")"
 no_network "$OUT" fx.html
 no_network "$QS" fx.html
 no_network "$TMP/out/tasks.html" fx.html
+no_network "$TMP/out/done.html" fx.html
 
 echo "-- the Refresh button, as a file"
 for f in "$OUT" "$QS"; do
@@ -1271,7 +1274,7 @@ assert_contains "pages A10: Queue stats: its own link to the server" "$out" \
 assert_contains "pages A10: Queue stats: Queue now's link to /" "$out" "<a href=\"/?t=$K\" data-page=\"queue-now\">Queue now</a>"
 assert_contains "pages A10: Queue stats: its own sections stay #<id>" "$out" '<li><a href="#rework">Rework</a></li>'
 assert "pages A10: Queue stats: no other href" test -z "$(grep -o 'href="[^"]*"' <<<"$out" | grep -v '^href="data:' | \
-  grep -vxE "href=\"(#[a-z-]+|/\?t=$K|/queue-stats\.html\?t=$K|/tasks\.html\?t=$K(#[a-z0-9-]+)?|/kb\.html\?t=$K)\"")"
+  grep -vxE "href=\"(#[a-z-]+|/\?t=$K|/queue-stats\.html\?t=$K|/tasks\.html\?t=$K(#[a-z0-9-]+)?|/done\.html\?t=$K|/kb\.html\?t=$K)\"")"
 assert "pages A10: Queue stats: its 9 #<id> links kept" test "$(grep -o 'href="#[a-z-]*"' <<<"$out" | wc -l)" -eq 9
 assert_contains "pages A10: Queue now: its own link to /" "$SERVEDN" \
   "<a href=\"/?t=$K\" data-page=\"queue-now\" aria-current=\"page\">Queue now</a>"
@@ -1280,7 +1283,7 @@ assert_contains "pages A10: Queue now: a Queue stats section, at the server, the
 assert_contains "pages A10: Queue now: the Queue stats page" "$SERVEDN" \
   "<a href=\"/queue-stats.html?t=$K\" data-page=\"queue-stats\">Queue stats</a>"
 assert "pages A10: Queue now: no link left to a file" test -z "$(grep -o 'href="[^"/#][^"]*"' <<<"$SERVEDN" | grep -v '^href="data:')"
-assert "pages A10: Queue now: 16 links, each with the token" test "$(grep -o "href=\"/[^\"]*?t=${K}[#a-z0-9-]*\"" <<<"$SERVEDN" | wc -l)" -eq 16
+assert "pages A10: Queue now: 17 links, each with the token" test "$(grep -o "href=\"/[^\"]*?t=${K}[#a-z0-9-]*\"" <<<"$SERVEDN" | wc -l)" -eq 17
 assert_contains "pages A10: a link to a page not in PAGES is left as it is" "$(py 'print(r.served_page(r.CSP_META + "<a href=\"x.html#y\" data-page=\"nope\">x</a></body>", "nonceNONCEnonce1234", "tokenTOKENtoken-_123456"))')" \
   '<a href="x.html#y" data-page="nope">x</a>'
 for f in "$QS" "$OUT"; do
@@ -1335,7 +1338,7 @@ want_pairs() { local ids titles i id
   for i in "${!ids[@]}"; do printf '%s#%s|%s\n' "$1" "${ids[$i]}" "${titles[$i]}"; done
   printf 'tasks.html|Tasks\n'
   for id in beta alpha gamma; do printf '%s#epic-%s|%s\n' "$2" "$id" "$id"; done
-  printf 'kb.html|KB\n'; }
+  printf 'done.html|Done\nkb.html|KB\n'; }
 TP="$TMP/out/tasks.html"
 for f in "$OUT" "$QS" "$TP"; do
   b="$(basename "$f")"; h="$(cat "$f")"
@@ -1370,15 +1373,16 @@ for k, s in re.findall(r"<details open data-nav=\"page-([a-z-]+)\"><summary>(.*?
   assert "A7: each page's summary has one aria-hidden icon before its link, no xmlns ($b)" test "$icons" = "queue-now one icon before the link
 queue-stats one icon before the link
 tasks one icon before the link
+done one icon before the link
 kb one icon before the link"
-  assert "pages A3: the sidebar's details are the three categories and the four pages, all open ($b)" test \
-    "$(grep -o '<details[^>]*>' <<<"$NV" | tr '\n' ' ')" = '<details open data-nav="cat-pr-queue"> <details open data-nav="page-queue-now"> <details open data-nav="page-queue-stats"> <details open data-nav="cat-work"> <details open data-nav="page-tasks"> <details open data-nav="cat-knowledge"> <details open data-nav="page-kb"> '
+  assert "pages A3: the sidebar's details are the three categories and the five pages, all open ($b)" test \
+    "$(grep -o '<details[^>]*>' <<<"$NV" | tr '\n' ' ')" = '<details open data-nav="cat-pr-queue"> <details open data-nav="page-queue-now"> <details open data-nav="page-queue-stats"> <details open data-nav="cat-work"> <details open data-nav="page-tasks"> <details open data-nav="page-done"> <details open data-nav="cat-knowledge"> <details open data-nav="page-kb"> '
   assert "pages A4: aria-current once ($b)" test "$(grep -o '<a [^>]*aria-current="page"' "$f" | wc -l)" -eq 1
 done
 assert "pages A3: Queue stats' sidebar: the pages, then its sections as #<id>" test "$(navpairs "$QS")" = "$(want_pairs "" tasks.html)"
 assert "pages A3: Queue now's sidebar: the same, its sections as queue-stats.html#<id>" test "$(navpairs "$OUT")" = "$(want_pairs queue-stats.html tasks.html)"
 assert "tasks A2: Tasks' sidebar: the epics as #epic-<id>, the Queue stats sections as queue-stats.html#<id>" test "$(navpairs "$TP")" = "$(want_pairs queue-stats.html "")"
-assert "pages A3: 16 links in the sidebar" test "$(navpairs "$OUT" | wc -l)" -eq 16
+assert "pages A3: 17 links in the sidebar" test "$(navpairs "$OUT" | wc -l)" -eq 17
 assert "tasks A2: aria-current is Tasks' own link, once, on tasks.html" test "$(grep -o '<a [^>]*aria-current="page"[^>]*>[^<]*</a>' "$TP")" = '<a href="tasks.html" data-page="tasks" aria-current="page">Tasks</a>'
 assert_contains "tasks A2: title" "$(cat "$TP")" "<title>Tasks · clauderaptor stats</title>"
 assert_contains "tasks A2: the breadcrumb" "$(grep -o '<header>.*</header>' "$TP")" '<div class="crumb"><span>Work</span>'
@@ -1440,7 +1444,7 @@ bodies = re.findall(r"<section id=\"[a-z-]+\"[^>]*>(.*?)</section>", h)
 ok = len(bodies) == 9 and all(b.startswith("<details open>") and b.endswith("</details>") and b.count("<details open>") == 1 for b in bodies)
 print(" ".join(i for i, _ in heads), "|", "bodies inside" if ok else "bodies not inside")' "$QS")"
 assert_contains "A5: 9 sections, each <details open><summary><h2>, in order" "$sec5" "$SEC_IDS | bodies inside"
-assert "A6: only the 9 section details and the sidebar's 7 are open" test "$(grep -o '<details[^>]*>' "$QS" | grep -vx '<details>' | sed 's/ data-nav="[a-z-]*"/ data-nav/' | LC_ALL=C sort | uniq -c | tr -s ' ' | tr '\n' '|')" = " 7 <details open data-nav>| 9 <details open>|"
+assert "A6: only the 9 section details and the sidebar's 8 are open" test "$(grep -o '<details[^>]*>' "$QS" | grep -vx '<details>' | sed 's/ data-nav="[a-z-]*"/ data-nav/' | LC_ALL=C sort | uniq -c | tr -s ' ' | tr '\n' '|')" = " 8 <details open data-nav>| 9 <details open>|"
 assert_contains "A6: the Table details are still there, closed" "$H" "<details><summary>Table</summary>"
 assert "A8: main is 1536px" test "$(decl main max-width)" = 1536px
 assert_not_contains "A8: and nothing is 760px any more" "$CSSX" "max-width:760px"
@@ -1538,7 +1542,7 @@ assert_contains "pages A9: the sidebar block, read, save and the restore loop, a
   function palette(v) {'
 assert_contains "pages A9: the section memory is as it was" "$SERVED" 'var CK = "clauderaptor-stats-collapsed"'
 assert "pages A9: the sidebar's details have the keys the script reads" test "$(grep -o 'data-nav="[a-z-]*"' "$QS" | tr '\n' ' ')" = \
-  'data-nav="cat-pr-queue" data-nav="page-queue-now" data-nav="page-queue-stats" data-nav="cat-work" data-nav="page-tasks" data-nav="cat-knowledge" data-nav="page-kb" '
+  'data-nav="cat-pr-queue" data-nav="page-queue-now" data-nav="page-queue-stats" data-nav="cat-work" data-nav="page-tasks" data-nav="page-done" data-nav="cat-knowledge" data-nav="page-kb" '
 untried="$(python3 -I -B -c 'import sys
 ls = sys.stdin.read().split("\n")
 for k, l in enumerate(ls):
@@ -1547,7 +1551,7 @@ for k, l in enumerate(ls):
         print(l)' <<<"$SERVED")"
 assert "A11/A19: every storage call is inside a try" test -z "$untried"
 assert "A11/A19: each try has a catch" test "$(grep -o 'try {' <<<"$SERVED" | wc -l)" -eq "$(grep -o 'catch (x)' <<<"$SERVED" | wc -l)"
-assert "A11/A19: storage calls (4 sessionStorage, 2 cookie)" test "$(grep -oE 'sessionStorage\.|document\.cookie' <<<"$SERVED" | wc -l)" -eq 6
+assert "A11/A19: storage calls (6 sessionStorage, 2 cookie)" test "$(grep -oE 'sessionStorage\.|document\.cookie' <<<"$SERVED" | wc -l)" -eq 8
 assert_not_contains "A11: no innerHTML" "$SERVED" "innerHTML"
 assert_not_contains "A11: no insertAdjacentHTML or document.write" "$SERVED" "HTML("
 assert_contains "A11: the script starts as before" "$SERVED" "<script nonce=\"$N\">(function () {"
@@ -1592,7 +1596,9 @@ if mode == "iris":
     want = {"color-scheme": "dark", "--page": "#16131f", "--surface-1": "#241f32", "--text-primary": "#ece6f2",
             "--text-secondary": "#aaa1b9", "--muted": "#7a7090", "--grid": "#332c45", "--axis": "#41395a", "--border": "#4b4364",
             "--accent": "#9d7df2", "--series-1": "#3987e5", "--series-2": "#d95926", "--series-3": "#199e70",
-            "--track": "#184f95", "--shadow": "none",
+            "--track": "#184f95", "--shadow": "none", "--theme-blue": "#7ab3f5", "--theme-teal": "#4fd1c5",
+            "--theme-green": "#7bd88f", "--theme-amber": "#f0b94a", "--theme-orange": "#f59a5b", "--theme-red": "#f47a7a",
+            "--theme-pink": "#f08cc0", "--theme-violet": "#b9a0ff",
             "--hover": "color-mix(in srgb,var(--text-primary) 5%,transparent)", "--active": "color-mix(in srgb,var(--text-primary) 8%,transparent)",
             "--tint": "color-mix(in srgb,var(--text-primary) 3%,transparent)", "--warn": "color-mix(in srgb,var(--series-2) 72%,var(--text-primary))"}
     print("values:", "ok" if got == want else "differs: %r" % got)
@@ -1658,6 +1664,10 @@ else:
         wn = props(".badge.warn"); wbg = over(ev(wn["background"], env), surf)
         r = ratio(ev(wn["color"], env), wbg)
         if r < 4.5: bad.append((".badge.warn", "its background", round(r, 2)))
+        for sel in [".theme-label"] + [".tc-" + c for c in ("blue", "teal", "green", "amber", "orange", "red", "pink", "violet")]:
+            tl = props(sel); tbg = over(ev(tl["background"], env), surf)
+            r = ratio(ev(tl["color"], env), tbg)
+            if r < 4.5: bad.append((sel, "its background", round(r, 2)))
         lbg = over(ev(props("ul.q,ol.q")["background"], env), surf)
         for sel in (".when", ".why"):
             r = ratio(ev(props(sel)["color"], env), lbg)
@@ -1677,10 +1687,13 @@ for m in "Default light" "Default dark" "Iris"; do
 done
 BADWARN="$(css_check contrast "$(sed -E '/^\.badge\.warn\{/,/\}/ s/color:var\(--warn\)/color:var(--series-2)/' <<<"$CSSX")")"
 assert_contains "queue A12: the checker names .badge.warn when its colour is --series-2 (Default light)" "$BADWARN" "Default light contrast: [('.badge.warn'"
+BADGREEN="$(css_check contrast "$(sed -E 's/--theme-green:#246a29/--theme-green:#7bd88f/' <<<"$CSSX")")"
+assert_contains "done A8: the checker names .tc-green when its light colour is the dark one (Default light)" "$BADGREEN" "Default light contrast: [('.tc-green'"
+assert_contains "done A8: and it stays AA on the others" "$BADGREEN" "Default dark contrast: AA"
 assert "A4: the top bar is 56px high at least" test "$(decl header min-height)" = 56px
 assert "A4: with a bottom border" grep -q '^1px solid' <<<"$(decl header border-bottom)"
 # A5: in the plain file the controls with a hidden attribute stay hidden, though their class sets a display
-hid="$(python3 -I -B -c 'import re, sys
+hidcheck() { python3 -I -B -c 'import re, sys
 page, css = sys.argv[1], re.sub(r"/\*.*?\*/", "", sys.argv[2], flags=re.S)
 css = re.sub(r"@media[^{]*\{((?:[^{}]*\{[^}]*\})*)\s*\}", r"\1", css)
 rules = [(s.strip(), b) for s, b in re.findall(r"([^{}]+)\{([^}]*)\}", css)]
@@ -1695,7 +1708,8 @@ for t in tags:
     own = [i for i, (s, b) in enumerate(rules) if "display:" in b and (s == key or s.endswith(" " + tag) and not cls)]
     hide = [i for i, (s, b) in enumerate(rules) if s in (key + "[hidden]", "[hidden]") and re.search(r"display:none", b)]
     ok = hide and (rules[hide[0]][0] != "[hidden]" or all(h > o for h in hide for o in own) or "!important" in rules[hide[0]][1])
-    print("%s: %s" % (key, "hidden wins" if ok else "can show"))' "$H" "$CSSX")"
+    print("%s: %s" % (key, "hidden wins" if ok else "can show"))' "$(cat "$1")" "$CSSX"; }
+hid="$(hidcheck "$QS")"
 assert_contains "A5: Refresh and the theme picker have a [hidden] rule that wins over their display" "$hid" "2 hidden elements
 .palette: hidden wins
 #refresh: hidden wins"
@@ -1812,7 +1826,7 @@ assert_contains "A19: the picker shows the stored choice" "$SERVED" "palette(pv)
 assert_contains "A19: a change applies only iris" "$SERVED" 'var v = ps.value === "iris" ? "iris" : "";'
 assert_contains "A19: sets only iris, else removes data-palette" "$SERVED" \
   'if (v === "iris") root.setAttribute("data-palette", "iris"); else root.removeAttribute("data-palette");'
-assert "A19: the only setAttribute" test "$(grep -o 'setAttribute(' <<<"$SERVED" | wc -l)" -eq 1
+assert "A19: the only setAttribute for the palette (the other is the Done page's aria-pressed)" test "$(grep -o 'setAttribute("data-palette"' <<<"$SERVED" | wc -l)" -eq 1 -a "$(grep -o 'setAttribute(' <<<"$SERVED" | wc -l)" -eq 2
 assert_contains "A19: the script shows the picker" "$SERVED" "pw.hidden = false;"
 assert_not_contains "A19: the file has no localStorage" "$H" "localStorage"
 assert_not_contains "A19: and no cookie code" "$H" "cookie"
@@ -1831,14 +1845,14 @@ KO="$TMP/o/kb"; mkdir -p "$KO"
 out="$(report --db "$FX" --out "$KO/r.html")"; rc=$?
 KH="$KO/kb.html"
 assert "A3: exits 0" test "$rc" -eq 0
-assert "A3: four html files, the three from before and kb.html, no temp file" test "$(find "$KO" -maxdepth 1 -type f -printf '%f\n' | sort | tr '\n' ' ')" = "kb.html queue-stats.html r.html tasks.html "
+assert "A3: five html files, the four from before and kb.html, no temp file" test "$(find "$KO" -maxdepth 1 -type f -printf '%f\n' | sort | tr '\n' ' ')" = "done.html kb.html queue-stats.html r.html tasks.html "
 assert "A3: each 0600" test "$(stat -c %a "$KO/r.html" "$KO/queue-stats.html" "$KH" | sort -u | tr '\n' ' ')" = "600 "
 out="$(report --db "$FX" --out "$TMP/o/named/kb.html")"; rc=$?
 assert "A3: --out named kb.html exits 2" test "$rc" -eq 2
 assert "A3: and says why" test "$out" = "report: --out can't be named kb.html: that is the KB page's file, written next to --out"
 
 echo "-- the KB page: the sidebar and the top bar"
-assert "A4: the Knowledge category comes after PR queue, on all four pages" test "$(for f in "$KO/r.html" "$KO/queue-stats.html" "$KO/tasks.html" "$KH"; do grep -o '<details open data-nav="cat-[a-z-]*"' "$f" | sed 's/.*cat-//; s/"//' | tr '\n' ' '; done)" = "pr-queue work knowledge pr-queue work knowledge pr-queue work knowledge pr-queue work knowledge "
+assert "A4: the Knowledge category comes after PR queue, on all five pages" test "$(for f in "$KO/r.html" "$KO/queue-stats.html" "$KO/tasks.html" "$KO/done.html" "$KH"; do grep -o '<details open data-nav="cat-[a-z-]*"' "$f" | sed 's/.*cat-//; s/"//' | tr '\n' ' '; done)" = "pr-queue work knowledge pr-queue work knowledge pr-queue work knowledge pr-queue work knowledge pr-queue work knowledge "
 for f in "$KO/r.html" "$KO/queue-stats.html" "$KH"; do
   b="$(basename "$f")"
   assert "A4: the navpairs end with kb.html|KB, no KB section links ($b)" test "$(navpairs "$f" | tail -1)" = "kb.html|KB"
@@ -1925,7 +1939,7 @@ EMP="$TMP/kbempty"; mkdir -p "$EMP"
 for c in none empty; do mkdir -p "$KO/$c"; done
 out="$(report --db "$FX" --out "$KO/none/r.html" --kb-dir "$TMP/none")"; rc=$?
 assert "A10: a missing folder: exit 0" test "$rc" -eq 0
-assert "A10: and all four pages" test "$(find "$KO/none" -type f | wc -l)" -eq 4
+assert "A10: and all five pages" test "$(find "$KO/none" -type f | wc -l)" -eq 5
 assert_contains "A10: the one line" "$(text "$KO/none/kb.html")" "No KB folder at $TMP/none: give --kb-dir or set CLAUDERAPTOR_KB_DIR."
 KFILE="$TMP/kbfile"; printf 'x\n' >"$KFILE"; mkdir -p "$KO/isfile"
 out="$(report --db "$FX" --out "$KO/isfile/r.html" --kb-dir "$KFILE")"; rc=$?
@@ -1933,7 +1947,7 @@ assert "A10: a file instead of a folder: exit 0" test "$rc" -eq 0
 assert_contains "A10: the one line" "$(text "$KO/isfile/kb.html")" "No KB folder at $KFILE: give --kb-dir or set CLAUDERAPTOR_KB_DIR."
 out="$(report --db "$FX" --out "$KO/empty/r.html" --kb-dir "$EMP")"; rc=$?
 assert "A10: an empty folder: exit 0" test "$rc" -eq 0
-assert "A10: and all four pages" test "$(find "$KO/empty" -type f | wc -l)" -eq 4
+assert "A10: and all five pages" test "$(find "$KO/empty" -type f | wc -l)" -eq 5
 assert_contains "A10: the one line" "$(text "$KO/empty/kb.html")" "No articles in $EMP yet."
 assert_not_contains "A10: no count, list or pane when empty" "$(cat "$KO/empty/kb.html")" 'id="kb-count"'
 # no git: a copy of the scripts in a folder outside any repo, no option, no env: the folder can't be found
@@ -1986,7 +2000,7 @@ printf -- '---\ntitle: Twice\n---\nBody\n' >"$K5/twice.md"
 printf -- 'no header, so the title comes from the file name\n' >"$K5/x-"$'\xff'".md"
 out="$(report --db "$FX" --out "$KO/multi/r.html" --kb-dir "$K5")"; rc=$?
 assert "A12: a non-UTF-8 file name: exit 0" test "$rc" -eq 0
-assert "A12: and all four pages" test "$(find "$KO/multi" -type f | wc -l)" -eq 4
+assert "A12: and all five pages" test "$(find "$KO/multi" -type f | wc -l)" -eq 5
 MH="$(cat "$KO/multi/kb.html")"
 assert_contains "A12: its id is kb-ax-782dff" "$MH" 'id="kb-ax-782dff"'
 assert_contains "A12: its link points there" "$MH" '<a href="#kb-ax-782dff">'
@@ -2014,7 +2028,7 @@ KB_B="$(sed -E 's#data:image/png;base64,[A-Za-z0-9+/]*=*#PNG#g' "$KH")"
 assert "A15: the CSP meta, once" test "$(grep -o 'Content-Security-Policy' "$KH" | wc -l)" -eq 1
 assert_not_contains "A15: no script" "$(cat "$KH")" '<script'
 assert "A15: the two PNGs only" test "$(grep -oE 'data:image/png' "$KH" | wc -l)" -eq 2
-assert "A15: no src or href load but the PNGs, the page links and the article anchors" test -z "$(grep -oE '(src|href)="[^"]*"' <<<"$KB_B" | grep -vxE 'src="PNG"|href="PNG"|href="#[a-zA-Z0-9-]+"|href="(r|queue-stats|kb|tasks)\.html(#[a-z0-9-]+)?"')"
+assert "A15: no src or href load but the PNGs, the page links and the article anchors" test -z "$(grep -oE '(src|href)="[^"]*"' <<<"$KB_B" | grep -vxE 'src="PNG"|href="PNG"|href="#[a-zA-Z0-9-]+"|href="(r|queue-stats|kb|tasks|done)\.html(#[a-z0-9-]+)?"')"
 assert "A15: the inlined svg has no href" test -z "$(grep -o '<figure.*</figure>' <<<"$KB_B" | grep -o 'href=')"
 assert "A15: the figure is there to check" test "$(grep -o '<figure' <<<"$KB_B" | wc -l)" -eq 1
 assert_contains "A15: the figure is inlined" "$(cat "$KH")" '<figure id="kb_newer_1" class="kb-figure"><svg'
@@ -2095,7 +2109,7 @@ assert "tasks A3: and says why" test "$out" = "report: --out can't be named task
 assert "tasks A3: and writes nothing" test -z "$(find "$TMP/o/tn" -type f)"
 out="$(report --db "$FX" --out "$TMP/o/tn/my-tasks.html")"; rc=$?
 assert "tasks A3: --out my-tasks.html exits 0" test "$rc" -eq 0
-assert "tasks A3: and writes all four pages" test "$(find "$TMP/o/tn" -type f -printf '%f\n' | sort | tr '\n' ' ')" = "kb.html my-tasks.html queue-stats.html tasks.html "
+assert "tasks A3: and writes all five pages" test "$(find "$TMP/o/tn" -type f -printf '%f\n' | sort | tr '\n' ' ')" = "done.html kb.html my-tasks.html queue-stats.html tasks.html "
 
 # A4: the main fixture: store epics beta, alpha; folders alpha, beta, gamma, .hidden and a file notes.md
 assert "tasks A4: sections: the store's epics in stored order, then the folders, no Task store" test "$(secids "$TP")" = "epic-beta epic-alpha epic-gamma "
@@ -2227,7 +2241,7 @@ assert_contains "tasks A8d: the Tasks link in the sidebar follows the Tasks icon
 NS="$TMP/nostate"; SD1="$TMP/solo"; mkdir -p "$SD1/solo"
 out="$(rt nodb "$NS" "$SD1")"; rc=$?
 assert "tasks A9: no tasks.db: exit 0" test "$rc" -eq 0
-assert "tasks A9: and all four pages" test "$(find "$TD/nodb" -type f -printf '%f\n' | sort | tr '\n' ' ')" = "kb.html queue-stats.html r.html tasks.html "
+assert "tasks A9: and all five pages" test "$(find "$TD/nodb" -type f -printf '%f\n' | sort | tr '\n' ' ')" = "done.html kb.html queue-stats.html r.html tasks.html "
 NT="$(text "$TD/nodb/tasks.html")"
 assert_contains "tasks A9: the note, with the db's path" "$NT" "no task store yet at $NS/tasks.db: start one with tasks.py add-epic <name>, or restore tasks.json with tasks.py import"
 assert "tasks A9: the Task store section comes first, then the folder, which has no story list yet" test "$(secids "$TD/nodb/tasks.html")" = "task-store epic-solo "
@@ -2244,13 +2258,13 @@ assert_not_contains "tasks A9: and no missing-store note" "$(text "$TD/noepics/t
 BS="$TMP/badstate"; mkdir -p "$BS"; printf 'this is not a database\n' >"$BS/tasks.db"
 out="$(rt bad1 "$BS" "$SD1")"; rc=$?
 assert "tasks A10: a text file as tasks.db: exit 0" test "$rc" -eq 0
-assert "tasks A10: all pages" test "$(find "$TD/bad1" -type f | wc -l)" -eq 4
+assert "tasks A10: all pages" test "$(find "$TD/bad1" -type f | wc -l)" -eq 5
 assert_contains "tasks A10: the note, with sqlite's reason" "$(text "$TD/bad1/tasks.html")" "can't read the task store $BS/tasks.db: file is not a database"
 assert_contains "tasks A10: the folders still show" "$(text "$TD/bad1/tasks.html")" "solo no story list yet"
 ZS="$TMP/zerostate"; mkdir -p "$ZS"; : >"$ZS/tasks.db"
 out="$(rt bad2 "$ZS" "$SD1")"; rc=$?
 assert "tasks A10: a 0-byte tasks.db: exit 0" test "$rc" -eq 0
-assert "tasks A10: all pages" test "$(find "$TD/bad2" -type f | wc -l)" -eq 4
+assert "tasks A10: all pages" test "$(find "$TD/bad2" -type f | wc -l)" -eq 5
 assert_contains "tasks A10: the note, with sqlite's reason" "$(text "$TD/bad2/tasks.html")" "can't read the task store $ZS/tasks.db: no such table: stories"
 
 # A11: the tasks folder is missing: the note, the store's epics still there, no folder-only epics
@@ -2328,12 +2342,193 @@ assert_contains "tasks A14: on the Tasks page, #epic-… stays" "$ST" '<a href="
 assert_contains "tasks A14: and its own link goes to the server" "$ST" "<a href=\"/tasks.html?t=$K\" data-page=\"tasks\" aria-current=\"page\">Tasks</a>"
 assert_not_contains "tasks A14: no tasks.html left relative" "$SQ" 'href="tasks.html'
 
-# A17: the colours of CSS are the ones from before the Tasks page
+# A17: the colours of CSS are the ones from before the Tasks page, and the 16 theme label colours of the Done page
 assert "tasks A17: the # colour literals of CSS are the same set as before" test "$(py 'import re
-print(" ".join(sorted(set(re.findall(r"#[0-9a-fA-F]{3,8}\b", r.CSS)))))')" = "#0b0b0b #0d0d0d #16131f #184f95 #199e70 #1a1a19 #1baf7a #241f32 #2a78d6 #2c2c2a #332c45 #383835 #3987e5 #41395a #4b4364 #52514e #7a7090 #898781 #9d7df2 #aaa1b9 #c3c2b7 #cde2fb #d95926 #e1e0d9 #eb6834 #ece6f2 #f0efec #f9f9f7 #fcfcfb #fff"
+print(" ".join(sorted(set(re.findall(r"#[0-9a-fA-F]{3,8}\b", r.CSS)))))')" = "#0b0b0b #0b7066 #0d0d0d #16131f #184f95 #199e70 #1a1a19 #1baf7a #1f5fb8 #241f32 #246a29 #2a78d6 #2c2c2a #332c45 #383835 #3987e5 #41395a #4b4364 #4fd1c5 #52514e #6a48c0 #7a7090 #7ab3f5 #7bd88f #865600 #898781 #9c3e0b #9d7df2 #aaa1b9 #b0306a #b9a0ff #bd2830 #c3c2b7 #cde2fb #d95926 #e1e0d9 #eb6834 #ece6f2 #f08cc0 #f0b94a #f0efec #f47a7a #f59a5b #f9f9f7 #fcfcfb #fff"
 assert "tasks A17: no rgb( or hsl( in CSS" test "$(py 'print("rgb(" in r.CSS or "hsl(" in r.CSS)')" = False
 assert "tasks A17: the Tasks rules use theme variables only (no literal colours)" test -z "$(py 'import re
 print("\n".join(l for l in r.CSS.split("\n") if (".task" in l) and re.search(r"#[0-9a-fA-F]{3}|rgb|hsl", l)))')"
+
+echo "-- the Done page (request 36, part 2)"
+# mkstore2 <state dir> <tasks dir> <json>: a made-up version-2 task store, loaded with tasks.py import. The json is
+# {"epics": [{"name", "repo", "stories": [story...]}], "colours": [[repo, theme, colour]...]}; a story is [number|null,
+# title, description, status, parts, theme, status_changed, files], the last four optional.
+mkstore2() { mkdir -p "$2"; python3 -I -B -c 'import json, os, subprocess, sys
+state, tdir, spec = sys.argv[1:4]
+n = [0]
+def story(s):
+    n[0] += 1
+    s = list(s) + [[], None, None, []][len(s) - 4:]
+    return {"id": n[0], "number": s[0], "title": s[1], "description": s[2], "status": s[3], "theme": s[5],
+            "status_changed": s[6], "files": s[7], "stories": [story(x) for x in s[4]]}
+d = json.loads(spec)
+data = {"version": 2, "epics": [{"name": e["name"], "repo": e["repo"], "stories": [story(s) for s in e["stories"]]} for e in d["epics"]],
+        "theme_colours": [{"repo": r, "theme": t, "colour": c} for r, t, c in d.get("colours", [])]}
+f = os.path.join(state + ".src", "tasks.json"); os.makedirs(os.path.dirname(f), exist_ok=True)
+json.dump(data, open(f, "w"))
+env = dict(os.environ, CLAUDERAPTOR_TASKS_STATE_DIR=state, CLAUDERAPTOR_TASKS_DIR=tdir)
+r = subprocess.run([sys.argv[4], "import", f], env=env, capture_output=True, text=True)
+if r.returncode: print(r.stdout, r.stderr); sys.exit(r.returncode)' "$1" "$2" "$3" "$ROOT/apps/stats/tasks.py"; }
+# dtitles <done.html>: the entries' titles, in order, "|"-separated
+dtitles() { python3 -I -B -c 'import re, sys
+print("|".join(re.findall(r"<li class=\"task done-entry[^>]*>.*?<span class=\"task-title\">([^<]*)</span>", open(sys.argv[1]).read())))' "$1"; }
+# dentry <done.html> <title>: that entry'"'"'s html, from its <li> to the next entry
+dentry() { python3 -I -B -c 'import re, sys
+for c in open(sys.argv[1]).read().split("<li class=\"task done-entry")[1:]:
+    if "<span class=\"task-title\">%s</span>" % sys.argv[2] in c.split("</div>")[0]:
+        print("<li class=\"task done-entry" + c.split("</ul></section>")[0])' "$1" "$2"; }
+# plain <html fragment>: its visible text on one line
+plain() { python3 -I -B -c 'import html, re, sys
+print(html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", sys.argv[1]))).strip())' "$1"; }
+# dopts <done.html>: the repo filter's options, text, "|"-separated, and the values the same way
+dopts() { python3 -I -B -c 'import html, re, sys
+o = re.findall(r"<option value=\"([^\"]*)\">([^<]*)</option>", re.search(r"<select id=\"repo-filter\">(.*?)</select>", open(sys.argv[1]).read()).group(1))
+print("|".join(html.unescape(t) for v, t in o), "/", "|".join(html.unescape(v) for v, t in o))' "$1"; }
+DNS="$TMP/dnstate"; DNX="$TMP/dntasks"
+mkstore2 "$DNS" "$DNX" '{"epics": [
+ {"name": "alpha", "repo": "app", "stories": [
+  ["1", "Old done", "first story desc", "done", [["1a", "Part one", "", "done", [[null, "Nested part", "", "dropped"]]], [null, "Idea part", "", "idea"]], "Quality", "2026-11-05T10:00:00Z", ["docs/a.md", "docs/b.md"]],
+  [null, "Same day A", "", "done", [], "Quality", "2026-11-20T09:00:00Z"],
+  ["3", "Open idea", "", "idea"],
+  ["4", "All parts done", "", "in progress", [[null, "Done part one", "", "done"], [null, "Done part two", "", "done"]]],
+  ["5", "Undated done", "", "done"],
+  ["6", "Dropped new", "", "dropped", [], "Speed", "2026-12-01T08:00:00Z"]]},
+ {"name": "beta", "repo": null, "stories": [
+  ["1", "Beta same day", "", "done", [], "Q", "2026-11-20T09:00:00Z"],
+  ["2", "Open with a done part", "", "in progress", [[null, "Done part of open", "", "done"]]],
+  ["3", "Beta undated dropped", "", "dropped", [], "Q"],
+  [null, "Beta pure", "", "done", [], null, "2026-11-10T12:00:00Z"]]},
+ {"name": "gamma", "repo": "zed", "stories": [["1", "Zed idea", "", "idea"]]}],
+ "colours": [["app", "Quality", "teal"], ["app", "Speed", "amber"], [null, "Q", "violet"]]}' || echo "mkstore2 failed"
+out="$(rt dn "$DNS" "$DNX")"; rc=$?
+DDD="$TD/dn/done.html"; DDT="$(text "$DDD")"
+assert "done A1: exits 0 and writes done.html next to --out" test "$rc" -eq 0 -a -f "$DDD"
+assert "done A1: done.html is 0600" test "$(stat -c %a "$DDD")" = 600
+assert_contains "done A1: its title" "$(cat "$DDD")" "<title>Done · clauderaptor stats</title>"
+assert "done A1: aria-current is Done's own link, once" test "$(grep -o '<a [^>]*aria-current="page"[^>]*>[^<]*</a>' "$DDD")" = '<a href="done.html" data-page="done" aria-current="page">Done</a>'
+assert "done A1: the sidebar lists Done right after Tasks, in Work" test "$(grep -o 'data-nav="[a-z-]*"' "$DDD" | sed 's/data-nav=//' | tr '\n' ' ' | grep -o '"cat-work" "page-tasks" "page-done" "cat-knowledge"')" = '"cat-work" "page-tasks" "page-done" "cat-knowledge"'
+assert "done A1: one section, id done, wide, titled Done and dropped" test "$(grep -o '<section id="[a-z-]*"[^>]*><details open><summary><h2>[^<]*' "$DDD")" = '<section id="done" class="wide"><details open><summary><h2>Done and dropped'
+assert_contains "done A1: the crumb is Work / Done" "$(grep -o '<header>.*</header>' "$DDD")" '<div class="crumb"><span>Work</span>'
+out="$(report --db "$FX" --out "$TMP/o/named/done.html")"; rc=$?
+assert "done A1: --out named done.html exits 2" test "$rc" -eq 2
+assert "done A1: and says why" test "$out" = "report: --out can't be named done.html: that is the Done page's file, written next to --out"
+# A2, A3: which stories, in which order (dated newest first, a tie in stored order, then the undated ones in stored order)
+assert "done A2/A3: the done and dropped top-level stories of both epics, newest first, the undated last in stored order" test "$(dtitles "$DDD")" = "Dropped new|Same day A|Beta same day|Beta pure|Old done|Undated done|Beta undated dropped"
+for t in "Open idea" "All parts done" "Done part one" "Open with a done part" "Done part of open" "Zed idea"; do
+  assert_not_contains "done A2: '$t' is not listed (an open story, or a part of one)" "$(dtitles "$DDD")" "$t"
+done
+assert_contains "done A2: a done story's idea part shows with the idea badge" "$(plain "$(dentry "$DDD" "Old done")")" "Idea part idea"
+assert "done A2: a part is never an entry of its own" test "$(grep -o '<li class="task done-entry' "$DDD" | wc -l)" -eq 7
+# A4: the entry's content
+DOLD="$(dentry "$DDD" "Old done")"
+assert "done A4: number, title, label, date, description, parts with badges (a nested one too), then the files" test "$(plain "$DOLD")" = "1 Old done app · Quality 2026-11-05 first story desc 1a Part one done Nested part dropped Idea part idea Files (2) docs/a.md docs/b.md"
+assert_contains "done A4: Files (2) is a closed <details> with both paths as text" "$DOLD" '<details><summary>Files (2)</summary><ul class="tasks"><li class="done-file">docs/a.md</li><li class="done-file">docs/b.md</li></ul></details>'
+assert_not_contains "done A4: and no link in the entry" "$DOLD" "<a "
+assert_contains "done A4: the date is in a <time> with the raw timestamp" "$DOLD" '<time datetime="2026-11-05T10:00:00Z">2026-11-05</time>'
+assert_contains "done A4: a dropped part is struck through too" "$DOLD" '<li class="task done-dropped"><div class="task-row"><span class="task-title">Nested part</span>'
+DSAME="$(dentry "$DDD" "Same day A")"
+assert_not_contains "done A4: an entry with no files has no Files fold" "$DSAME" "Files ("
+assert_not_contains "done A4: and no empty list (no parts, no <ul)" "$DSAME" "<ul"
+assert_not_contains "done A4: no description: no empty paragraph" "$DSAME" "done-desc"
+assert_not_contains "done A4: a story with no number shows no number span" "$DSAME" "task-num"
+assert_contains "done A4: and the entry's data-repo is its epic's repo" "$DSAME" 'data-status="done" data-repo="app"'
+# A3: a status_changed that is not a date counts as undated: it sorts with them and shows no <time>
+sql "$DNS/tasks.db" "UPDATE stories SET status_changed = 'yesterday' WHERE title = 'Beta pure'"
+out="$(rt dy "$DNS" "$DNX")"
+assert "done A3: 'yesterday' sorts with the undated stories, in stored order" test "$(dtitles "$TD/dy/done.html")" = "Dropped new|Same day A|Beta same day|Old done|Undated done|Beta undated dropped|Beta pure"
+assert_not_contains "done A3: and shows no <time>" "$(dentry "$TD/dy/done.html" "Beta pure")" "<time"
+assert_not_contains "done A3: nor does an undated story" "$(dentry "$DDD" "Undated done")" "<time"
+# A5: the local date, on both sides of midnight
+DTZS="$TMP/dntzstate"; DTZX="$TMP/dntztasks"
+mkstore2 "$DTZS" "$DTZX" '{"epics": [{"name": "t", "repo": "r", "stories": [
+ [null, "Late", "", "done", [], null, "2026-11-30T23:30:00Z"], [null, "Early", "", "done", [], null, "2026-11-30T22:59:59Z"]]}]}' || echo "mkstore2 failed"
+( export TZ=CET-1; rt tz "$DTZS" "$DTZX" >/dev/null )
+assert_contains "done A5: 23:30Z is the next local day (CET-1)" "$(dentry "$TD/tz/done.html" Late)" '<time datetime="2026-11-30T23:30:00Z">2026-12-01</time>'
+assert_contains "done A5: 22:59:59Z is still the day itself" "$(dentry "$TD/tz/done.html" Early)" '<time datetime="2026-11-30T22:59:59Z">2026-11-30</time>'
+# A6: the theme label, in every case
+assert_contains "done A6: a repo, a theme with a colour" "$(cat "$DDD")" '<span class="theme-label tc-teal">app · Quality</span>'
+assert_contains "done A6: no theme: grey, no tc- class" "$(dentry "$DDD" "Undated done")" '<span class="theme-label">app · no theme</span>'
+assert_contains "done A6: no repo, a theme with its no-repo colour" "$(dentry "$DDD" "Beta same day")" '<span class="theme-label tc-violet">no repo · Q</span>'
+assert_contains "done A6: no repo and no theme" "$(dentry "$DDD" "Beta pure")" '<span class="theme-label">no repo · no theme</span>'
+sql "$DNS/tasks.db" "DELETE FROM theme_colours WHERE theme = 'Speed'; UPDATE theme_colours SET colour = 'black' WHERE theme = 'Quality'"
+out="$(rt dg "$DNS" "$DNX")"
+assert_contains "done A6: a theme whose colour row is gone: grey" "$(dentry "$TD/dg/done.html" "Dropped new")" '<span class="theme-label">app · Speed</span>'
+assert_contains "done A6: a colour that is not in the palette: grey" "$(dentry "$TD/dg/done.html" "Same day A")" '<span class="theme-label">app · Quality</span>'
+assert_not_contains "done A6: no tc-black anywhere" "$(cat "$TD/dg/done.html")" "tc-black"
+# A7: dropped entries look dropped
+assert_contains "done A7: a dropped entry has the done-dropped class and its status" "$(dentry "$DDD" "Dropped new")" '<li class="task done-entry done-dropped" data-status="dropped" data-repo="app">'
+assert_contains "done A7: so has a dropped story with no repo" "$(dentry "$DDD" "Beta undated dropped")" 'done-entry done-dropped" data-status="dropped" data-repo="(no repo)"'
+assert_contains "done A7: a done entry has no dropped class" "$(dentry "$DDD" "Old done")" '<li class="task done-entry" data-status="done" data-repo="app">'
+assert "done A7: the class strikes the title through" test "$(decl '.done-dropped>.task-row .task-title' text-decoration)" = line-through
+assert "done A7: and greys it" test "$(decl '.done-dropped>.task-row .task-title' color)" = "var(--text-secondary)"
+assert "done A7: and greys the entry's text" test "$(decl .done-dropped color)" = "var(--text-secondary)"
+# A9: the plain file shows everything
+hid="$(hidcheck "$DDD")"
+assert_contains "done A9: the filters stay hidden in the file, and [hidden] wins over their display" "$hid" "5 hidden elements
+.palette: hidden wins
+#refresh: hidden wins
+#status-filter: hidden wins
+.repo-filter: hidden wins
+#filter-none: hidden wins"
+assert "done A9: no entry is hidden" test "$(grep -o '<li class="task done-entry[^>]*>' "$DDD" | grep -c hidden)" -eq 0
+assert "done A9: each of the 7 entries has a data-status and a data-repo" test "$(grep -o '<li class="task done-entry[^>]*data-status="[a-z]*" data-repo="[^"]*">' "$DDD" | wc -l)" -eq 7
+assert_contains "done A9: the status group, All pressed" "$(cat "$DDD")" '<div id="status-filter" role="group" aria-label="Status" hidden><button type="button" data-show="" aria-pressed="true">All</button><button type="button" data-show="done" aria-pressed="false">Done</button><button type="button" data-show="dropped" aria-pressed="false">Dropped</button></div>'
+assert_contains "done A9: the none line" "$DDT" "Nothing matches these filters."
+assert "done A9: its options: All repos, every epic's repo sorted (gamma has nothing done), then no repo last" test "$(dopts "$DDD")" = "All repos|app|zed|no repo / |app|zed|(no repo)"
+sql "$DNS/tasks.db" "UPDATE epics SET repo = 'bee' WHERE name = 'beta'"
+out="$(rt dr "$DNS" "$DNX")"
+assert "done A9: with a repo on every epic there is no no repo option" test "$(dopts "$TD/dr/done.html")" = "All repos|app|bee|zed / |app|bee|zed"
+no_network "$DDD" r.html
+# A11: empty and error states
+assert_contains "done A11: no store: the one line" "$(text "$TD/nodb/done.html")" "Nothing done or dropped yet."
+assert_not_contains "done A11: and no repo filter" "$(cat "$TD/nodb/done.html")" 'id="repo-filter"'
+DOS="$TMP/dnopenstate"; mkstore2 "$DOS" "$TMP/dnopentasks" '{"epics": [{"name": "o", "repo": "r", "stories": [["1", "Idea", "", "idea"], ["2", "Going", "", "in progress", [[null, "Part", "", "done"]]]]}]}' || echo "mkstore2 failed"
+out="$(rt onlyopen "$DOS" "$TMP/dnopentasks")"
+assert_contains "done A11: only open stories: the one line" "$(text "$TD/onlyopen/done.html")" "Nothing done or dropped yet."
+assert_not_contains "done A11: and no filters" "$(cat "$TD/onlyopen/done.html")" 'id="status-filter"'
+assert_not_contains "done A11: nor the none line" "$(cat "$TD/onlyopen/done.html")" 'id="filter-none"'
+assert_contains "done A11: a store of junk bytes: the reason, escaped, and the page still built" "$(text "$TD/bad1/done.html")" "can't read the task store $BS/tasks.db: file is not a database"
+assert_not_contains "done A11: no filters on the error line" "$(cat "$TD/bad1/done.html")" 'id="repo-filter"'
+# A12: everything from the store is escaped
+DXS="$TMP/dnxstate"; DXD="$TMP/dnxtasks"
+mkstore2 "$DXS" "$DXD" '{"epics": [{"name": "e", "repo": "r", "stories": [
+ [null, "<b>x</b>&", "\"><img src=x onerror=1>", "done", [], "<i>", "2026-11-05T10:00:00Z", ["docs/<s>.md"]]]}]}' || echo "mkstore2 failed"
+sql "$DXS/tasks.db" "UPDATE epics SET repo = '<r>'"
+out="$(rt esc2 "$DXS" "$DXD")"; rc=$?
+XH2="$(cat "$TD/esc2/done.html")"; XT2="$(text "$TD/esc2/done.html")"
+assert "done A12: exit 0" test "$rc" -eq 0
+for want in '&lt;b&gt;x&lt;/b&gt;&amp;' '&quot;&gt;&lt;img src=x onerror=1&gt;' 'docs/&lt;s&gt;.md' '&lt;r&gt; · &lt;i&gt;' 'data-repo="&lt;r&gt;"' '<option value="&lt;r&gt;">&lt;r&gt;</option>'; do
+  assert_contains "done A12: escaped in the html: $want" "$XH2" "$want"
+done
+for want in '<b>x</b>&' '"><img src=x onerror=1>' 'docs/<s>.md' '<r> · <i>'; do
+  assert_contains "done A12: and the original text shows: $want" "$XT2" "$want"
+done
+for raw in '<img src=x' '<s>' '<b>x' '<i>' '<r>'; do
+  assert_not_contains "done A12: no raw $raw tag" "$XH2" "$raw"
+done
+# A15: the docs
+DREADME="$(cat "$ROOT/apps/stats/README.md")"
+for want in '**Done**' 'done.html' '/done.html' 'clauderaptor-stats-repo' 'Nothing done or dropped yet.'; do
+  assert_contains "done A15: the README names $want" "$DREADME" "$want"
+done
+assert_contains "done A15: the docstring names Done: done.html" "$(py 'print(r.__doc__)')" "Done: done.html"
+# A10: the served script's filter
+assert "done A10: the repo key, named once" test "$(grep -o 'clauderaptor-stats-repo' <<<"$SERVED" | wc -l)" -eq 1
+assert_contains "done A10: the key is in a var" "$SERVED" 'var RK = "clauderaptor-stats-repo"'
+assert_contains "done A10: the stored choice is restored only when it is one of the options' values, else All repos" "$SERVED" '    for (i = 0; i < rs.options.length; i++) if (rs.options[i].value === want) found = true;
+    rs.value = found ? want : "";'
+assert_contains "done A10: it is read inside a try" "$SERVED" 'try { want = sessionStorage.getItem(RK) || ""; } catch (x) { want = ""; }'
+assert_contains "done A10: and saved on change, inside a try" "$SERVED" 'rs.addEventListener("change", function () {
+      try { sessionStorage.setItem(RK, rs.value); } catch (x) {}
+      filter();'
+assert_contains "done A10: an element is hidden by the repo, compared as strings" "$SERVED" 'rs.value !== "" && els[k].getAttribute("data-repo") !== rs.value'
+assert_contains "done A10: and by the status, only when it has one" "$SERVED" 'st !== null && sv !== "" && st !== sv'
+assert_contains "done A10: it acts on every main [data-repo] element" "$SERVED" 'document.querySelectorAll("main [data-repo]")'
+assert_contains "done A10: the controls are shown" "$SERVED" '    if (sf) sf.hidden = false;
+    if (rl) rl.hidden = false;'
+assert_contains "done A10: the status buttons update aria-pressed" "$SERVED" 'sb[j].setAttribute("aria-pressed", sb[j] === this ? "true" : "false")'
+assert_contains "done A10: the none line shows when nothing is visible" "$SERVED" 'if (nn) nn.hidden = shown > 0;'
+assert_not_contains "done A10: the stored value never goes into HTML or a selector" "$SERVED" 'querySelector("[data-repo='
 
 echo "-- no bytecode in the checkout"
 assert "no __pycache__ in scripts/" test -z "$(find "$ROOT/scripts" -name __pycache__)"

@@ -127,7 +127,7 @@ assert_contains "it is Queue now" "$R" '<title>Queue now · clauderaptor stats</
 # The sidebar's links on a served page point at the server, with its token.
 assert "pages A10: the served sidebar's page links carry the token" test \
   "$(grep -o '<nav.*</nav>' <<<"$R" | grep -o 'href="[^"]*"' | sed -E 's/#[a-z-]+"$/"/' | sort | uniq -c | tr -s ' ' | tr '\n' '|')" = \
-  " 1 href=\"/?t=$TOKEN\"| 1 href=\"/kb.html?t=$TOKEN\"| 10 href=\"/queue-stats.html?t=$TOKEN\"| 1 href=\"/tasks.html?t=$TOKEN\"|"
+  " 1 href=\"/?t=$TOKEN\"| 1 href=\"/done.html?t=$TOKEN\"| 1 href=\"/kb.html?t=$TOKEN\"| 10 href=\"/queue-stats.html?t=$TOKEN\"| 1 href=\"/tasks.html?t=$TOKEN\"|"
 
 echo "-- the Queue stats page"
 R="$(req "$PORT" GET "/queue-stats.html?t=$TOKEN")"
@@ -146,7 +146,7 @@ assert_contains "pages A11: it is Queue stats" "$R" '<title>Queue stats · claud
 assert_contains "the page has the db's numbers" "$R" 'Merged branches</div><div class="tv">1<'
 assert "pages A10: its sidebar's page links carry the token" test \
   "$(grep -o '<nav.*</nav>' <<<"$R" | grep -o 'href="[^"]*"' | sed -E 's/^href="#[a-z-]+"$/#/' | sort | uniq -c | tr -s ' ' | tr '\n' '|')" = \
-  " 9 #| 1 href=\"/?t=$TOKEN\"| 1 href=\"/kb.html?t=$TOKEN\"| 1 href=\"/queue-stats.html?t=$TOKEN\"| 1 href=\"/tasks.html?t=$TOKEN\"|"
+  " 9 #| 1 href=\"/?t=$TOKEN\"| 1 href=\"/done.html?t=$TOKEN\"| 1 href=\"/kb.html?t=$TOKEN\"| 1 href=\"/queue-stats.html?t=$TOKEN\"| 1 href=\"/tasks.html?t=$TOKEN\"|"
 assert "pages A12: no token: 403" test "$(code "$PORT" GET /queue-stats.html)" = 403
 echo "-- the Tasks page (request 28, part 3)"
 R="$(req "$PORT" GET "/tasks.html?t=$TOKEN")"
@@ -159,6 +159,11 @@ assert "tasks A15: /tasks.html without a token: 403" test "$(code "$PORT" GET /t
 assert "tasks A15: /Tasks.html: 404" test "$(code "$PORT" GET "/Tasks.html?t=$TOKEN")" = 404
 mkdir -p "$CLAUDERAPTOR_TASKS_DIR/delta"
 assert_not_contains "tasks A15: before the refresh the new folder is not there" "$(body "$PORT" GET "/tasks.html?t=$TOKEN")" 'delta'
+echo "-- the Done page (request 36, part 2)"
+R="$(req "$PORT" GET "/done.html?t=$TOKEN")"
+assert "done A13: /done.html with the token: 200" test "$(head -1 <<<"$R")" = 200
+assert_contains "done A13: it is the Done page" "$R" '<title>Done · clauderaptor stats</title>'
+assert "done A13: /done.html without a token: 403" test "$(code "$PORT" GET /done.html)" = 403
 echo "-- the KB page (request 33, part 3)"
 R="$(req "$PORT" GET "/kb.html?t=$TOKEN")"
 assert "A14: /kb.html with the token: 200" test "$(head -1 <<<"$R")" = 200

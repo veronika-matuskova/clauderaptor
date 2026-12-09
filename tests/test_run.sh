@@ -181,4 +181,16 @@ assert "A11 INT: the first file is gone"    bash -c "! kill -0 $(cat "$TMP/pid_1
 assert "A11 INT: the second file is gone"   bash -c "! kill -0 $(cat "$TMP/pid_2") 2>/dev/null"
 assert "A11 INT: no temp files left"        test -z "$(ls -A "$TMP/tmp")"
 
+# a file that kills its own process group (its job dies without a result) is counted as failed, not waited for
+rm -f "$R"/tests/test_*.sh
+file killer 'echo before-kill; kill -KILL 0'
+file fine 'echo "  finished: 0 failed"'
+out="$(cd "$R" && PATH="$TMP/bin:$PATH" timeout 20 bash tests/run.sh 2>&1; echo "exit=$?")"
+assert "dead job: run.sh ends, exit 1 (not the timeout's 124)" test "${out##*exit=}" = 1
+assert_contains "dead job: names the file"   "$out" "== tests/test_killer.sh"
+assert_contains "dead job: shows its output" "$out" "before-kill"
+assert_contains "dead job: gives the reason" "$out" "tests/test_killer.sh ended without a result (killed?): counted as failed"
+assert_contains "dead job: summary"          "$out" "1 test file(s) failed"
+assert_contains "dead job: the other file still runs" "$out" "== tests/test_fine.sh"
+
 finish

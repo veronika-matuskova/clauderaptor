@@ -56,7 +56,14 @@ while [ "${#shown[@]}" -lt "$total" ]; do
   done
   wait -n 2>/dev/null
   for ((i = 0; i < next; i++)); do
-    [ -z "${shown[$i]:-}" ] && [ -f "$d/$i.res" ] || continue
+    [ -z "${shown[$i]:-}" ] || continue
+    if [ ! -f "$d/$i.res" ]; then
+      # No result yet: still running, or its subshell died before writing one (e.g. a file that killed its
+      # process group). Look again after the pid check, so a result written in between is not missed.
+      kill -0 "${pids[$i]}" 2>/dev/null && continue
+      [ -f "$d/$i.res" ] || echo "run.sh: ${names[$i]} ended without a result (killed?): counted as failed" >> "$d/$i.out"
+      [ -f "$d/$i.res" ] || echo fail > "$d/$i.res"
+    fi
     shown[$i]=1; running=$((running - 1))
     echo "== ${names[$i]}"; cat "$d/$i.out"
     [ "$(cat "$d/$i.res")" = ok ] || failed=$((failed + 1))

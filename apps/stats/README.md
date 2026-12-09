@@ -150,28 +150,44 @@ yet".
 `$CLAUDERAPTOR_TASKS_STATE_DIR/tasks.db`, else `${XDG_STATE_HOME:-~/.local/state}/clauderaptor-tasks/tasks.db`. Like
 the stats db it is never written inside a git checkout (exit 2).
 
-    apps/stats/tasks.py add-epic <name>
-    apps/stats/tasks.py add <epic> <title> [--number N] [--desc D] [--status S] [--parent REF] [--file F]...
+    apps/stats/tasks.py add-epic <name> [--repo R]
+    apps/stats/tasks.py edit-epic <name> --repo R
+    apps/stats/tasks.py add <epic> <title> [--number N] [--desc D] [--status S] [--parent REF] [--theme T] [--file F]...
     apps/stats/tasks.py status <ref> <status>
     apps/stats/tasks.py list [<epic>]
     apps/stats/tasks.py move <ref> (--before REF | --after REF | --first | --last)
     apps/stats/tasks.py import [FILE] [--replace]
-    apps/stats/tasks.py edit <ref> [--title T] [--desc D] [--number N] [--add-file F]... [--remove-file F]...
+    apps/stats/tasks.py edit <ref> [--title T] [--desc D] [--number N] [--theme T] [--add-file F]... [--remove-file F]...
+    apps/stats/tasks.py themes [<repo>]
 
 A story is `<epic>/<number>` or `@<id>`; `list` prints both. A bare number is refused. Statuses are `idea`, `in
 progress` (or `in-progress`), `done` and `dropped`. A story with sub-stories counts as done only when all of them do.
 `add-epic` also makes the folder `<tasks dir>/<name>/` when it is missing.
 `move` reorders a story among its siblings (same epic and parent). `edit` changes a story's title, description,
-number and files; removes run before adds.
+number, theme and files; removes run before adds.
+
+An epic has a `repo` (letters, digits, `.`, `-` and `_`; set with `--repo` on `add-epic`, or later with
+`tasks.py edit-epic`). A story has a `theme` (free text, one line, stored stripped; `edit --theme ""` clears it) and
+`status_changed`, the UTC time (`YYYY-MM-DDTHH:MM:SSZ`) of its last status change: `add` sets it, `status` sets it
+only when the status changes, and stories from before version 2 keep it empty. The first time a (repo, theme) pair is
+used (by `add`, `edit`, `edit-epic` or `import`), it takes a colour name from `tasks.THEME_COLOURS` (`blue, teal,
+green, amber, orange, red, pink, violet`): the first that the repo's themes don't use yet, and once all 8 are used, the
+one the fewest use (the first on a tie). The command then prints `new theme <T> in <R>: <colour>`. A theme keeps its
+colour, also when no story uses it any more. The themes of epics with no repo are a group of their own, `(no repo)`.
+`tasks.py themes [<repo>]` lists each theme with its colour and how many stories use it, so a new story can reuse one.
+`tasks.load_theme_colours(db)` returns `{(repo, theme): colour}`.
 
 `tasks.py import` restores the db from `tasks.json` (or the FILE given) and keeps the story ids. It checks the
 whole file first and changes nothing when anything is wrong, such as stories nested deeper than 100 levels. A db
-that has epics needs `--replace`, which deletes all of them and their stories in the same transaction.
+that has epics needs `--replace`, which deletes all of them and their stories in the same transaction. It reads
+version 1 (the new fields empty) and version 2; a theme with no `theme_colours` entry gets a colour.
 
-Every change also writes the readable backup `tasks.json` (version 1) in the tasks folder: `--tasks-dir` (after any
+Every change also writes the readable backup `tasks.json` (version 2: epics with `repo`, stories with `theme` and
+`status_changed`, and a top-level `theme_colours` list of `{"repo", "theme", "colour"}`) in the tasks folder: `--tasks-dir` (after any
 subcommand), else `$CLAUDERAPTOR_TASKS_DIR`, else the `tasks/` folder of the main checkout (also from a worktree),
 which git ignores. A db with no epics never overwrites a `tasks.json` that holds a backup. The Tasks page reads the
-db with `tasks.load(db)`.
+db with `tasks.load(db)`. A version-1 db is brought up to version 2 in place by the first change (`load()`, `list`
+and `themes` only read it, and give the new fields as empty).
 
 The **Tasks** page (category Work, `tasks.html`) shows the epics and stories, open work first: one wide section per
 epic, in stored order, then one for each folder of the tasks folder that is not a store epic (a folder only: "no story

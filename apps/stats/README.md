@@ -3,7 +3,7 @@
 # clauderaptor stats
 
 How effective the PR queue is: rounds to merge, first-pass yield, review cost, how often the judge confirms the
-reviewers' findings, tokens and cache use from the Claude transcripts, and what to change. It reads the queue's
+reviewers' findings, tokens and cache use from the Claude transcripts. It reads the queue's
 state and the transcripts into a local SQLite db and renders it as one self-contained HTML page, opened in its own
 Edge app window under WSL.
 
@@ -54,7 +54,7 @@ Each section is a card that can be collapsed by clicking its heading, and the se
 sections across Refresh (the plain file starts with all open).
 
 From a 1420px window (the 248px sidebar leaves 1172px for the page) Queue stats shows two columns: Headline, Cost and tokens,
-Timeline and By repo span both, Rework sits next to Review value and What to change next to Data. Charts never
+Timeline and By repo span both, Rework sits next to Review value, and Data comes last. Charts never
 render larger than in one column (722px); tables use the section's full width. The theme picker in the top bar
 switches between Default (light or dark, as the system is set) and Iris (skydeck's palette, MIT), which is dark only;
 the served page keeps the choice in a cookie on 127.0.0.1, so it survives Refresh and a new `raptor-stats` run (which

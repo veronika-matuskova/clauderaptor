@@ -17,6 +17,11 @@ fresh() { rm -rf "$CLAUDERAPTOR_TASKS_STATE_DIR" "$CLAUDERAPTOR_TASKS_DIR"; mkdi
 fails() { assert "$1: exit 2" test "$RC" -eq 2; assert_contains "$1: message" "$OUT" "$2"; }
 jq_py() { python3 -I -B -c "import json,sys; d=json.load(open(sys.argv[1])); $2" "$1"; }
 snap() { cp "$TJ" "$TMP/before.json"; }
+# asv1 <file>: a tasks.json as version 1 would hold it (no repo, theme, status_changed or theme_colours), as one line
+asv1() { python3 -I -B -c 'import json, sys
+def s1(s): return {k: [s1(x) for x in v] if k == "stories" else v for k, v in s.items() if k not in ("theme", "status_changed")}
+d = json.load(open(sys.argv[1]))
+print(json.dumps([{"name": e["name"], "stories": [s1(x) for x in e["stories"]]} for e in d["epics"]], sort_keys=True))' "$1"; }
 same() { assert "$1: tasks.json unchanged" cmp "$TJ" "$TMP/before.json"; }
 
 echo "-- add-epic, files and modes (A1)"
@@ -25,7 +30,7 @@ assert_contains "add-epic prints" "$OUT" "added epic e1"
 assert "state dir 0700" test "$(stat -c %a "$CLAUDERAPTOR_TASKS_STATE_DIR")" = 700
 assert "db 0600" test "$(stat -c %a "$DB")" = 600
 assert "tasks.json 0600" test "$(stat -c %a "$TJ")" = 600
-assert "tasks.json content" test "$(jq_py "$TJ" 'print(d == {"version": 1, "epics": [{"name": "e1", "stories": []}]})')" = True
+assert "tasks.json content" test "$(jq_py "$TJ" 'print(d == {"version": 2, "epics": [{"name": "e1", "repo": None, "stories": []}], "theme_colours": []})')" = True
 assert "no temp file left" test -z "$(find "$CLAUDERAPTOR_TASKS_DIR" -maxdepth 1 -name '.tasks-*')"
 
 echo "-- db location (A2)"
@@ -61,7 +66,7 @@ t add e1 Sub --parent e1/24
 assert "add line 2 (unnumbered)" test "$OUT" = "added @2 e1: Sub (idea)"
 t add e1 Third
 assert "third story" test "$OUT" = "added @3 e1: Third (idea)"
-assert "tasks.json first story" test "$(jq_py "$TJ" 's=d["epics"][0]["stories"]; print(list(s[0]), s[0]["title"], s[0]["files"], s[0]["description"], s[0]["status"])')" = "['id', 'number', 'title', 'description', 'status', 'files', 'stories'] Přidat nápad ['requests/24.md', 'improvements.md#24'] one line done"
+assert "tasks.json first story" test "$(jq_py "$TJ" 's=d["epics"][0]["stories"]; print(list(s[0]), s[0]["title"], s[0]["files"], s[0]["description"], s[0]["status"])')" = "['id', 'number', 'title', 'description', 'status', 'theme', 'status_changed', 'files', 'stories'] Přidat nápad ['requests/24.md', 'improvements.md#24'] one line done"
 assert "tasks.json sub-story" test "$(jq_py "$TJ" 's=d["epics"][0]["stories"]; print(s[0]["stories"][0]["number"], repr(s[0]["stories"][0]["description"]), s[0]["stories"][0]["files"], s[1]["title"])')" = "None '' [] Third"
 assert "Czech text kept as is" grep -q "Přidat nápad" "$TJ"
 t add e1 A --status in-progress; assert_contains "in-progress stored with a space" "$OUT" "(in progress)"
@@ -248,7 +253,7 @@ assert "tasks.json holds 'in progress'" test "$(jq_py "$TJ" 'print(d["epics"][0]
 ln "$TJ" "$TMP/hardlink.json"; cp "$TJ" "$TMP/hardlink.before"
 t add e1 U; assert "tasks.json replaced, not written in place" cmp "$TMP/hardlink.json" "$TMP/hardlink.before"
 assert "and the new tasks.json has the change" grep -q '"U"' "$TJ"
-assert "schema_version holds 1" test "$(python3 -I -B -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('SELECT version FROM schema_version').fetchall())" "$DB")" = "[(1,)]"
+assert "schema_version holds 2" test "$(python3 -I -B -c "import sqlite3,sys; c = sqlite3.connect(sys.argv[1]); print(c.execute('SELECT version FROM schema_version').fetchall(), c.execute('SELECT MAX(version) FROM schema_version').fetchone()[0])" "$DB")" = "[(2,)] 2"
 chmod 644 "$DB"; t add e1 V
 assert "an existing db is tightened to 0600" test "$(stat -c %a "$DB")" = 600
 t list --tasks-dir "$TMP/A"; assert "list accepts --tasks-dir" test "$RC" -eq 0
@@ -279,7 +284,8 @@ t add e1 A >/dev/null; t add e1 B >/dev/null; t add e1 C --parent @1 >/dev/null;
 assert "epic pos 1, 2" test "$(python3 -I -B -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('SELECT name, pos FROM epics ORDER BY id').fetchall())" "$DB")" = "[('e1', 1), ('e2', 2)]"
 assert "story pos per sibling group" test "$(python3 -I -B -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('SELECT title, pos FROM stories ORDER BY id').fetchall())" "$DB")" = "[('A', 1), ('B', 2), ('C', 1), ('D', 1), ('E', 2)]"
 fresh; t add-epic e1 >/dev/null; t add e1 "Přidat" --number 1 --file a.md --file "b.md#h" >/dev/null
-printf '%s\n' '{' '  "version": 1,' '  "epics": [' '    {' '      "name": "e1",' '      "stories": [' '        {' '          "id": 1,' '          "number": "1",' '          "title": "Přidat",' '          "description": "",' '          "status": "idea",' '          "files": [' '            "a.md",' '            "b.md#h"' '          ],' '          "stories": []' '        }' '      ]' '    }' '  ]' '}' > "$TMP/expected.json"
+D="$(jq_py "$TJ" 'print(d["epics"][0]["stories"][0]["status_changed"])')"
+printf '%s\n' '{' '  "version": 2,' '  "epics": [' '    {' '      "name": "e1",' '      "repo": null,' '      "stories": [' '        {' '          "id": 1,' '          "number": "1",' '          "title": "Přidat",' '          "description": "",' '          "status": "idea",' '          "theme": null,' "          \"status_changed\": \"$D\"," '          "files": [' '            "a.md",' '            "b.md#h"' '          ],' '          "stories": []' '        }' '      ]' '    }' '  ],' '  "theme_colours": []' '}' > "$TMP/expected.json"
 assert "tasks.json raw text, indent 2" cmp "$TJ" "$TMP/expected.json"
 fresh
 
@@ -407,7 +413,7 @@ t import "$TMP/a7.json" --replace
 assert "--replace line" test "$OUT" = "imported 1 epics, 2 stories from $TMP/a7.json (replaced 1 epics, 1 stories)"
 t list; assert "only the file's data" test "$OUT" = "$(printf 'e1 (1 open, 0 done)\n  @3 1 Three [idea, 0/1 done]\n    @9 Nine [idea]')"
 t status @1 "done"; fails "old id gone" "tasks: no story @1"
-assert "tasks.json equals the file" test "$(python3 -I -B -c "import json,sys; print(json.load(open(sys.argv[1])) == json.load(open(sys.argv[2])))" "$TJ" "$TMP/a7.json")" = True
+assert "tasks.json equals the file (as version 1)" test "$(asv1 "$TJ")" = "$(asv1 "$TMP/a7.json")"
 
 echo "-- import: bad files (A10)"
 mkdir -p "$TMP/bad"
@@ -454,6 +460,37 @@ cases = [
     ("epicsobj", {"version": 1, "epics": {}}, "epics: an object, not a list"),
     ("storyobj", f(e({})), P + ": missing key id, number, title, description, status, files, stories"),
 ]
+def st2(i, **kw):
+    s = st(i, theme=None, status_changed=None)
+    s.update(kw)
+    return s
+def f2(*rest, colours=None):
+    return {"version": 2, "epics": [{"name": "ok", "repo": None, "stories": [st2(50, number="1")]}] + list(rest),
+            "theme_colours": [] if colours is None else colours}
+def e2(*stories, repo=None): return {"name": "e1", "repo": repo, "stories": list(stories)}
+def tc(repo, theme, colour): return {"repo": repo, "theme": theme, "colour": colour}
+nocolours = f2(); del nocolours["theme_colours"]
+cases += [
+    ("v1theme", f(e(st(1, theme="A"))), P + ": unknown key theme"),
+    ("v2storyv1", f2(e2(st(1))), P + ": missing key theme, status_changed"),
+    ("v2norepo", f2({"name": "e1", "stories": []}), "epics[1]: missing key repo"),
+    ("badrepo", f2(e2(repo="a b")), "epics[1].repo: bad repo 'a b': use letters, digits, . - and _"),
+    ("repoint", f2(e2(repo=5)), "epics[1].repo: a number, not a string"),
+    ("nltheme", f2(e2(st2(1, theme="a\nb"))), P + ".theme: the theme must be one line"),
+    ("blanktheme", f2(e2(st2(1, theme="  "))), P + ".theme: the theme is empty"),
+    ("themeint", f2(e2(st2(1, theme=5))), P + ".theme: a number, not a string"),
+    ("baddate", f2(e2(st2(1, status_changed="2020-01-01"))), P + '.status_changed: bad date "2020-01-01": use YYYY-MM-DDTHH:MM:SSZ (UTC)'),
+    ("baddate13", f2(e2(st2(1, status_changed="2020-13-01T00:00:00Z"))), P + '.status_changed: bad date "2020-13-01T00:00:00Z": use YYYY-MM-DDTHH:MM:SSZ (UTC)'),
+    ("dateint", f2(e2(st2(1, status_changed=5))), P + ".status_changed: a number, not a string"),
+    ("black", f2(colours=[tc("r", "A", "black")]), 'theme_colours[0].colour: bad colour "black": use blue, teal, green, amber, orange, red, pink, violet'),
+    ("duptheme", f2(colours=[tc("r", "A", "blue"), tc("r", "A", "teal")]), "theme_colours[1]: theme A in r is listed twice"),
+    ("dupnorepo", f2(colours=[tc(None, "A", "blue"), tc(None, " A", "teal")]), "theme_colours[1]: theme A (no repo) is listed twice"),
+    ("tcbadrepo", f2(colours=[tc("a/b", "A", "blue")]), "theme_colours[0].repo: bad repo 'a/b': use letters, digits, . - and _"),
+    ("tcnokey", f2(colours=[{"repo": None, "theme": "A"}]), "theme_colours[0]: missing key colour"),
+    ("coloursobj", dict(f2(), theme_colours={}), "theme_colours: an object, not a list"),
+    ("nocolours", nocolours, "theme_colours: missing"),
+    ("v1colours", dict(f(), theme_colours=[tc("a b", "x", "black")]), "theme_colours: only in version 2"),
+]
 for name, data, reason in cases:
     with open("%s/%s.json" % (d, name), "w") as out:
         out.write(data if isinstance(data, str) else json.dumps(data))
@@ -497,7 +534,7 @@ json.dump({"version": 1, "epics": [{"name": "e1", "stories": kids}]}, open(sys.a
 place() { local p="epics[0].stories[0]" i; for ((i = 1; i < $1; i++)); do p+=".stories[0]"; done; echo "$p"; }
 chain 100; fresh; t import "$TMP/chain100.json"
 assert "nested 100 deep: imported" test "$RC:$OUT" = "0:imported 1 epics, 100 stories from $TMP/chain100.json"
-assert "nested 100 deep: tasks.json equals the file" test "$(python3 -I -B -c "import json,sys; print(json.load(open(sys.argv[1])) == json.load(open(sys.argv[2])))" "$TJ" "$TMP/chain100.json")" = True
+assert "nested 100 deep: tasks.json equals the file (as version 1)" test "$(asv1 "$TJ")" = "$(asv1 "$TMP/chain100.json")"
 for n in 101 400; do
   chain "$n"; fresh; t import "$TMP/chain$n.json"
   fails "nested $n deep" "tasks: can't import $TMP/chain$n.json: $(place 101): nested deeper than 100 levels; nothing changed"
@@ -515,12 +552,15 @@ for id in 0 -1 9223372036854775808 '"3"' true 1.0; do
   fails "id $id" "tasks: can't import $TMP/id.json: epics[0].stories[0].id: bad id $id: use an integer from 1 to 9223372036854775807; nothing changed"
   assert "id $id: no db" test ! -e "$DB"
 done
-for v in 2 '"1"' true null; do
+fresh; idfile 1 1 ""; t import "$TMP/id.json"; assert "version 1 accepted" test "$RC:$OUT" = "0:imported 1 epics, 1 stories from $TMP/id.json"
+fresh; printf '%s\n' '{"version": 2, "epics": [{"name": "e1", "repo": null, "stories": [{"id": 1, "number": null, "title": "T", "description": "", "status": "idea", "theme": null, "status_changed": null, "files": [], "stories": []}]}], "theme_colours": []}' > "$TMP/v2.json"
+t import "$TMP/v2.json"; assert "version 2 accepted" test "$RC:$OUT" = "0:imported 1 epics, 1 stories from $TMP/v2.json"
+for v in 0 3 '"2"' '"1"' true null; do
   fresh; idfile "$v" 1 ""; t import "$TMP/id.json"
-  fails "version $v" "tasks: can't import $TMP/id.json: version $v, but this tasks.py reads version 1; nothing changed"
+  fails "version $v" "tasks: can't import $TMP/id.json: version $v, but this tasks.py reads version 1 or 2; nothing changed"
 done
 fresh; printf '{"epics": []}\n' > "$TMP/nov.json"; t import "$TMP/nov.json"
-fails "no version" "tasks: can't import $TMP/nov.json: version null, but this tasks.py reads version 1; nothing changed"
+fails "no version" "tasks: can't import $TMP/nov.json: version null, but this tasks.py reads version 1 or 2; nothing changed"
 
 echo "-- import of another file into an empty db (A12)"
 guard() { echo "tasks: $TJ holds a backup but the db $DB has no epics: it would be overwritten. Restore it with tasks.py import, or move the file away to start a new store; nothing changed"; }
@@ -607,7 +647,7 @@ assert "status, parent and order unchanged" test "$(shape)" = "$SHAPE0"
 
 echo "-- edit refusals (A17)"
 t edit e2/33 --number 9 >/dev/null 2>&1; t add e2 Y --number 34 >/dev/null; snap
-t edit e1/25; fails "nothing to edit" "tasks: nothing to edit: give --title, --desc, --number, --add-file or --remove-file"; same "nothing to edit"
+t edit e1/25; fails "nothing to edit" "tasks: nothing to edit: give --title, --desc, --number, --theme, --add-file or --remove-file"; same "nothing to edit"
 for ti in "" "  "; do t edit e1/25 --title "$ti"; fails "title '$ti'" "tasks: the title is empty"; same "title '$ti'"; done
 t edit e1/25 --title $'a\nb'; fails "newline title" "tasks: the title must be one line"; same "edit newline title"
 t edit e1/25 --desc $'a\nb'; fails "newline desc" "tasks: the description must be one line"; same "edit newline desc"
@@ -621,14 +661,245 @@ t edit @4 --remove-file x.md; fails "not listed, none" "tasks: @4 e1 doesn't lis
 t edit @99 --title T; fails "unknown story" "tasks: no story @99"; same "edit unknown story"
 t edit e2/34 --number 33; assert "same number in e2 accepted" test "$OUT" = "@6 e2/33: edited number"
 
+echo "-- version-1 db: migration on the first change (request 36 A2)"
+# the schema of version 1, as tasks.py made it before request 36
+V1SCHEMA='
+CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS epics (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, pos INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS stories (
+  id INTEGER PRIMARY KEY,
+  epic_id INTEGER NOT NULL REFERENCES epics(id),
+  parent_id INTEGER REFERENCES stories(id),
+  number TEXT,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '"''"',
+  status TEXT NOT NULL CHECK (status IN ('"'idea', 'in progress', 'done', 'dropped'"')),
+  files TEXT NOT NULL DEFAULT '"'[]'"',
+  pos INTEGER NOT NULL,
+  UNIQUE (epic_id, number));'
+# mkv1: a fresh store whose db is version 1: epic e1 with P (e1/1), its sub-story Kid and Kid's sub-story Deep
+mkv1() {
+  fresh; mkdir -p "$CLAUDERAPTOR_TASKS_STATE_DIR"
+  python3 -I -B -c 'import sqlite3, sys
+c = sqlite3.connect(sys.argv[1]); c.executescript(sys.argv[2])
+c.execute("INSERT INTO schema_version VALUES (1)"); c.execute("INSERT INTO epics (name, pos) VALUES (?, 1)", ("e1",))
+for row in ((1, None, "1", "P", "d", "in progress", "[\"a.md\"]", 1), (2, 1, None, "Kid", "", "done", "[]", 1),
+            (3, 2, None, "Deep", "", "idea", "[]", 1)):
+    c.execute("INSERT INTO stories (id, parent_id, number, title, description, status, files, pos, epic_id) "
+              "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)", row)
+c.commit()' "$DB" "$V1SCHEMA"; chmod 600 "$DB"; }
+DATEPAT='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+maxver() { python3 -I -B -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('SELECT MAX(version) FROM schema_version').fetchone()[0])" "$DB"; }
+mkv1; assert "v1 db: version 1 before" test "$(maxver)" = 1
+t add e1 X; assert "add on a v1 db" test "$RC:$OUT" = "0:added @4 e1: X (idea)"
+assert "migrated to version 2" test "$(maxver)" = 2
+assert "old stories unchanged, new fields null" test "$(jq_py "$TJ" '
+e = d["epics"][0]; p = e["stories"][0]; k = p["stories"][0]; dp = k["stories"][0]
+print(e["name"], e["repo"], [(s["id"], s["number"], s["title"], s["description"], s["status"], s["files"], s["theme"], s["status_changed"]) for s in (p, k, dp)])')" = "e1 None [(1, '1', 'P', 'd', 'in progress', ['a.md'], None, None), (2, None, 'Kid', '', 'done', [], None, None), (3, None, 'Deep', '', 'idea', [], None, None)]"
+assert "X has a date" grep -qE "$DATEPAT" <<<"$(jq_py "$TJ" 'print(d["epics"][0]["stories"][1]["status_changed"])')"
+assert "theme_colours empty" test "$(jq_py "$TJ" 'print(d["version"], d["theme_colours"])')" = "2 []"
+t add e1 Y >/dev/null; assert "a migrated db opens again" test "$RC:$(maxver)" = "0:2"
+
+echo "-- version-1 db: concurrent first opens (request 36 A3)"
+mkv1
+for i in 1 2 3 4 5 6 7 8; do (python3 -I -B "$TS" add e1 "T$i" >"$TMP/v$i.out" 2>&1; echo $? >"$TMP/v$i.rc") & done
+wait
+assert "all 8 exit 0" test "$(cat "$TMP"/v?.rc | sort -u | tr '\n' ' ')" = "0 "
+assert "no duplicate column" test "$(cat "$TMP"/v?.out | grep -c 'duplicate column')" = 0
+t list e1; assert "list shows the 8 new stories" test "$(grep -cE '^  @[0-9]+ T[1-8] \[idea\]$' <<<"$OUT")" -eq 8
+assert "version 2 after the race" test "$(maxver)" = 2
+
+echo "-- version-1 db: load, list and themes only read it (request 36 A4)"
+mkv1; cp "$DB" "$TMP/v1.db"
+t list; assert "list on v1" test "$RC" -eq 0; assert_contains "list on v1 shows P" "$OUT" "@1 1 P [in progress, 0/1 done]"
+t themes; assert "themes on v1" test "$RC:$OUT" = "0:no themes yet: give one with tasks.py add --theme or edit --theme"
+assert "load on v1: new keys None; no colours" test "$(python3 -I -B -c "
+import importlib.util, sys
+s = importlib.util.spec_from_file_location('tasks', sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+e = m.load(sys.argv[2])[0]; p = e['stories'][0]
+print(e['repo'], p['theme'], p['status_changed'], p['stories'][0]['theme'], m.load_theme_colours(sys.argv[2]), m.load_theme_colours(sys.argv[3]))" "$TS" "$DB" "$TMP/missing.db")" = "None None None None {} {}"
+assert "v1 db unchanged" cmp "$DB" "$TMP/v1.db"
+assert "no tasks.json written" test ! -e "$TJ"
+assert "load_theme_colours of a missing db made nothing" test ! -e "$TMP/missing.db"
+
+echo "-- repos: add-epic and edit-epic (request 36 A5)"
+fresh; t add-epic e1; assert "add-epic without --repo: as before" test "$OUT" = "added epic e1 (new folder $CLAUDERAPTOR_TASKS_DIR/e1)"
+t add-epic e2 --repo a.b_c-1; assert "add-epic --repo line" test "$OUT" = "added epic e2 in repo a.b_c-1 (new folder $CLAUDERAPTOR_TASKS_DIR/e2)"
+assert "repos in tasks.json" test "$(jq_py "$TJ" 'print([(e["name"], e["repo"]) for e in d["epics"]])')" = "[('e1', None), ('e2', 'a.b_c-1')]"
+t edit-epic e1 --repo r; assert "edit-epic: none -> r" test "$RC:$OUT" = "0:epic e1: repo (none) -> r"
+t edit-epic e2 --repo s; assert "edit-epic: old -> new" test "$OUT" = "epic e2: repo a.b_c-1 -> s"
+assert "edited repos in tasks.json" test "$(jq_py "$TJ" 'print([e["repo"] for e in d["epics"]])')" = "['r', 's']"
+snap
+t edit-epic nope --repo r; fails "edit-epic unknown epic" "tasks: no epic nope; the epics are: e1, e2"; same "edit-epic nope"
+t edit-epic e1; fails "edit-epic without --repo" "the following arguments are required: --repo"; same "edit-epic no --repo"
+for r in "a b" "a/b" "" $'a\n'; do
+  n="${r//$'\n'/\\n}"
+  t add-epic e9 --repo "$r"; fails "add-epic repo '$n'" "tasks: bad repo"; same "add-epic repo '$n'"
+  t edit-epic e1 --repo "$r"; fails "edit-epic repo '$n'" "tasks: bad repo"; same "edit-epic repo '$n'"
+done
+assert_contains "bad repo reason" "$OUT" "tasks: bad repo 'a\\n': use letters, digits, . - and _"
+
+echo "-- themes: no repo (request 36 A6)"
+fresh; t add-epic e1 >/dev/null
+t add e1 T --theme Q; assert "no-repo theme: line" test "$RC:$OUT" = "$(printf '0:added @1 e1: T (idea)\nnew theme Q (no repo): blue')"
+assert "one entry, repo null" test "$(jq_py "$TJ" 'print(d["theme_colours"])')" = "[{'repo': None, 'theme': 'Q', 'colour': 'blue'}]"
+t add e1 U --theme Q; assert "second use: no new-theme line" test "$OUT" = "added @2 e1: U (idea)"
+t edit @1 --theme Q; assert "edit to the same: no new-theme line" test "$OUT" = "@1 e1: edited theme"
+assert "still one entry" test "$(jq_py "$TJ" 'print(len(d["theme_colours"]))')" = 1
+for i in 1 2 3 4 5 6 7 8; do (python3 -I -B "$TS" add e1 "N$i" --theme Same >"$TMP/n$i.out" 2>&1; echo $? >"$TMP/n$i.rc") & done
+wait
+assert "8 parallel no-repo adds exit 0" test "$(cat "$TMP"/n?.rc | sort -u | tr '\n' ' ')" = "0 "
+assert "one (null, Same) entry" test "$(jq_py "$TJ" 'print([c["colour"] for c in d["theme_colours"] if c["repo"] is None and c["theme"] == "Same"])')" = "['teal']"
+assert "one new-theme line for Same" test "$(grep -l 'new theme Same (no repo): teal' "$TMP"/n?.out | wc -l)" = 1
+t edit-epic e1 --repo r
+assert "edit-epic gives Q and Same colours in r" test "$OUT" = "$(printf 'epic e1: repo (none) -> r\nnew theme Q in r: blue\nnew theme Same in r: teal')"
+assert "no-repo entries stay" test "$(jq_py "$TJ" 'print([(c["repo"], c["theme"], c["colour"]) for c in d["theme_colours"]])')" = "[(None, 'Q', 'blue'), (None, 'Same', 'teal'), ('r', 'Q', 'blue'), ('r', 'Same', 'teal')]"
+t edit-epic e1 --repo r; assert "edit-epic to the same repo: no new themes" test "$OUT" = "epic e1: repo r -> r"
+
+echo "-- themes: text checks (request 36 A7)"
+fresh; t add-epic e1 >/dev/null; t add e1 Base >/dev/null; snap
+t add e1 T --theme $'a\nb'; fails "newline theme" "tasks: the theme must be one line"; same "newline theme"
+t add e1 T --theme "   "; fails "blank theme" "tasks: the theme is empty"; same "blank theme"
+t edit @1 --theme $'a\rb'; fails "edit CR theme" "tasks: the theme must be one line"; same "edit CR theme"
+t edit @1 --theme "  "; fails "edit blank theme" "tasks: the theme is empty"; same "edit blank theme"
+t add e1 T --theme " Q "; assert "theme stripped: line" test "$OUT" = "$(printf 'added @2 e1: T (idea)\nnew theme Q (no repo): blue')"
+assert "theme stored stripped" test "$(jq_py "$TJ" 'print(repr(d["epics"][0]["stories"][1]["theme"]), d["theme_colours"][0]["theme"])')" = "'Q' Q"
+t edit @2 --theme ""; assert "clear line" test "$OUT" = "@2 e1: edited theme"
+assert "theme cleared" test "$(jq_py "$TJ" 'print(d["epics"][0]["stories"][1]["theme"])')" = None
+assert "colour kept after clearing" test "$(jq_py "$TJ" 'print(len(d["theme_colours"]))')" = 1
+t edit @1 --theme " Q "; assert "edit --theme stripped: Q exists, no new-theme line" test "$OUT" = "@1 e1: edited theme"
+assert "edit --theme stored stripped" test "$(jq_py "$TJ" 'print(repr(d["epics"][0]["stories"][0]["theme"]), len(d["theme_colours"]))')" = "'Q' 1"
+
+echo "-- themes: colours (request 36 A8)"
+colours() { jq_py "$TJ" 'print(" ".join("%s/%s=%s" % (c["repo"], c["theme"], c["colour"]) for c in d["theme_colours"]))'; }
+fresh; t add-epic e1 --repo r >/dev/null; t add-epic e2 --repo s >/dev/null; t add-epic e3 >/dev/null
+t add e1 S1 --theme A; assert_contains "A first use" "$OUT" "new theme A in r: blue"
+t add e1 S2 --theme B; assert_contains "B first use" "$OUT" "new theme B in r: teal"
+t add e1 S3 --theme C; assert_contains "C first use" "$OUT" "new theme C in r: green"
+t add e1 S4 --theme A; assert "A again: no new-theme line" test "$OUT" = "added @4 e1: S4 (idea)"
+assert "A, B, C" test "$(colours)" = "r/A=blue r/B=teal r/C=green"
+t edit @1 --theme D; assert "edit to D: line" test "$OUT" = "$(printf '@1 e1: edited theme\nnew theme D in r: amber')"
+t edit @4 --theme D; assert "edit to D again: no new-theme line" test "$OUT" = "@4 e1: edited theme"
+assert "A keeps blue with no story; D amber" test "$(colours)" = "r/A=blue r/B=teal r/C=green r/D=amber"
+t add e2 S5 --theme A; assert_contains "A in s" "$OUT" "new theme A in s: blue"
+t add e3 S6 --theme E; t add e3 S7 --theme B --parent @6; t edit-epic e3 --repo t
+assert "edit-epic to t: lines" test "$OUT" = "$(printf 'epic e3: repo (none) -> t\nnew theme E in t: blue\nnew theme B in t: teal')"
+assert "colours of all" test "$(colours)" = "r/A=blue r/B=teal r/C=green r/D=amber s/A=blue None/E=blue None/B=teal t/E=blue t/B=teal"
+t add e1 S8 --theme B --status "done"; assert "B in r reused" test "$OUT" = "added @8 e1: S8 (done)"
+
+echo "-- themes: palette boundary (request 36 A9)"
+fresh; t add-epic e1 --repo r >/dev/null
+for i in 1 2 3 4 5 6 7 8 9 10; do t add e1 "S$i" --theme "T$i" >/dev/null; done
+assert "8th violet, 9th blue, 10th teal" test "$(jq_py "$TJ" 'print([c["colour"] for c in d["theme_colours"]])')" = "['blue', 'teal', 'green', 'amber', 'orange', 'red', 'pink', 'violet', 'blue', 'teal']"
+t add e1 S11 --theme T11; assert_contains "11th green" "$OUT" "new theme T11 in r: green"
+
+echo "-- status dates (request 36 A10)"
+date_of() { jq_py "$TJ" "print(d['epics'][0]['stories'][$1]['status_changed'])"; }
+fresh; printf '%s\n' '{"version": 2, "epics": [{"name": "e1", "repo": "r", "stories": [{"id": 1, "number": "1", "title": "Old", "description": "", "status": "idea", "theme": null, "status_changed": "2020-01-01T00:00:00Z", "files": [], "stories": []}, {"id": 2, "number": null, "title": "Undated", "description": "", "status": "idea", "theme": null, "status_changed": null, "files": [], "stories": []}]}], "theme_colours": []}' > "$TMP/dates.json"
+t import "$TMP/dates.json" >/dev/null
+t status e1/1 idea; assert "same status: line" test "$OUT" = "@1 e1/1: idea -> idea"
+assert "same status keeps the date" test "$(date_of 0)" = "2020-01-01T00:00:00Z"
+t edit e1/1 --title Renamed >/dev/null; assert "edit --title keeps the date" test "$(date_of 0)" = "2020-01-01T00:00:00Z"
+t edit e1/1 --theme X >/dev/null; assert "edit --theme keeps the date" test "$(date_of 0)" = "2020-01-01T00:00:00Z"
+t move e1/1 --last >/dev/null; assert "move keeps the date" test "$(date_of 1)" = "2020-01-01T00:00:00Z"
+t edit-epic e1 --repo r2 >/dev/null; assert "edit-epic keeps the date" test "$(date_of 1)" = "2020-01-01T00:00:00Z"
+assert "undated story stays null" test "$(date_of 0)" = None
+t status e1/1 "done"; D1="$(date_of 1)"
+assert "new status: new date in format" grep -qE "$DATEPAT" <<<"$D1"
+assert "new status: not the 2020 date" test "$D1" != "2020-01-01T00:00:00Z"
+assert "new status: the date is now (within a minute)" python3 -I -B -c "import calendar,sys,time; sys.exit(abs(calendar.timegm(time.strptime(sys.argv[1], '%Y-%m-%dT%H:%M:%SZ')) - time.time()) > 60)" "$D1"
+t status @2 in-progress >/dev/null; assert "undated story gets a date on a change" grep -qE "$DATEPAT" <<<"$(date_of 0)"
+t add e1 New >/dev/null; assert "add sets a date" grep -qE "$DATEPAT" <<<"$(date_of 2)"
+
+echo "-- import of version 1 and 2 (request 36 A11)"
+fresh; t import "$TMP/a7.json" >/dev/null
+assert "v1 file: new fields null" test "$(jq_py "$TJ" 'e = d["epics"][0]; s = e["stories"][0]; print(e["repo"], s["theme"], s["status_changed"], s["stories"][0]["theme"], s["stories"][0]["status_changed"], d["theme_colours"])')" = "None None None None None []"
+fresh; t add-epic e1 --repo r >/dev/null; t add-epic e2 >/dev/null
+t add e1 "Přidat" --number 1 --theme "Téma" >/dev/null; t add e1 Sub --parent e1/1 --theme B >/dev/null
+t add e2 X --theme Q --status "done" >/dev/null; t edit @3 --theme Z >/dev/null; t status @1 "done" >/dev/null
+cp "$TJ" "$TMP/round.json"; rm -rf "$CLAUDERAPTOR_TASKS_STATE_DIR"
+t import; assert "v2 import: no new-theme lines" test "$OUT" = "imported 2 epics, 3 stories from $TJ"
+assert "v2 round trip: byte-identical" cmp "$TJ" "$TMP/round.json"
+python3 -I -B -c 'import json, sys
+d = json.load(open(sys.argv[1])); d["theme_colours"] = [c for c in d["theme_colours"] if c["theme"] != "B"]
+d["theme_colours"].append({"repo": "r", "theme": "Other", "colour": "green"})
+json.dump(d, open(sys.argv[2], "w"))' "$TMP/round.json" "$TMP/nocolour.json"
+fresh; t import "$TMP/nocolour.json"
+assert "theme without an entry gets a colour on import" test "$OUT" = "$(printf 'imported 2 epics, 3 stories from %s\nnew theme B in r: teal' "$TMP/nocolour.json")"
+assert "colours after import: listed order kept, B added last with the first unused name" test "$(colours)" = "r/Téma=blue None/Q=blue None/Z=teal r/Other=green r/B=teal"
+# --replace over a db with colours: the file's colours replace them all (Téma changes colour, B and Other go)
+python3 -I -B -c 'import json, sys
+d = json.load(open(sys.argv[1])); s = d["epics"][0]["stories"][0]; s["stories"] = []
+d["theme_colours"] = [{"repo": "r", "theme": "Téma", "colour": "pink"}, {"repo": None, "theme": "Q", "colour": "red"}, {"repo": None, "theme": "Z", "colour": "violet"}]
+json.dump(d, open(sys.argv[2], "w"))' "$TMP/round.json" "$TMP/repl.json"
+t import "$TMP/repl.json" --replace
+assert "--replace with colours: line" test "$OUT" = "imported 2 epics, 2 stories from $TMP/repl.json (replaced 2 epics, 3 stories)"
+assert "--replace: theme_colours equal the file's" test "$(colours)" = "r/Téma=pink None/Q=red None/Z=violet"
+# padded themes in a v2 file are stored stripped, in the stories and in theme_colours
+python3 -I -B -c 'import json, sys
+d = json.load(open(sys.argv[1])); d["epics"][0]["stories"][0]["theme"] = " Téma "
+d["theme_colours"][0]["theme"] = "Téma  "
+json.dump(d, open(sys.argv[2], "w"))' "$TMP/repl.json" "$TMP/padded.json"
+fresh; t import "$TMP/padded.json"; assert "padded import: no new-theme line" test "$OUT" = "imported 2 epics, 2 stories from $TMP/padded.json"
+assert "padded import: stored stripped" test "$(jq_py "$TJ" 'print(repr(d["epics"][0]["stories"][0]["theme"]), repr(d["theme_colours"][0]["theme"]))')" = "'Téma' 'Téma'"
+assert "padded import: colours" test "$(colours)" = "r/Téma=pink None/Q=red None/Z=violet"
+
+echo "-- themes command (request 36 A13)"
+fresh; t themes; assert "themes on an empty store" test "$RC:$OUT" = "0:no themes yet: give one with tasks.py add --theme or edit --theme"
+assert "themes made no db" test ! -e "$DB"
+t add-epic e1 --repo s >/dev/null; t add-epic e2 --repo r >/dev/null; t add-epic e3 >/dev/null
+t themes; assert "themes with epics but none" test "$OUT" = "no themes yet: give one with tasks.py add --theme or edit --theme"
+t add e1 A --theme Zeta >/dev/null; t add e1 B --theme Alpha >/dev/null; t add e1 C --theme Zeta >/dev/null
+t add e2 D --theme Beta >/dev/null; t add e2 E --theme Gamma >/dev/null; t edit @5 --theme Beta >/dev/null
+t add e3 F --theme Loose >/dev/null
+t themes
+want='r · Beta: blue (2 stories)
+r · Gamma: teal (0 stories)
+s · Zeta: blue (2 stories)
+s · Alpha: teal (1 stories)
+(no repo) · Loose: blue (1 stories)'
+assert "themes output" test "$OUT" = "$want"
+t themes r; assert "themes r" test "$OUT" = "$(printf 'r · Beta: blue (2 stories)\nr · Gamma: teal (0 stories)')"
+assert "load_theme_colours" test "$(python3 -I -B -c "
+import importlib.util, sys
+s = importlib.util.spec_from_file_location('tasks', sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+print(m.load_theme_colours(sys.argv[2]))" "$TS" "$DB")" = "{('s', 'Zeta'): 'blue', ('s', 'Alpha'): 'teal', ('r', 'Beta'): 'blue', ('r', 'Gamma'): 'teal', (None, 'Loose'): 'blue'}"
+# one theme name in two repos and the no-repo group, each with its own count
+t add e2 G --theme Zeta >/dev/null; t add e3 H --theme Zeta >/dev/null; t add e3 I --theme Zeta >/dev/null; t add e3 J --theme Zeta >/dev/null
+t themes
+want='r · Beta: blue (2 stories)
+r · Gamma: teal (0 stories)
+r · Zeta: green (1 stories)
+s · Zeta: blue (2 stories)
+s · Alpha: teal (1 stories)
+(no repo) · Loose: blue (1 stories)
+(no repo) · Zeta: teal (3 stories)'
+assert "themes: same name in two repos and no repo, own counts" test "$OUT" = "$want"
+t themes nope; assert "themes of a repo with none" test "$RC:$OUT" = "0:no themes yet: give one with tasks.py add --theme or edit --theme"
+t themes "a b"; fails "themes bad repo" "tasks: bad repo 'a b'"
+
+echo "-- concurrent new theme (request 36 A14)"
+fresh; t add-epic e1 --repo r >/dev/null
+for i in 1 2 3 4 5 6 7 8; do (python3 -I -B "$TS" add e1 "T$i" --theme Same >"$TMP/c$i.out" 2>&1; echo $? >"$TMP/c$i.rc") & done
+wait
+assert "all 8 exit 0" test "$(cat "$TMP"/c?.rc | sort -u | tr '\n' ' ')" = "0 "
+assert "one (r, Same) entry" test "$(jq_py "$TJ" 'print(sum(1 for c in d["theme_colours"] if (c["repo"], c["theme"]) == ("r", "Same")))')" = 1
+assert "one new-theme line" test "$(grep -l 'new theme Same' "$TMP"/c?.out | wc -l)" = 1
+assert "8 stories with Same" test "$(jq_py "$TJ" 'print(sum(s["theme"] == "Same" for s in d["epics"][0]["stories"]))')" = 8
+
 echo "-- help and docs (A20)"
 t -h; assert "-h exits 0" test "$RC" -eq 0
-for c in add-epic add status list move import edit; do assert_contains "-h names $c" "$OUT" "$c"; done
+for c in add-epic add status list move import edit edit-epic themes; do assert_contains "-h names $c" "$OUT" "$c"; done
 assert "tasks.py is executable" test -x "$TS"
 for w in CLAUDERAPTOR_TASKS_STATE_DIR CLAUDERAPTOR_TASKS_DIR -- tasks.json '@<id>' 'tasks.py move' 'tasks.py import' 'tasks.py edit' --replace; do
   [ "$w" = -- ] && w=--tasks-dir
   assert "README names $w" grep -q -F -e "$w" "$ROOT/apps/stats/README.md"
 done
+for w in --repo --theme 'tasks.py themes' 'tasks.py edit-epic' status_changed; do
+  assert "README names $w" grep -q -F -e "$w" "$ROOT/apps/stats/README.md"
+done
+for w in --repo 'tasks.py themes'; do assert "rules/tasks.md names $w" grep -q -F -e "$w" "$ROOT/claude/rules/tasks.md"; done
 assert "Data section names the task db" test "$(sed -n '/^## Data/,$p' "$ROOT/apps/stats/README.md" | grep -c 'clauderaptor-tasks/tasks.db')" -ge 1
 
 finish

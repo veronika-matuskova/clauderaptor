@@ -9,16 +9,22 @@ The store is a SQLite db, `$CLAUDERAPTOR_TASKS_STATE_DIR/tasks.db` or else
 A story is written `<epic>/<number>` or `@<id>`; `list` prints both. Statuses: idea, in progress (also
 `in-progress`), done, dropped.
 
-  tasks.py add-epic <name>
-  tasks.py add <epic> <title> [--number N] [--desc D] [--status S] [--parent REF] [--file F]...
+  tasks.py add-epic <name> [--repo R]
+  tasks.py edit-epic <name> --repo R
+  tasks.py add <epic> <title> [--number N] [--desc D] [--status S] [--parent REF] [--theme T] [--file F]...
   tasks.py status <ref> <status>
   tasks.py list [<epic>]
   tasks.py move <ref> (--before REF | --after REF | --first | --last)
   tasks.py import [FILE] [--replace]
-  tasks.py edit <ref> [--title T] [--desc D] [--number N] [--add-file F]... [--remove-file F]...
+  tasks.py edit <ref> [--title T] [--desc D] [--number N] [--theme T] [--add-file F]... [--remove-file F]...
+  tasks.py themes [<repo>]
 
 `move` reorders a story among its siblings (same epic and parent). `import` rebuilds the db from a tasks.json
 backup (default: the tasks folder's), keeping the story ids; a db with epics needs --replace.
+
+An epic has a repo (or none). A story has a theme (or none; `edit --theme ""` clears it) and the UTC time its status
+last changed. The first time a (repo, theme) pair is used it takes a colour name from THEME_COLOURS, and keeps it;
+the themes of epics with no repo form one group of their own. `themes` lists them.
 
 Each change prints one line. An error prints `tasks: <reason>` on stderr and exits 2.
 """
@@ -31,6 +37,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 
 sys.dont_write_bytecode = True  # importing stats.py leaves no __pycache__ in the checkout
@@ -40,11 +47,12 @@ stats = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(stats)
 
 STATUSES = ("idea", "in progress", "done", "dropped")
-SCHEMA_VERSION = 1
+THEME_COLOURS = ("blue", "teal", "green", "amber", "orange", "red", "pink", "violet")
+SCHEMA_VERSION = 2
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS epics (
-  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, pos INTEGER NOT NULL);
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, pos INTEGER NOT NULL, repo TEXT);
 CREATE TABLE IF NOT EXISTS stories (
   id INTEGER PRIMARY KEY,
   epic_id INTEGER NOT NULL REFERENCES epics(id),
@@ -55,9 +63,18 @@ CREATE TABLE IF NOT EXISTS stories (
   status TEXT NOT NULL CHECK (status IN ('idea', 'in progress', 'done', 'dropped')),
   files TEXT NOT NULL DEFAULT '[]',
   pos INTEGER NOT NULL,
+  theme TEXT,
+  status_changed TEXT,
   UNIQUE (epic_id, number));
+CREATE TABLE IF NOT EXISTS theme_colours (
+  id INTEGER PRIMARY KEY, repo TEXT, theme TEXT NOT NULL, colour TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS theme_colours_key ON theme_colours (COALESCE(repo, ''), theme);
 """
+# columns that version 2 added to version 1's tables; open_db adds the missing ones
+V2_COLUMNS = (("epics", "repo"), ("stories", "theme"), ("stories", "status_changed"))
 NUMBER_RE = re.compile(r"[A-Za-z0-9._-]+")
+REPO_RE = re.compile(r"[A-Za-z0-9._-]+")
+DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
 
 class Die(Exception):
@@ -102,33 +119,83 @@ def open_db(path):
     os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
     os.chmod(path, 0o600)
     conn = sqlite3.connect(path, timeout=30, isolation_level=None)
-    conn.executescript(SCHEMA)
-    conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (SCHEMA_VERSION,))
+    try:
+        # one transaction, so that two processes opening a version-1 db at once don't both add the columns
+        conn.execute("BEGIN IMMEDIATE")
+        for stmt in SCHEMA.split(";"):
+            if stmt.strip():
+                conn.execute(stmt)
+        for table, col in V2_COLUMNS:
+            if col not in columns(conn, table):
+                conn.execute("ALTER TABLE %s ADD COLUMN %s TEXT" % (table, col))
+        conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (SCHEMA_VERSION,))
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        conn.close()
+        raise
     return conn
 
 
+def columns(conn, table):
+    return {r[1] for r in conn.execute("PRAGMA table_info(%s)" % table)}
+
+
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
 def build_export(conn):
-    """The epics list of tasks.json, in stored order."""
-    rows = conn.execute("SELECT id, epic_id, parent_id, number, title, description, status, files FROM stories "
-                        "ORDER BY pos, id").fetchall()
+    """The epics list of tasks.json, in stored order. On a version-1 db the new fields are None."""
+    sc, ec = columns(conn, "stories"), columns(conn, "epics")
+    rows = conn.execute("SELECT id, epic_id, parent_id, number, title, description, status, files, %s, %s "
+                        "FROM stories ORDER BY pos, id" % ("theme" if "theme" in sc else "NULL",
+                                                           "status_changed" if "status_changed" in sc else "NULL")
+                        ).fetchall()
     kids = {}
     for r in rows:
         kids.setdefault((r[1], r[2]), []).append(r)
 
     def nest(epic_id, parent_id):
-        return [{"id": r[0], "number": r[3], "title": r[4], "description": r[5], "status": r[6],
-                 "files": json.loads(r[7]), "stories": nest(epic_id, r[0])} for r in kids.get((epic_id, parent_id), [])]
-    return [{"name": n, "stories": nest(i, None)}
-            for i, n in conn.execute("SELECT id, name FROM epics ORDER BY pos, id")]
+        return [{"id": r[0], "number": r[3], "title": r[4], "description": r[5], "status": r[6], "theme": r[8],
+                 "status_changed": r[9], "files": json.loads(r[7]), "stories": nest(epic_id, r[0])}
+                for r in kids.get((epic_id, parent_id), [])]
+    return [{"name": n, "repo": repo, "stories": nest(i, None)}
+            for i, n, repo in conn.execute("SELECT id, name, %s FROM epics ORDER BY pos, id"
+                                           % ("repo" if "repo" in ec else "NULL"))]
+
+
+def build_colours(conn):
+    """The theme_colours list of tasks.json, in the order the colours were given; [] on a version-1 db."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'theme_colours'").fetchone():
+        return []
+    return [{"repo": r, "theme": t, "colour": c}
+            for r, t, c in conn.execute("SELECT repo, theme, colour FROM theme_colours ORDER BY id")]
+
+
+def read_only(db):
+    return sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(os.path.abspath(db)), uri=True)
 
 
 def load(db):
     """The epics of the db at that path, as tasks.json holds them; [] when it is missing. Read-only."""
     if not os.path.exists(db):
         return []
-    conn = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(os.path.abspath(db)), uri=True)
+    conn = read_only(db)
     try:
         return build_export(conn)
+    finally:
+        conn.close()
+
+
+def load_theme_colours(db):
+    """{(repo, theme): colour} of the db at that path; {} when it is missing or version 1. Read-only."""
+    if not os.path.exists(db):
+        return {}
+    conn = read_only(db)
+    try:
+        return {(c["repo"], c["theme"]): c["colour"] for c in build_colours(conn)}
     finally:
         conn.close()
 
@@ -154,7 +221,7 @@ def write_export(conn, tasks_dir, was_empty, db):
             die("%s holds a backup but the db %s has no epics: it would be overwritten. "
                 "Restore it with tasks.py import, or move the file away to start a new store; nothing changed"
                 % (target, db))
-    data = {"version": 1, "epics": build_export(conn)}
+    data = {"version": 2, "epics": build_export(conn), "theme_colours": build_colours(conn)}
     tmp = None
     try:
         fd, tmp = tempfile.mkstemp(prefix=".tasks-", dir=tasks_dir)
@@ -222,6 +289,52 @@ def check_number(number):
         die("bad number %r: use letters, digits, . - and _" % number)
 
 
+def check_repo(repo):
+    if not isinstance(repo, str) or not REPO_RE.fullmatch(repo):
+        die("bad repo %r: use letters, digits, . - and _" % repo)
+
+
+def check_theme(theme):
+    """The theme, stripped: one line, not blank."""
+    check_one_line("theme", theme)
+    if not theme.strip():
+        die("the theme is empty")
+    return theme.strip()
+
+
+def check_date(d):
+    try:
+        ok = bool(DATE_RE.fullmatch(d)) and bool(time.strptime(d, "%Y-%m-%dT%H:%M:%SZ"))
+    except ValueError:
+        ok = False
+    if not ok:
+        die("bad date %s: use YYYY-MM-DDTHH:MM:SSZ (UTC)" % json.dumps(d, ensure_ascii=False))
+
+
+def check_colour(c):
+    if c not in THEME_COLOURS:
+        die("bad colour %s: use %s" % (json.dumps(c, ensure_ascii=False), ", ".join(THEME_COLOURS)))
+
+
+def theme_group(repo, theme):
+    return "%s in %s" % (theme, repo) if repo is not None else "%s (no repo)" % theme
+
+
+def give_colour(conn, repo, theme):
+    """The line `new theme ...` when (repo, theme) gets its colour now; None when it has one. The first palette name
+    the fewest of the repo's themes use (so an unused one while there is one), the first in palette order on a tie."""
+    if conn.execute("SELECT 1 FROM theme_colours WHERE repo IS ? AND theme = ?", (repo, theme)).fetchone():
+        return None
+    used = dict(conn.execute("SELECT colour, COUNT(*) FROM theme_colours WHERE repo IS ? GROUP BY colour", (repo,)))
+    colour = min(THEME_COLOURS, key=lambda c: used.get(c, 0))
+    conn.execute("INSERT INTO theme_colours (repo, theme, colour) VALUES (?, ?, ?)", (repo, theme, colour))
+    return "new theme %s: %s" % (theme_group(repo, theme), colour)
+
+
+def epic_repo(conn, epic_id):
+    return conn.execute("SELECT repo FROM epics WHERE id = ?", (epic_id,)).fetchone()[0]
+
+
 def check_epic_name(name):
     if not name or "/" in name or name.startswith((".", "@")):
         die("bad epic name %r: one folder name, not empty, no /, not starting with . or @ (@ starts an @<id> ref)" % name)
@@ -261,22 +374,42 @@ def change(args, fn, restore=None):
 def cmd_add_epic(args):
     name = args.name
     check_epic_name(name)
+    if args.repo is not None:
+        check_repo(args.repo)
 
     def fn(conn, tasks_dir):
         if conn.execute("SELECT 1 FROM epics WHERE name = ?", (name,)).fetchone():
             die("epic %s exists" % name)
         pos = conn.execute("SELECT COALESCE(MAX(pos), 0) + 1 FROM epics").fetchone()[0]
-        conn.execute("INSERT INTO epics (name, pos) VALUES (?, ?)", (name, pos))
+        conn.execute("INSERT INTO epics (name, pos, repo) VALUES (?, ?, ?)", (name, pos, args.repo))
         return os.path.join(tasks_dir, name)
     folder = change(args, fn)
+    what = name + (" in repo %s" % args.repo if args.repo is not None else "")
     if os.path.isdir(folder):
-        print("added epic %s" % name)
+        print("added epic %s" % what)
     else:
         try:
             os.mkdir(folder)
-            print("added epic %s (new folder %s)" % (name, folder))
+            print("added epic %s (new folder %s)" % (what, folder))
         except OSError as e:
-            print("added epic %s (could not create the folder %s: %s)" % (name, folder, e.strerror))
+            print("added epic %s (could not create the folder %s: %s)" % (what, folder, e.strerror))
+
+
+def cmd_edit_epic(args):
+    check_repo(args.repo)
+
+    def fn(conn, tasks_dir):
+        row = conn.execute("SELECT id, repo FROM epics WHERE name = ?", (args.name,)).fetchone()
+        if not row:
+            no_epic(conn, args.name)
+        epic_id, old = row
+        conn.execute("UPDATE epics SET repo = ? WHERE id = ?", (args.repo, epic_id))
+        lines = ["epic %s: repo %s -> %s" % (args.name, old if old is not None else "(none)", args.repo)]
+        for (theme,) in conn.execute("SELECT theme FROM stories WHERE epic_id = ? AND theme IS NOT NULL "
+                                     "GROUP BY theme ORDER BY MIN(id)", (epic_id,)).fetchall():
+            lines.append(give_colour(conn, args.repo, theme))
+        return lines
+    print("\n".join(x for x in change(args, fn) if x))
 
 
 def cmd_add(args):
@@ -287,9 +420,10 @@ def cmd_add(args):
         check_number(args.number)
     for f in args.file:
         check_file(f)
+    theme = check_theme(args.theme) if args.theme is not None else None
 
     def fn(conn, tasks_dir):
-        row = conn.execute("SELECT id FROM epics WHERE name = ?", (args.epic,)).fetchone()
+        row = conn.execute("SELECT id, repo FROM epics WHERE name = ?", (args.epic,)).fetchone()
         if not row:
             no_epic(conn, args.epic)
         epic_id, parent = row[0], None
@@ -305,26 +439,29 @@ def cmd_add(args):
                 die("number %s is already used in epic %s by @%d" % (args.number, args.epic, dup[0]))
         pos = conn.execute("SELECT COALESCE(MAX(pos), 0) + 1 FROM stories WHERE epic_id = ? AND parent_id IS ?",
                            (epic_id, parent)).fetchone()[0]
-        cur = conn.execute("INSERT INTO stories (epic_id, parent_id, number, title, description, status, files, pos) "
-                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        cur = conn.execute("INSERT INTO stories (epic_id, parent_id, number, title, description, status, files, pos, "
+                           "theme, status_changed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                            (epic_id, parent, args.number, title, args.desc, args.status,
-                            json.dumps(args.file, ensure_ascii=False), pos))
-        return cur.lastrowid
-    sid = change(args, fn)
+                            json.dumps(args.file, ensure_ascii=False), pos, theme, now()))
+        return cur.lastrowid, give_colour(conn, row[1], theme) if theme is not None else None
+    sid, new = change(args, fn)
     num = "/" + args.number if args.number is not None else ""
     print("added @%d %s%s: %s (%s)" % (sid, args.epic, num, title, args.status))
+    if new:
+        print(new)
 
 
 def cmd_status(args):
     def fn(conn, tasks_dir):
         sid = resolve(conn, args.ref)[0]
         old = conn.execute("SELECT status FROM stories WHERE id = ?", (sid,)).fetchone()[0]
-        conn.execute("UPDATE stories SET status = ? WHERE id = ?", (args.status, sid))
+        if old != args.status:
+            conn.execute("UPDATE stories SET status = ?, status_changed = ? WHERE id = ?", (args.status, now(), sid))
         return sid, old
     sid, old = change(args, fn)
     ref = args.ref if not args.ref.startswith("@") else None
     if ref is None:
-        conn = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(os.path.abspath(default_db())), uri=True)
+        conn = read_only(default_db())
         ref = story_ref(conn, sid)
         conn.close()
     print("@%d %s: %s -> %s" % (sid, ref, old, args.status))
@@ -405,7 +542,7 @@ def check_import(data):
     """Checks a tasks.json's data; dies with `<place>: <reason>`. Returns (epics, stories) counted."""
     def at(p, check, *a):
         try:
-            check(*a)
+            return check(*a)
         except Die as e:
             die("%s: %s" % (p, e))
 
@@ -429,8 +566,9 @@ def check_import(data):
     if not isinstance(data, dict):
         die("top level: %s, not an object" % kind(data))
     v = data.get("version")
-    if type(v) is not int or v != 1:
-        die("version %s, but this tasks.py reads version 1" % json.dumps(v, ensure_ascii=False))
+    if type(v) is not int or v not in (1, 2):
+        die("version %s, but this tasks.py reads version 1 or 2" % json.dumps(v, ensure_ascii=False))
+    v2 = v == 2
     if "epics" not in data:
         die("epics: missing")
     need("epics", data["epics"], list, "a list")
@@ -443,7 +581,8 @@ def check_import(data):
             q = "%s[%d]" % (p, i)
             if depth > MAX_DEPTH:
                 die("%s: nested deeper than %d levels" % (q, MAX_DEPTH))
-            keys(q, s, ("id", "number", "title", "description", "status", "files", "stories"))
+            keys(q, s, ("id", "number", "title", "description", "status") + (("theme", "status_changed") if v2 else ())
+                 + ("files", "stories"))
             sid = s["id"]
             if type(sid) is not int or not 1 <= sid <= 2**63 - 1:
                 die("%s.id: bad id %s: use an integer from 1 to %d" % (q, json.dumps(sid), 2**63 - 1))
@@ -463,6 +602,12 @@ def check_import(data):
             if s["status"] not in STATUSES:
                 die("%s.status: bad status %s: use %s" % (q, json.dumps(s["status"], ensure_ascii=False),
                                                          ", ".join(STATUSES)))
+            if v2 and s["theme"] is not None:
+                need(q + ".theme", s["theme"], str, "a string")
+                at(q + ".theme", check_theme, s["theme"])
+            if v2 and s["status_changed"] is not None:
+                need(q + ".status_changed", s["status_changed"], str, "a string")
+                at(q + ".status_changed", check_date, s["status_changed"])
             need(q + ".files", s["files"], list, "a list")
             for j, f in enumerate(s["files"]):
                 need("%s.files[%d]" % (q, j), f, str, "a string")
@@ -471,13 +616,36 @@ def check_import(data):
             stories(q + ".stories", s["stories"], epic, numbers, depth + 1)
     for i, e in enumerate(data["epics"]):
         q = "epics[%d]" % i
-        keys(q, e, ("name", "stories"))
+        keys(q, e, ("name", "repo", "stories") if v2 else ("name", "stories"))
         need(q + ".name", e["name"], str, "a string")
         at(q + ".name", check_epic_name, e["name"])
         if e["name"] in names:
             die("%s.name: %s is used twice" % (q, e["name"]))
         names.add(e["name"])
+        if v2 and e["repo"] is not None:
+            need(q + ".repo", e["repo"], str, "a string")
+            at(q + ".repo", check_repo, e["repo"])
         stories(q + ".stories", e["stories"], e["name"], {})
+    if v2:
+        if "theme_colours" not in data:
+            die("theme_colours: missing")
+        need("theme_colours", data["theme_colours"], list, "a list")
+        pairs = set()
+        for i, c in enumerate(data["theme_colours"]):
+            q = "theme_colours[%d]" % i
+            keys(q, c, ("repo", "theme", "colour"))
+            if c["repo"] is not None:
+                need(q + ".repo", c["repo"], str, "a string")
+                at(q + ".repo", check_repo, c["repo"])
+            need(q + ".theme", c["theme"], str, "a string")
+            pair = (c["repo"], at(q + ".theme", check_theme, c["theme"]))
+            need(q + ".colour", c["colour"], str, "a string")
+            at(q + ".colour", check_colour, c["colour"])
+            if pair in pairs:
+                die("%s: theme %s is listed twice" % (q, theme_group(*pair)))
+            pairs.add(pair)
+    elif "theme_colours" in data:
+        die("theme_colours: only in version 2")
     return len(data["epics"]), count
 
 
@@ -505,27 +673,39 @@ def cmd_import(args):
                 % (default_db(), e0, s0))
         conn.execute("DELETE FROM stories")
         conn.execute("DELETE FROM epics")
+        conn.execute("DELETE FROM theme_colours")
+        for c in data.get("theme_colours", []):
+            conn.execute("INSERT INTO theme_colours (repo, theme, colour) VALUES (?, ?, ?)",
+                         (c["repo"], c["theme"].strip(), c["colour"]))
+        new = []
 
-        def put(lst, epic_id, parent):
+        def put(lst, epic_id, repo, parent):
             for i, s in enumerate(lst, 1):
+                theme = s["theme"].strip() if s.get("theme") is not None else None
                 conn.execute("INSERT INTO stories (id, epic_id, parent_id, number, title, description, status, files, "
-                             "pos) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                             "pos, theme, status_changed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                              (s["id"], epic_id, parent, s["number"], s["title"], s["description"], s["status"],
-                              json.dumps(s["files"], ensure_ascii=False), i))
-                put(s["stories"], epic_id, s["id"])
+                              json.dumps(s["files"], ensure_ascii=False), i, theme, s.get("status_changed")))
+                if theme is not None:
+                    new.append(give_colour(conn, repo, theme))
+                put(s["stories"], epic_id, repo, s["id"])
         for i, e in enumerate(data["epics"], 1):
-            put(e["stories"], conn.execute("INSERT INTO epics (name, pos) VALUES (?, ?)", (e["name"], i)).lastrowid,
-                None)
-        return e0, s0
-    e0, s0 = change(args, fn, restore=path)
+            repo = e.get("repo")
+            put(e["stories"], conn.execute("INSERT INTO epics (name, pos, repo) VALUES (?, ?, ?)",
+                                           (e["name"], i, repo)).lastrowid, repo, None)
+        return e0, s0, [x for x in new if x]
+    e0, s0, new = change(args, fn, restore=path)
     print("imported %d epics, %d stories from %s%s" % (ne, ns, path, " (replaced %d epics, %d stories)" % (e0, s0)
                                                          if e0 else ""))
+    for line in new:
+        print(line)
 
 
 def cmd_edit(args):
-    if args.title is None and args.desc is None and args.number is None and not args.add_file \
-            and not args.remove_file:
-        die("nothing to edit: give --title, --desc, --number, --add-file or --remove-file")
+    if args.title is None and args.desc is None and args.number is None and args.theme is None \
+            and not args.add_file and not args.remove_file:
+        die("nothing to edit: give --title, --desc, --number, --theme, --add-file or --remove-file")
+    theme = check_theme(args.theme) if args.theme else None
     if args.title is not None:
         check_title(args.title)
     if args.desc is not None:
@@ -551,6 +731,12 @@ def cmd_edit(args):
                 die("number %s is already used in epic %s by @%d" % (args.number, epic, dup[0]))
             conn.execute("UPDATE stories SET number = ? WHERE id = ?", (args.number, sid))
             fields.append("number")
+        new = None
+        if args.theme is not None:
+            conn.execute("UPDATE stories SET theme = ? WHERE id = ?", (theme, sid))
+            fields.append("theme")
+            if theme is not None:
+                new = give_colour(conn, epic_repo(conn, epic_id), theme)
         if args.add_file or args.remove_file:
             ref = story_ref(conn, sid)
             files = json.loads(conn.execute("SELECT files FROM stories WHERE id = ?", (sid,)).fetchone()[0])
@@ -564,8 +750,39 @@ def cmd_edit(args):
                 files.append(f)
             conn.execute("UPDATE stories SET files = ? WHERE id = ?", (json.dumps(files, ensure_ascii=False), sid))
             fields.append("files")
-        return "@%d %s: edited %s" % (sid, story_ref(conn, sid), ", ".join(fields))
+        line = "@%d %s: edited %s" % (sid, story_ref(conn, sid), ", ".join(fields))
+        return line + ("\n" + new if new else "")
     print(change(args, fn))
+
+
+def cmd_themes(args):
+    if args.repo is not None:
+        check_repo(args.repo)
+    db = default_db()
+    if not os.path.exists(db):
+        rows = []
+    else:
+        conn = read_only(db)
+        try:
+            colours = build_colours(conn)
+            counts = {}
+            if colours:
+                for repo, theme, n in conn.execute(
+                        "SELECT e.repo, s.theme, COUNT(*) FROM stories s JOIN epics e ON e.id = s.epic_id "
+                        "WHERE s.theme IS NOT NULL GROUP BY e.repo, s.theme"):
+                    counts[(repo, theme)] = n
+        finally:
+            conn.close()
+        # by repo name, the no-repo group last; within a repo, in the order the colours were given (sort is stable)
+        rows = sorted(colours, key=lambda c: (c["repo"] is None, c["repo"] or ""))
+        if args.repo is not None:
+            rows = [c for c in rows if c["repo"] == args.repo]
+    if not rows:
+        print("no themes yet: give one with tasks.py add --theme or edit --theme")
+        return
+    for c in rows:
+        print("%s · %s: %s (%d stories)" % (c["repo"] if c["repo"] is not None else "(no repo)", c["theme"],
+                                            c["colour"], counts.get((c["repo"], c["theme"]), 0)))
 
 
 def status_arg(s):
@@ -580,7 +797,12 @@ def main(argv=None):
                                             "else the main checkout's tasks/)")
     a = sub.add_parser("add-epic", parents=[common], help="add an epic")
     a.add_argument("name")
+    a.add_argument("--repo", metavar="R")
     a.set_defaults(fn=cmd_add_epic)
+    a = sub.add_parser("edit-epic", parents=[common], help="set an epic's repo")
+    a.add_argument("name")
+    a.add_argument("--repo", metavar="R", required=True)
+    a.set_defaults(fn=cmd_edit_epic)
     a = sub.add_parser("add", parents=[common], help="add a story to an epic")
     a.add_argument("epic")
     a.add_argument("title")
@@ -588,6 +810,7 @@ def main(argv=None):
     a.add_argument("--desc", default="")
     a.add_argument("--status", type=status_arg, choices=STATUSES, default="idea")
     a.add_argument("--parent", metavar="REF")
+    a.add_argument("--theme", metavar="T")
     a.add_argument("--file", action="append", default=[], metavar="F")
     a.set_defaults(fn=cmd_add)
     a = sub.add_parser("status", parents=[common], help="set a story's status")
@@ -609,14 +832,18 @@ def main(argv=None):
     a.add_argument("file", nargs="?", metavar="FILE", help="default: tasks.json in the tasks folder")
     a.add_argument("--replace", action="store_true", help="replace all epics and stories of a db that has some")
     a.set_defaults(fn=cmd_import)
-    a = sub.add_parser("edit", parents=[common], help="change a story's title, description, number or files")
+    a = sub.add_parser("edit", parents=[common], help="change a story's title, description, number, theme or files")
     a.add_argument("ref")
     a.add_argument("--title")
     a.add_argument("--desc")
     a.add_argument("--number")
+    a.add_argument("--theme", metavar="T", help='"" clears it')
     a.add_argument("--add-file", action="append", default=[], metavar="F")
     a.add_argument("--remove-file", action="append", default=[], metavar="F")
     a.set_defaults(fn=cmd_edit)
+    a = sub.add_parser("themes", parents=[common], help="list the themes and their colours (read-only)")
+    a.add_argument("repo", nargs="?")
+    a.set_defaults(fn=cmd_themes)
     args = p.parse_args(argv)
     try:
         args.fn(args)

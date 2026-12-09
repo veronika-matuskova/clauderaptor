@@ -1158,6 +1158,59 @@ assert_contains "24a: both test reviews of the commit, each by its runner" \
   "feat-ag-666666666666-tests-agent.md|tests|666666666666|agent|0.2
 feat-ag-666666666666-tests.md|tests|666666666666|queue|0.3"
 
+echo "-- review times from the job logs, not a reset mtime"
+SL="$TMP/state-logtimes"; RL="$SL/reviews"; DBL="$TMP/out/times.db"
+mkdir -p "$RL" "$SL/repos/one/logs/feat" "$SL/logs/feat"
+# shellcheck disable=SC2016  # literal dollar signs, not expansions
+{ printf '# Review of feat/t at dddddddddddd (/code-review medium, cost $0.40, 60 s)\nVerdict: needs changes\n' > "$RL/feat-t-dddddddddddd-medium.md"
+  printf '# Test review of feat/t at dddddddddddd (cost $0.30, 30 s)\nVerdict: needs changes\n' > "$RL/feat-t-dddddddddddd-tests.md"
+  printf '# Judgement of feat/t at dddddddddddd (cost $0.10, 10 s)\nVerdict: needs changes\n' > "$RL/feat-t-dddddddddddd-judge.md"
+  printf '# Review of feat/u at eeeeeeeeeeee (/code-review medium, cost $0.40, 120 s)\nVerdict: needs changes\n' > "$RL/feat-u-eeeeeeeeeeee-medium.md"
+  printf '# Judgement of feat/u at eeeeeeeeeeee (cost $0.10, 10 s)\nVerdict: needs changes\n' > "$RL/feat-u-eeeeeeeeeeee-judge.md"
+  printf '# Review of feat/v at ffffffffffff (/code-review medium, cost $0.40, 60 s)\nVerdict: ready\n' > "$RL/feat-v-ffffffffffff-medium.md"
+  printf '# Judgement of feat/w at 999999999999 (cost $0.10, 10 s)\nVerdict: ready\n' > "$RL/feat-w-999999999999-judge.md"
+  printf '# Test review of feat/s at 888888888888 (cost $0.30, 30 s)\nVerdict: ready\n' > "$RL/feat-s-888888888888-tests.md"; }
+printf '{"v":1,"kind":"tests","file":"feat-s-888888888888-tests.md","cost_usd":0.3,"finished":"2026-05-03T08:00:00.000Z"}\n' \
+  > "$RL/feat-s-888888888888-tests.json"
+# The review folder was copied: every .md has the copy's mtime.
+touch -d '2026-12-07 22:31:46' "$RL"/*.md
+# feat/t's test review ran in two rounds at the same commit: the file is the second's.
+cat > "$SL/repos/one/logs/feat/t.log" <<EOF
+== 2026-05-01 10:00:00 feat/t
+(saved to $RL/feat-t-dddddddddddd-medium.md)
+(saved to $RL/feat-t-dddddddddddd-tests.md)
+== 2026-05-01 11:00:00 feat/t
+(saved to $RL/feat-t-dddddddddddd-tests.md)
+(saved to $RL/feat-s-888888888888-tests.md)
+EOF
+# The old single queue's logs/: the judge, and feat/u's review; feat/v's line comes before any round.
+cat > "$SL/logs/feat/u.log" <<EOF
+(saved to $RL/feat-v-ffffffffffff-medium.md)
+== 2026-05-01 12:00:00 feat/t
+(saved to $RL/feat-t-dddddddddddd-judge.md)
+== 2026-05-02 09:00:00 feat/u
+(saved to $RL/feat-u-eeeeeeeeeeee-medium.md)
+EOF
+PR_QUEUE_DIR="$SL" ingest "$DBL" >/dev/null
+FT="SELECT finished FROM reviews WHERE id"
+QL() { DB2="$DBL" q "$1"; }
+assert "a review in a job log: its round's start plus its duration" \
+  test "$(QL "$FT = 'feat-t-dddddddddddd-medium.md'")" = 2026-05-01T10:01:00.000Z
+assert "saved in two rounds: the last round's" test "$(QL "$FT = 'feat-t-dddddddddddd-tests.md'")" = 2026-05-01T11:00:30.000Z
+assert "a judge in a log: plus the longest code or test review of its commit" \
+  test "$(QL "$FT = 'feat-t-dddddddddddd-judge.md'")" = 2026-05-01T12:01:10.000Z
+assert "a judge no log names: the latest review of its commit" \
+  test "$(QL "$FT = 'feat-u-eeeeeeeeeeee-judge.md'")" = 2026-05-02T09:02:00.000Z
+assert "a judge with no log and no logged review of its commit: its mtime" \
+  test "$(QL "$FT = 'feat-w-999999999999-judge.md'")" = 2026-12-07T22:31:46.000Z
+assert "a saved line before any round: its mtime" test "$(QL "$FT = 'feat-v-ffffffffffff-medium.md'")" = 2026-12-07T22:31:46.000Z
+assert "a sidecar's finished wins over the log" test "$(QL "$FT = 'feat-s-888888888888-tests.md'")" = 2026-05-03T08:00:00.000Z
+touch -d '2026-12-08 00:00:00' "$RL/feat-t-dddddddddddd-medium.md"
+PR_QUEUE_DIR="$SL" ingest "$DBL" >/dev/null
+assert "a .md read again keeps its log time" test "$(QL "$FT = 'feat-t-dddddddddddd-medium.md'")" = 2026-05-01T10:01:00.000Z
+assert "ingesting again changes no time" test "$(QL "SELECT group_concat(finished, ' ') FROM (SELECT finished FROM reviews ORDER BY id)")" \
+  = "2026-05-03T08:00:00.000Z 2026-05-01T12:01:10.000Z 2026-05-01T10:01:00.000Z 2026-05-01T11:00:30.000Z 2026-05-02T09:02:00.000Z 2026-05-02T09:02:00.000Z 2026-12-07T22:31:46.000Z 2026-12-07T22:31:46.000Z"
+
 echo "-- no bytecode in the checkout"
 # Run as a script and imported (the py helper), stats.py leaves no __pycache__ next to it.
 assert "no __pycache__ in scripts/" test -z "$(find "$ROOT/scripts" -name __pycache__)"

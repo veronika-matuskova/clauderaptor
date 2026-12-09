@@ -644,6 +644,8 @@ def check_import(data):
             if pair in pairs:
                 die("%s: theme %s is listed twice" % (q, theme_group(*pair)))
             pairs.add(pair)
+    elif "theme_colours" in data:
+        die("theme_colours: only in version 2")
     return len(data["epics"]), count
 
 

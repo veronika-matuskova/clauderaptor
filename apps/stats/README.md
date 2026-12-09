@@ -180,7 +180,7 @@ colour, also when no story uses it any more. The themes of epics with no repo ar
 `tasks.py import` restores the db from `tasks.json` (or the FILE given) and keeps the story ids. It checks the
 whole file first and changes nothing when anything is wrong, such as stories nested deeper than 100 levels. A db
 that has epics needs `--replace`, which deletes all of them and their stories in the same transaction. It reads
-version 1 (the new fields empty) and version 2; a theme with no `theme_colours` entry gets a colour.
+version 1 (the new fields empty, no `theme_colours`) and version 2; a theme with no `theme_colours` entry gets a colour.
 
 Every change also writes the readable backup `tasks.json` (version 2: epics with `repo`, stories with `theme` and
 `status_changed`, and a top-level `theme_colours` list of `{"repo", "theme", "colour"}`) in the tasks folder: `--tasks-dir` (after any

@@ -489,6 +489,7 @@ cases += [
     ("tcnokey", f2(colours=[{"repo": None, "theme": "A"}]), "theme_colours[0]: missing key colour"),
     ("coloursobj", dict(f2(), theme_colours={}), "theme_colours: an object, not a list"),
     ("nocolours", nocolours, "theme_colours: missing"),
+    ("v1colours", dict(f(), theme_colours=[tc("a b", "x", "black")]), "theme_colours: only in version 2"),
 ]
 for name, data, reason in cases:
     with open("%s/%s.json" % (d, name), "w") as out:
@@ -767,6 +768,8 @@ assert "theme stored stripped" test "$(jq_py "$TJ" 'print(repr(d["epics"][0]["st
 t edit @2 --theme ""; assert "clear line" test "$OUT" = "@2 e1: edited theme"
 assert "theme cleared" test "$(jq_py "$TJ" 'print(d["epics"][0]["stories"][1]["theme"])')" = None
 assert "colour kept after clearing" test "$(jq_py "$TJ" 'print(len(d["theme_colours"]))')" = 1
+t edit @1 --theme " Q "; assert "edit --theme stripped: Q exists, no new-theme line" test "$OUT" = "@1 e1: edited theme"
+assert "edit --theme stored stripped" test "$(jq_py "$TJ" 'print(repr(d["epics"][0]["stories"][0]["theme"]), len(d["theme_colours"]))')" = "'Q' 1"
 
 echo "-- themes: colours (request 36 A8)"
 colours() { jq_py "$TJ" 'print(" ".join("%s/%s=%s" % (c["repo"], c["theme"], c["colour"]) for c in d["theme_colours"]))'; }
@@ -825,6 +828,22 @@ json.dump(d, open(sys.argv[2], "w"))' "$TMP/round.json" "$TMP/nocolour.json"
 fresh; t import "$TMP/nocolour.json"
 assert "theme without an entry gets a colour on import" test "$OUT" = "$(printf 'imported 2 epics, 3 stories from %s\nnew theme B in r: teal' "$TMP/nocolour.json")"
 assert "colours after import: listed order kept, B added last with the first unused name" test "$(colours)" = "r/Téma=blue None/Q=blue None/Z=teal r/Other=green r/B=teal"
+# --replace over a db with colours: the file's colours replace them all (Téma changes colour, B and Other go)
+python3 -I -B -c 'import json, sys
+d = json.load(open(sys.argv[1])); s = d["epics"][0]["stories"][0]; s["stories"] = []
+d["theme_colours"] = [{"repo": "r", "theme": "Téma", "colour": "pink"}, {"repo": None, "theme": "Q", "colour": "red"}, {"repo": None, "theme": "Z", "colour": "violet"}]
+json.dump(d, open(sys.argv[2], "w"))' "$TMP/round.json" "$TMP/repl.json"
+t import "$TMP/repl.json" --replace
+assert "--replace with colours: line" test "$OUT" = "imported 2 epics, 2 stories from $TMP/repl.json (replaced 2 epics, 3 stories)"
+assert "--replace: theme_colours equal the file's" test "$(colours)" = "r/Téma=pink None/Q=red None/Z=violet"
+# padded themes in a v2 file are stored stripped, in the stories and in theme_colours
+python3 -I -B -c 'import json, sys
+d = json.load(open(sys.argv[1])); d["epics"][0]["stories"][0]["theme"] = " Téma "
+d["theme_colours"][0]["theme"] = "Téma  "
+json.dump(d, open(sys.argv[2], "w"))' "$TMP/repl.json" "$TMP/padded.json"
+fresh; t import "$TMP/padded.json"; assert "padded import: no new-theme line" test "$OUT" = "imported 2 epics, 2 stories from $TMP/padded.json"
+assert "padded import: stored stripped" test "$(jq_py "$TJ" 'print(repr(d["epics"][0]["stories"][0]["theme"]), repr(d["theme_colours"][0]["theme"]))')" = "'Téma' 'Téma'"
+assert "padded import: colours" test "$(colours)" = "r/Téma=pink None/Q=red None/Z=violet"
 
 echo "-- themes command (request 36 A13)"
 fresh; t themes; assert "themes on an empty store" test "$RC:$OUT" = "0:no themes yet: give one with tasks.py add --theme or edit --theme"
@@ -842,6 +861,21 @@ s · Alpha: teal (1 stories)
 (no repo) · Loose: blue (1 stories)'
 assert "themes output" test "$OUT" = "$want"
 t themes r; assert "themes r" test "$OUT" = "$(printf 'r · Beta: blue (2 stories)\nr · Gamma: teal (0 stories)')"
+assert "load_theme_colours" test "$(python3 -I -B -c "
+import importlib.util, sys
+s = importlib.util.spec_from_file_location('tasks', sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+print(m.load_theme_colours(sys.argv[2]))" "$TS" "$DB")" = "{('s', 'Zeta'): 'blue', ('s', 'Alpha'): 'teal', ('r', 'Beta'): 'blue', ('r', 'Gamma'): 'teal', (None, 'Loose'): 'blue'}"
+# one theme name in two repos and the no-repo group, each with its own count
+t add e2 G --theme Zeta >/dev/null; t add e3 H --theme Zeta >/dev/null; t add e3 I --theme Zeta >/dev/null; t add e3 J --theme Zeta >/dev/null
+t themes
+want='r · Beta: blue (2 stories)
+r · Gamma: teal (0 stories)
+r · Zeta: green (1 stories)
+s · Zeta: blue (2 stories)
+s · Alpha: teal (1 stories)
+(no repo) · Loose: blue (1 stories)
+(no repo) · Zeta: teal (3 stories)'
+assert "themes: same name in two repos and no repo, own counts" test "$OUT" = "$want"
 t themes nope; assert "themes of a repo with none" test "$RC:$OUT" = "0:no themes yet: give one with tasks.py add --theme or edit --theme"
 t themes "a b"; fails "themes bad repo" "tasks: bad repo 'a b'"
 

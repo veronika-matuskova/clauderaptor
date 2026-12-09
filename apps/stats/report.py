@@ -359,8 +359,6 @@ def metrics(db):
     m["failures"] = db.q("SELECT fail_reason, SUM(failures) FROM v_failures_by_reason GROUP BY fail_reason "
                          "ORDER BY 2 DESC, 1")
     m["n_failed"] = sum(r[1] for r in m["failures"])
-    m["escalations"] = db.q("SELECT repo, branch, ended, fail_reason FROM jobs WHERE outcome = 'escalated' "
-                            "ORDER BY ended DESC")
     m["categories"] = db.q("SELECT f.category, COUNT(*) FROM findings f JOIN reviews r ON r.id = f.review_id "
                            "WHERE r.kind IN ('code', 'tests') AND %s AND f.category IS NOT NULL GROUP BY f.category "
                            "ORDER BY 2 DESC, 1" % queue_only(db, "r."))
@@ -464,15 +462,6 @@ def s_rework(db, m):
     frows = [(r or "unknown", c, "%s: %d (%s)" % (r or "unknown", c, share(c, nf))) for r, c in m["failures"]]
     body += ['<h3>Why rounds failed <span class="n">n=%d</span></h3>' % nf, hbars(frows, aria="failure reasons"),
              details(table(["Reason", "Failed rounds", "Share"], [(r, c, share(c, nf)) for r, c, _ in frows], (1,)))]
-    esc = db.q("SELECT repo, branch, merged_at, fixed_by FROM v_escaped_defects ORDER BY merged_at DESC")
-    n_esc = sum(1 for r in esc if r[3])
-    body += ['<h3>Escaped defects <span class="n">n=%d</span></h3>' % len(esc),
-             '<p data-metric="escaped">Escaped rate: %s</p><p class="sub">A merged branch escaped when a fix/ '
-             'branch or a revert merged into main within 14 days touches one of its files (from git; a branch merged '
-             'less than 14 days ago can still escape).</p>' % e(share(n_esc, len(esc))),
-             details(table(["Repo", "Branch", "Merged", "Fixed by"], [(a, b, (c or "")[:10], (d or "")[:12])
-                                                                     for a, b, c, d in esc if d]),
-                     "Escaped branches (%d)" % n_esc)]
     flaky = db.q("SELECT repo, branch, failed_at, passed_at FROM v_flaky_checks ORDER BY failed_at DESC")
     n_flaky = sum(1 for r in flaky if r[3])
     body += ['<h3>Flaky CI <span class="n">n=%d</span></h3>' % len(flaky),
@@ -483,9 +472,6 @@ def s_rework(db, m):
                                                                     (d or "")[:16].replace("T", " "))
                                                                    for a, b, c, d in flaky if d]),
                      "Flaky runs (%d)" % n_flaky)]
-    body += ['<h3>Escalations to you <span class="n">n=%d</span></h3>' % len(m["escalations"]),
-             table(["Repo", "Branch", "When", "Reason"], [(a or "–", b, (c or "")[:16].replace("T", " "), d or "–")
-                                                          for a, b, c, d in m["escalations"]])]
     return section("Rework", "".join(body), "rework")
 
 

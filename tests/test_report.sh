@@ -2386,8 +2386,9 @@ o = re.findall(r"<option value=\"([^\"]*)\">([^<]*)</option>", re.search(r"<sele
 print("|".join(html.unescape(t) for v, t in o), "/", "|".join(html.unescape(v) for v, t in o))' "$1"; }
 DNS="$TMP/dnstate"; DNX="$TMP/dntasks"
 mkstore2 "$DNS" "$DNX" '{"epics": [
+ {"name": "gamma", "repo": "zed", "stories": [["1", "Zed idea", "", "idea"]]},
  {"name": "alpha", "repo": "app", "stories": [
-  ["1", "Old done", "first story desc", "done", [["1a", "Part one", "", "done", [[null, "Nested part", "", "dropped"]]], [null, "Idea part", "", "idea"]], "Quality", "2026-11-05T10:00:00Z", ["docs/a.md", "docs/b.md"]],
+  ["1", "Old done", "first story desc", "done", [["1a", "Part one", "", "done", [[null, "Nested part", "", "dropped"]]], [null, "Idea part", "", "idea"], [null, "Going part", "", "in progress"]], "Quality", "2026-11-05T10:00:00Z", ["docs/a.md", "docs/b.md"]],
   [null, "Same day A", "", "done", [], "Quality", "2026-11-20T09:00:00Z"],
   ["3", "Open idea", "", "idea"],
   ["4", "All parts done", "", "in progress", [[null, "Done part one", "", "done"], [null, "Done part two", "", "done"]]],
@@ -2398,7 +2399,7 @@ mkstore2 "$DNS" "$DNX" '{"epics": [
   ["2", "Open with a done part", "", "in progress", [[null, "Done part of open", "", "done"]]],
   ["3", "Beta undated dropped", "", "dropped", [], "Q"],
   [null, "Beta pure", "", "done", [], null, "2026-11-10T12:00:00Z"]]},
- {"name": "gamma", "repo": "zed", "stories": [["1", "Zed idea", "", "idea"]]}],
+ {"name": "delta", "repo": "app", "stories": [["1", "App idea", "", "idea"]]}],
  "colours": [["app", "Quality", "teal"], ["app", "Speed", "amber"], [null, "Q", "violet"]]}' || echo "mkstore2 failed"
 out="$(rt dn "$DNS" "$DNX")"; rc=$?
 DDD="$TD/dn/done.html"; DDT="$(text "$DDD")"
@@ -2421,10 +2422,11 @@ assert_contains "done A2: a done story's idea part shows with the idea badge" "$
 assert "done A2: a part is never an entry of its own" test "$(grep -o '<li class="task done-entry' "$DDD" | wc -l)" -eq 7
 # A4: the entry's content
 DOLD="$(dentry "$DDD" "Old done")"
-assert "done A4: number, title, label, date, description, parts with badges (a nested one too), then the files" test "$(plain "$DOLD")" = "1 Old done app · Quality 2026-11-05 first story desc 1a Part one done Nested part dropped Idea part idea Files (2) docs/a.md docs/b.md"
+assert "done A4: number, title, label, date, description, parts with badges (a nested one too), then the files" test "$(plain "$DOLD")" = "1 Old done app · Quality 2026-11-05 first story desc 1a Part one done Nested part dropped Idea part idea Going part in progress Files (2) docs/a.md docs/b.md"
 assert_contains "done A4: Files (2) is a closed <details> with both paths as text" "$DOLD" '<details><summary>Files (2)</summary><ul class="tasks"><li class="done-file">docs/a.md</li><li class="done-file">docs/b.md</li></ul></details>'
 assert_not_contains "done A4: and no link in the entry" "$DOLD" "<a "
 assert_contains "done A4: the date is in a <time> with the raw timestamp" "$DOLD" '<time datetime="2026-11-05T10:00:00Z">2026-11-05</time>'
+assert_contains "done A4: an in-progress part's badge has the run class" "$DOLD" '<span class="badge run">in progress</span>'
 assert_contains "done A4: a dropped part is struck through too" "$DOLD" '<li class="task done-dropped"><div class="task-row"><span class="task-title">Nested part</span>'
 DSAME="$(dentry "$DDD" "Same day A")"
 assert_not_contains "done A4: an entry with no files has no Files fold" "$DSAME" "Files ("
@@ -2489,6 +2491,13 @@ assert_not_contains "done A11: and no filters" "$(cat "$TD/onlyopen/done.html")"
 assert_not_contains "done A11: nor the none line" "$(cat "$TD/onlyopen/done.html")" 'id="filter-none"'
 assert_contains "done A11: a store of junk bytes: the reason, escaped, and the page still built" "$(text "$TD/bad1/done.html")" "can't read the task store $BS/tasks.db: file is not a database"
 assert_not_contains "done A11: no filters on the error line" "$(cat "$TD/bad1/done.html")" 'id="repo-filter"'
+# A11: load_theme_colours fails while load works (no colour column): the error line, not a failed build
+DCS="$TMP/dncolstate"; mkstore2 "$DCS" "$TMP/dncoltasks" '{"epics": [{"name": "c", "repo": "r", "stories": [["1", "Done", "", "done", [], "T"]]}], "colours": [["r", "T", "blue"]]}' || echo "mkstore2 failed"
+sql "$DCS/tasks.db" "ALTER TABLE theme_colours RENAME COLUMN colour TO colr"
+out="$(rt nocol "$DCS" "$TMP/dncoltasks")"; rc=$?
+assert "done A11: a failing load_theme_colours: exit 0" test "$rc" -eq 0
+assert_contains "done A11: the error line names the db and the reason" "$(text "$TD/nocol/done.html")" "can't read the task store $DCS/tasks.db: no such column: colour"
+assert_not_contains "done A11: and the story is not listed" "$(cat "$TD/nocol/done.html")" '<li class="task done-entry'
 # A12: everything from the store is escaped
 DXS="$TMP/dnxstate"; DXD="$TMP/dnxtasks"
 mkstore2 "$DXS" "$DXD" '{"epics": [{"name": "e", "repo": "r", "stories": [
@@ -2524,11 +2533,30 @@ assert_contains "done A10: and saved on change, inside a try" "$SERVED" 'rs.addE
 assert_contains "done A10: an element is hidden by the repo, compared as strings" "$SERVED" 'rs.value !== "" && els[k].getAttribute("data-repo") !== rs.value'
 assert_contains "done A10: and by the status, only when it has one" "$SERVED" 'st !== null && sv !== "" && st !== sv'
 assert_contains "done A10: it acts on every main [data-repo] element" "$SERVED" 'document.querySelectorAll("main [data-repo]")'
+assert_contains "done A10: the whole filter function: hides by repo and status, counts the visible ones, shows the none line" "$SERVED" '    var filter = function () {
+      var els = document.querySelectorAll("main [data-repo]"), shown = 0, k, hide, st;
+      for (k = 0; k < els.length; k++) {
+        st = els[k].getAttribute("data-status");
+        hide = (rs.value !== "" && els[k].getAttribute("data-repo") !== rs.value) || (st !== null && sv !== "" && st !== sv);
+        els[k].hidden = hide;
+        if (!hide) shown++;
+      }
+      if (nn) nn.hidden = shown > 0;
+    };'
+assert_contains "done A10: a status button sets the status, updates aria-pressed and filters" "$SERVED" '    for (i = 0; i < sb.length; i++) sb[i].addEventListener("click", function () {
+      sv = this.getAttribute("data-show");
+      for (var j = 0; j < sb.length; j++) sb[j].setAttribute("aria-pressed", sb[j] === this ? "true" : "false");
+      filter();
+    });'
+assert_contains "done A10: on load the controls are shown, then it filters (a restored choice applies)" "$SERVED" '    if (sf) sf.hidden = false;
+    if (rl) rl.hidden = false;
+    filter();
+  }'
 assert_contains "done A10: the controls are shown" "$SERVED" '    if (sf) sf.hidden = false;
     if (rl) rl.hidden = false;'
 assert_contains "done A10: the status buttons update aria-pressed" "$SERVED" 'sb[j].setAttribute("aria-pressed", sb[j] === this ? "true" : "false")'
 assert_contains "done A10: the none line shows when nothing is visible" "$SERVED" 'if (nn) nn.hidden = shown > 0;'
-assert_not_contains "done A10: the stored value never goes into HTML or a selector" "$SERVED" 'querySelector("[data-repo='
+assert "done A10: the stored value never goes into a selector: the script's only selectors are literals" test "$(grep -o 'querySelector[A-Za-z]*([^)]*)' <<<"$SERVED" | tr '\n' ' ')" = 'querySelectorAll("section > details") querySelectorAll("nav details[data-nav]") querySelectorAll("main [data-repo]") '
 
 echo "-- no bytecode in the checkout"
 assert "no __pycache__ in scripts/" test -z "$(find "$ROOT/scripts" -name __pycache__)"

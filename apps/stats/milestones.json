@@ -10,5 +10,17 @@
     "repo": "clauderaptor",
     "commit": "8178c802f570eb5bd9b267c9c3c92e4b154475f7",
     "note": "The mutation self-check tries about as many mutations as the test review: every behaviour-changing place in the changed code (conditions, boundaries, error paths, fallbacks, guards, early returns), up to 29 per branch and at least 11 when there are that many, riskiest first, within 20 minutes of its own run time, which wins over the budget (#52, #54). Before, it was one per changed function, at most 5."
+  },
+  {
+    "name": "cost cuts 11-29 (29, 24b, 24g, 24h)",
+    "repo": "clauderaptor",
+    "commit": "f0a5c87a2d74b49bbaeb5086a201b8c77b92ac27",
+    "note": "Cheaper, better-aimed reviews. The queue's code review no longer runs the test suites (#78); the test review asks for tests only where the repo's rules require them (#79); a fresh agent for each fix round, and agents end after queueing (#81); the code and test reviews get the branch's earlier judge rulings (#82, the last merge of the set)."
+  },
+  {
+    "name": "agent test review (24a)",
+    "repo": "clauderaptor",
+    "commit": "06b489584001f462a0bfabe85053090e90ded866",
+    "note": "Before queueing, an agent runs the queue's own test review (review.sh --tests, one at a time under a lock, at most two runs, fixing the must-fix findings between them), and the queue reuses a ready review while the branch's HEAD stays that commit; the mutation-self-check skill goes (#93). A fifth test pattern: async races."
   }
 ]

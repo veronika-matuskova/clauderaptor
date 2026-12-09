@@ -10,7 +10,10 @@ A ref is `<epic>/<number>` or `@<id>`, as `tasks.py list` prints them. The epic 
 
 - **You write a request file in `tasks/<epic>/…`:** first run `tasks.py list <epic>`.
   - No story for it: `tasks.py add <epic> "<title>" --number <n> --desc "<one line>" --status in-progress --file <path>`.
-    Add `--parent <epic>/<m>` when it is a part of request `<m>`. If the epic is missing, run `tasks.py add-epic <folder>` first.
+    Add `--parent <epic>/<m>` when it is a part of request `<m>`. If the epic is missing, run `tasks.py add-epic <folder> --repo <repo>` first (the repo the request's work goes
+    into; `tasks.py edit-epic <epic> --repo <repo>` sets it on an epic that has none).
+  - Before adding a top-level story, run `tasks.py themes <repo>` and reuse a theme that fits with `--theme <theme>`,
+    or start a new one. A part gets no `--theme` unless its own theme differs from its request's.
   - A story exists (the idea it came from): `tasks.py edit <ref> --number <n> --add-file <path>`, then
     `tasks.py status <ref> in-progress`.
   - A later file for the same request (a replan, a mockup): `tasks.py edit <ref> --add-file <path>`.

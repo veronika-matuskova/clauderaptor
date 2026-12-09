@@ -71,7 +71,7 @@ cp "$EMPTY" "$FX"
 sql "$FX" "
 INSERT INTO jobs (job_id, repo, branch, round, ended, outcome, fail_reason) VALUES
  ('m1', 'app', 'feat/one', 1, '2026-10-05T10:00:00.000Z', 'merged', NULL),
- ('m2', 'app', 'feat/two', 1, '2026-10-12T10:00:00.000Z', 'merged', NULL),
+ ('m2', 'app', '<script>alert(1)</script>\"><img src=x onerror=alert(1)>', 1, '2026-10-12T10:00:00.000Z', 'merged', NULL),
  ('m3', 'tool', 'feat/three', 2, '2026-10-19T10:00:00.000Z', 'merged', NULL),
  ('f4a', 'app', 'feat/four', 1, '2026-10-26T09:00:00.000Z', 'failed', 'review_code'),
  ('m4', 'app', 'feat/four', 2, '2026-10-26T10:00:00.000Z', 'merged', NULL),
@@ -79,7 +79,7 @@ INSERT INTO jobs (job_id, repo, branch, round, ended, outcome, fail_reason) VALU
  ('f5b', 'tool', 'feat/five', 2, '2026-10-26T09:00:00.000Z', 'failed', 'review_code'),
  ('m5', 'tool', 'feat/five', 3, '2026-10-26T11:00:00.000Z', 'merged', NULL),
  ('f6', 'app', 'feat/six', 1, '2026-10-27T09:00:00.000Z', 'failed', 'conflict'),
- ('e7', 'app', '<script>alert(1)</script>\"><img src=x onerror=alert(1)>', 1, '2026-10-27T10:00:00.000Z', 'escalated', 'judge'),
+ ('e7', 'app', 'feat/esc', 1, '2026-10-27T10:00:00.000Z', 'escalated', 'judge'),
  ('r8', 'app', 'feat/six', NULL, '2026-10-27T11:00:00.000Z', 'replaced', 'replaced'),
  ('e9', 'app', 'feat/esc-old', 1, '2026-10-20T10:00:00.000Z', 'escalated', 'judge'),
  ('q10', 'app', 'feat/queued', 1, NULL, NULL, NULL);
@@ -125,7 +125,7 @@ assert_contains "reviewer precision" "$T" "Reviewer precision 30% judge-confirme
 assert_contains "rounds distribution, a share with its n" "$T" "Rounds Branches Share 1 2 40% (n=5) 2 2 40% (n=5) 3 1 20% (n=5)"
 assert_contains "failure reasons ranked, the replaced job left out" "$T" "review_code 3 judge 2 conflict 1"
 assert_contains "failure share with n" "$T" "review_code 3 50% (n=6)"
-assert_contains "escalations listed, newest first" "$T" "Escalations to you n=2 Repo Branch When Reason app <script>alert(1)</script>\"><img src=x onerror=alert(1)> 2026-10-27 10:00 judge app feat/esc-old 2026-10-20 10:00 judge"
+assert_not_contains "no escalations table" "$T" "Escalations to you"
 assert_contains "findings by severity: tests" "$T" "Test review findings n=8 blocker 2 major 6 minor 0 other 0"
 assert_contains "findings by severity: code" "$T" "Code review findings n=3 blocker 1 major 0 minor 2"
 assert_contains "judge rulings" "$T" "confirmed 3 downgraded 5 rejected 2"
@@ -194,7 +194,7 @@ assert_contains "the data note says it talks only to its local server" "$T" \
   "loads nothing from the network. Opened by raptor-stats, it talks only to its own local server (serve.py, on 127.0.0.1), for Refresh."
 
 echo "-- escaping"
-assert_contains "a hostile branch name is escaped" "$H" "&lt;script&gt;alert(1)&lt;/script&gt;"
+assert_contains "a hostile (merged) branch name is escaped" "$H" "&lt;script&gt;alert(1)&lt;/script&gt;"
 assert_contains "a hostile branch's quote and tag are escaped" "$H" "&quot;&gt;&lt;img src=x onerror=alert(1)&gt;"
 assert_contains "the escaped name shows as text" "$T" "<script>alert(1)</script>\"><img src=x onerror=alert(1)>"
 
@@ -762,8 +762,7 @@ INSERT INTO rule_changes (repo, sha, ts, subject) VALUES
 INSERT OR REPLACE INTO meta (key, value) VALUES ('last_ingest', '2026-11-01T08:30:00.000Z');"
 report --db "$DV" --out "$TMP/o/derived.html" >/dev/null
 TV="$(text "$(qs "$TMP/o/derived.html")")"; HV="$(cat "$(qs "$TMP/o/derived.html")")"
-assert_contains "escaped rate with n: a fix within 14 days on the same files" "$TV" "Escaped defects n=5 Escaped rate: 20% (n=5)"
-assert_contains "the escaped branch and its fix" "$TV" "Escaped branches (1) Repo Branch Merged Fixed by app feat/one 2026-10-05 f1"
+assert_not_contains "no escaped defects block" "$TV" "Escaped defects"
 assert_contains "flaky rate with n" "$TV" "Flaky CI n=5 Flaky rate: 40% (n=5)"
 assert_contains "the flaky runs, newest first, the branch escaped" "$TV" "Flaky runs (2) Repo Branch Failed Passed app <b>flaky</b> 2026-10-26 10:00 2026-10-26 11:00 app feat/x 2026-10-26 09:30 2026-10-26 12:00"
 assert_contains "a branch name in the flaky table is escaped" "$HV" "&lt;b&gt;flaky&lt;/b&gt;"
@@ -775,7 +774,6 @@ assert_contains "the weekly trend counts them" "$TV" "2026-10-26 7 2 not enough 
 assert_contains "last ingested: meta's time, not the file's" "$TV" "Last ingested: 2026-11-01 08:30. Generated"
 assert_contains "row counts of the git and checks tables" "$TV" "checks 7 main_commits 8 rule_changes 4"
 TE="$(text "$QS")"
-assert_contains "no git rows: not enough data" "$TE" "Escaped defects n=0 Escaped rate: not enough data (n=0)"
 assert_contains "no failed checks: not enough data" "$TE" "Flaky CI n=0 Flaky rate: not enough data (n=0)"
 assert_not_contains "no rule changes: no marks" "$(cat "$QS")" 'class="rule-mark"'
 OLD="$TMP/out/old-meta.db"; cp "$FX" "$OLD"; sql "$OLD" "DROP TABLE meta;"

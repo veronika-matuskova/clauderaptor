@@ -81,7 +81,7 @@ Optional apps that live in `apps/`, each with its own install (`clauderaptor`'s 
 ## Tests
     tests/run.sh
 
-Runs before every commit via the pre-commit hook. Every script needs tests in `tests/test_<name>.sh`.
+Runs before every commit via the pre-commit hook. Every script needs tests in `tests/test_<name>.sh` (or split into `tests/test_<name>_<part>.sh` files, each starting with a comment on what it covers).
 
 The test files and shellcheck run in parallel, each file's output as one block when it ends. `TESTS_JOBS=<n>` sets how many run at once (default: the number of CPUs, at most 8; a value that isn't a positive whole number is warned about and the default used).
 

@@ -2060,6 +2060,7 @@ assert_contains "tasks A9: its note" "$(text "$TD/noepics/tasks.html")" "no epic
 assert "tasks A9: the notes' section is titled Task store, open" test "$(shead "$TD/nodb/tasks.html" task-store)" = "open: Task store"
 assert_contains "tasks A9: each note is a p.empty" "$(cat "$TD/nodb/tasks.html")" '<p class="empty">no task store yet at '
 assert_not_contains "tasks A9: and no missing-store note" "$(text "$TD/noepics/tasks.html")" "no task store yet"
+assert "tasks A9: a db with no epics gives only the Task store section" test "$(secids "$TD/noepics/tasks.html")" = "task-store "
 
 # A10: a store that can't be read
 BS="$TMP/badstate"; mkdir -p "$BS"; printf 'this is not a database\n' >"$BS/tasks.db"
@@ -2417,6 +2418,12 @@ assert "tasks A7: no repo is a repo group of its own: one group, the theme alone
 bstore lg3 '{"epics": [{"name": "a", "repo": null, "stories": [["1", "S1", "", "in progress", [], "Q"]]}, {"name": "b", "repo": "app", "stories": [["1", "S2", "", "idea", [], "Q"]]}], "colours": [[null, "Q", "violet"], ["app", "Q", "teal"]]}'
 assert "tasks A7: no repo and one repo: two groups, so repo · theme" test "$(blegend "$BP")" = '(no repo) | no repo · Q | violet
 app | app · Q | teal'
+bstore lg4 '{"epics": [{"name": "a", "repo": "app", "stories": [["1", "S1", "", "in progress", [], "Zeta"]]}, {"name": "b", "repo": "zed", "stories": [["1", "S2", "", "idea", [], "Alpha"]]}], "colours": [["app", "Zeta", "teal"], ["zed", "Alpha", "red"]]}'
+assert "tasks A7: sorted by theme first, then repo: Alpha (zed) comes before Zeta (app)" test "$(blegend "$BP")" = 'zed | zed · Alpha | red
+app | app · Zeta | teal'
+bstore lg5 '{"epics": [{"name": "a", "repo": "app", "stories": [["1", "S1", "", "in progress", [], "Q"]]}, {"name": "b", "repo": "zed", "stories": [["1", "S2", "", "idea"]]}], "colours": [["app", "Q", "teal"]]}'
+assert "tasks A7: themes from one repo group and a no-theme story of another: the themes come from one group, so no repo prefix; the no-theme item keeps its own data-repo" test "$(blegend "$BP")" = 'app | Q | teal
+zed | no theme | grey'
 # A8: the board is filterable by the served script
 assert "tasks A8: every card, item and legend item has a data-repo" test "$(grep -o '<li class="\(now-card\|next-item\|legend-item\)[^"]*"' "$TD/bd/tasks.html" | wc -l)" -eq "$(grep -o '<li class="\(now-card\|next-item\|legend-item\)[^"]*" data-repo="[^"]*"' "$TD/bd/tasks.html" | wc -l)"
 assert "tasks A8: the repo select: the same options as the Done page's" test "$(dopts "$TD/bd/tasks.html")" = "$(dopts "$TD/bd/done.html")"
@@ -2425,6 +2432,7 @@ assert_contains "tasks A8: the none line is in the Overview, hidden" "$(bsec "$T
 assert_contains "tasks A8: the legend comes before the filter in the Overview" "$(bsec "$TD/bd/tasks.html" overview | grep -o '<ul class="theme-legend">\|<label class="repo-filter"' | tr '\n' ' ')" '<ul class="theme-legend"> <label class="repo-filter"'
 SERVED_T="$(served "$TD/bd/tasks.html")"
 assert_contains "tasks A8: the served Tasks page has the filter's script" "$SERVED_T" 'document.querySelectorAll("main [data-repo]")'
+assert_contains "tasks A8: filtered-out cards, items and legend items are hidden although their classes set a display" "$CSSX" '.now-card[hidden],.next-item[hidden],.legend-item[hidden]{display:none}'
 # A9: empty states
 bstore em1 '{"epics": [{"name": "a", "repo": "app", "stories": [["1", "Only idea", "", "idea"]]}]}'
 assert_contains "tasks A9: only ideas: Now says nothing in progress" "$(bsec "$BP" now)" '<p class="empty">Nothing in progress.</p>'

@@ -2424,6 +2424,10 @@ app | app · Zeta | teal'
 bstore lg5 '{"epics": [{"name": "a", "repo": "app", "stories": [["1", "S1", "", "in progress", [], "Q"]]}, {"name": "b", "repo": "zed", "stories": [["1", "S2", "", "idea"]]}], "colours": [["app", "Q", "teal"]]}'
 assert "tasks A7: themes from one repo group and a no-theme story of another: the themes come from one group, so no repo prefix; the no-theme item keeps its own data-repo" test "$(blegend "$BP")" = 'app | Q | teal
 zed | no theme | grey'
+bstore lg6 '{"epics": [{"name": "a", "repo": "app", "stories": [["1", "S1", "", "in progress", [], "Q"]]}, {"name": "b", "repo": "zed", "stories": [["1", "S2", "", "idea"]]}, {"name": "c", "repo": null, "stories": [["1", "S3", "", "idea"]]}], "colours": [["app", "Q", "teal"]]}'
+assert "tasks A7: themes from one group, no-theme stories of two other repos: one grey no theme item, last" test "$(blegend "$BP")" = 'app | Q | teal
+(no repo) | no theme | grey'
+assert "tasks A7: and it is the only no theme item" test "$(blegend "$BP" | grep -c 'no theme')" -eq 1
 # A8: the board is filterable by the served script
 assert "tasks A8: every card, item and legend item has a data-repo" test "$(grep -o '<li class="\(now-card\|next-item\|legend-item\)[^"]*"' "$TD/bd/tasks.html" | wc -l)" -eq "$(grep -o '<li class="\(now-card\|next-item\|legend-item\)[^"]*" data-repo="[^"]*"' "$TD/bd/tasks.html" | wc -l)"
 assert "tasks A8: the repo select: the same options as the Done page's" test "$(dopts "$TD/bd/tasks.html")" = "$(dopts "$TD/bd/done.html")"
@@ -2433,6 +2437,15 @@ assert_contains "tasks A8: the legend comes before the filter in the Overview" "
 SERVED_T="$(served "$TD/bd/tasks.html")"
 assert_contains "tasks A8: the served Tasks page has the filter's script" "$SERVED_T" 'document.querySelectorAll("main [data-repo]")'
 assert_contains "tasks A8: filtered-out cards, items and legend items are hidden although their classes set a display" "$CSSX" '.now-card[hidden],.next-item[hidden],.legend-item[hidden]{display:none}'
+# A5: an idea whose parts are none done
+bstore ip1 '{"epics": [{"name": "a", "repo": "app", "stories": [["1", "Idea none done", "", "idea", [[null, "P1", "", "idea"], [null, "P2", "", "in progress"]]]]}]}'
+assert_contains "tasks A5: an idea with two parts, none done: 0/2 parts" "$(bsec "$BP" next)" '<span class="task-kids">0/2 parts</span>'
+# A6: an epic whose stories are all done or dropped still counts for the epic names
+bstore en1 '{"epics": [{"name": "a", "repo": "app", "stories": [["1", "Going", "", "in progress"]]}, {"name": "b", "repo": "app", "stories": [["1", "Fin", "", "done"]]}]}'
+assert_contains "tasks A6: one epic on the board and one with only a done story: the card shows its epic" "$(bsec "$BP" now)" '<span class="card-epic">a</span>'
+# A8: the repo select lists every repo of the store, also one with nothing on the board
+bstore rs1 '{"epics": [{"name": "a", "repo": "app", "stories": [["1", "Going", "", "in progress"]]}, {"name": "b", "repo": "other", "stories": [["1", "Fin", "", "done"]]}]}'
+assert "tasks A8: the select has the repo of an epic with only done stories" test "$(dopts "$BP")" = 'All repos|app|other / |app|other'
 # A9: empty states
 bstore em1 '{"epics": [{"name": "a", "repo": "app", "stories": [["1", "Only idea", "", "idea"]]}]}'
 assert_contains "tasks A9: only ideas: Now says nothing in progress" "$(bsec "$BP" now)" '<p class="empty">Nothing in progress.</p>'
@@ -2461,7 +2474,7 @@ assert "tasks A10: each of those pages has only the Task store section" test "$(
 # A11: every store string is escaped: title, number, theme, repo, epic name and the next part's title
 bstore xs '{"epics": [
  {"name": "<e>\"&", "repo": "app", "stories": [["1", "<b>x</b>&", "", "in progress", [[null, "<u>p</u>&", "", "idea"]], "<i>"], [null, "Idea", "", "idea"]]},
- {"name": "plain", "repo": "app", "stories": [["2", "Other", "", "in progress", [], "<i>"]]}], "colours": [["app", "<i>", "blue"]]}'
+ {"name": "plain", "repo": "app", "stories": [["2", "Other", "", "in progress", [], "<i>"], [null, "Plain idea", "", "idea"]]}], "colours": [["app", "<i>", "blue"]]}'
 sql "$TMP/bs-xs/tasks.db" "UPDATE epics SET repo = '<r>&' WHERE name = 'plain'; UPDATE stories SET number = '<n>\"><img src=x onerror=1>' WHERE title = '<b>x</b>&'; UPDATE stories SET number = '<p>&' WHERE title = '<u>p</u>&'"
 rt xs "$TMP/bs-xs" "$TMP/bt-xs" >/dev/null; XB="$(cat "$BP")"
 for want in '<span class="task-title">&lt;b&gt;x&lt;/b&gt;&amp;</span>' '<span class="task-num">&lt;n&gt;&quot;&gt;&lt;img src=x onerror=1&gt;</span>' 'tc-blue">app · &lt;i&gt;</span>' \
@@ -2472,7 +2485,13 @@ done
 for raw in '<b>x' '<img src=x' '<i>' '<e>' '<r>' '<u>p' '<n>' '<p>&'; do
   assert_not_contains "tasks A11: no raw $raw" "$XB" "$raw"
 done
+assert "tasks A11: a Next item's data-repo is escaped too" test "$(grep -c '<li class="next-item" data-repo="&lt;r&gt;&amp;">' <<<"$XB")" -eq 1
 assert_contains "tasks A11: the original text shows as text" "$(text "$BP")" '<b>x</b>& <e>"&'
+assert "tasks A12: the .nc-<colour> rules come after .now-card, so their background wins at equal specificity" test "$(py 'import re
+c = r.CSS
+n = c.index("\n.now-card{")
+print(all(c.index("\n.nc-%s{" % k) > n for k in r.tasks.THEME_COLOURS))')" = True
+assert_contains "tasks A12: the legend dot has a size, a round shape and a grey background" "$CSSX" '.legend-dot{width:10px;height:10px;border-radius:50%;background:var(--muted)}'
 # A12: card tints keep the contrast of the text
 assert_contains "tasks A12: the eight .nc-<colour> rules have only a background" "$(py 'import re
 print(" ".join(re.findall(r"^\.nc-[a-z]+\{background:color-mix\(in srgb,var\(--theme-[a-z]+\) \d+%,var\(--surface-1\)\)\}$", r.CSS, re.M)).count("nc-"))')" 8

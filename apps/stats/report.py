@@ -1180,6 +1180,10 @@ font-weight:500;white-space:nowrap;color:var(--text-secondary);background:var(--
 .tc-red{color:var(--theme-red);background:color-mix(in srgb,var(--theme-red) 14%,var(--surface-1))}
 .tc-pink{color:var(--theme-pink);background:color-mix(in srgb,var(--theme-pink) 14%,var(--surface-1))}
 .tc-violet{color:var(--theme-violet);background:color-mix(in srgb,var(--theme-violet) 14%,var(--surface-1))}
+.board-now,.board-next{list-style:none;margin:0;padding:0}
+.board-now{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:12px}
+.now-card{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--border);border-radius:10px;
+background:var(--surface-1);box-shadow:var(--shadow);overflow-wrap:anywhere}
 .nc-blue{background:color-mix(in srgb,var(--theme-blue) 14%,var(--surface-1))}
 .nc-teal{background:color-mix(in srgb,var(--theme-teal) 14%,var(--surface-1))}
 .nc-green{background:color-mix(in srgb,var(--theme-green) 14%,var(--surface-1))}
@@ -1188,10 +1192,6 @@ font-weight:500;white-space:nowrap;color:var(--text-secondary);background:var(--
 .nc-red{background:color-mix(in srgb,var(--theme-red) 14%,var(--surface-1))}
 .nc-pink{background:color-mix(in srgb,var(--theme-pink) 14%,var(--surface-1))}
 .nc-violet{background:color-mix(in srgb,var(--theme-violet) 14%,var(--surface-1))}
-.board-now,.board-next{list-style:none;margin:0;padding:0}
-.board-now{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:12px}
-.now-card{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--border);border-radius:10px;
-background:var(--surface-1);box-shadow:var(--shadow);overflow-wrap:anywhere}
 .now-card[hidden],.next-item[hidden],.legend-item[hidden]{display:none}
 .nc-progress{display:flex;flex-direction:column;gap:4px}
 .nc-progress progress{width:100%;height:6px;accent-color:var(--text-secondary)}
@@ -1373,6 +1373,8 @@ def theme_legend(board, colours):
                     key=lambda p: (p[1], p[0] is not None, p[0] or ""))
     bare = sorted({repo for repo, st in board if st.get("theme") is None}, key=lambda r: (r is not None, r or ""))
     prefixed = len({r for r, _ in themed}) >= 2
+    if not prefixed:
+        bare = bare[:1]  # the items would read alike: one "no theme" item (with the first repo's data-repo)
     items = []
     for repo, theme in themed + [(r, None) for r in bare]:
         c = colours.get((repo, theme)) if theme is not None else None

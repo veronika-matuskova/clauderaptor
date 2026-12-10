@@ -149,6 +149,7 @@ assert_contains "cost per ready: few ready, high cost each" "$T" "code medium 5 
 assert_contains "a share below $((5)) is not enough data" "$T" "suite – 1 \$9.00 \$9.00 not enough data (n=1)"
 assert_contains "weekly trends with 4 weeks" "$T" "Week of Rounds Merged First-pass yield Review cost Rule changes 2026-10-05 1 1 not enough data (n=1) – 0 2026-10-12 1 1 not enough data (n=1) – 0 2026-10-19 2 1 not enough data (n=1) – 0 2026-10-26 7 2 not enough data (n=2) \$11.10 0"
 assert_contains "queue review cost per day, no suite audits" "$T" "2026-10-27 \$8.60 12"
+assert_contains "A10: the cost-per-day chart draws the day's bar" "$(tr -d '\n' <"$QS")" "<title>2026-10-27: \$8.60 in 12 reviews</title><rect class=\"hit\""
 assert_contains "data note: stays on this machine" "$T" "The data stays on this machine"
 
 # no_network <html file> <the --out file's name>: the page links only to the pages (the --out file and
@@ -378,7 +379,7 @@ assert_not_contains "A8: and none when there are no repos" "$(cat "$OUT")" 'clas
 assert_contains "no repos yet" "$(text "$OUT")" "Queue now As of "
 assert "no repos yet: said so, at the end of the page" test "$(sed -E 's/.*Queue now As of [0-9:]+\. //; s/ +$//' <<<"$(text "$OUT")")" = "No repos in the queue yet."
 
-echo "-- small data: weekly trends, precision"
+echo "-- small data: weekly trends"
 OK="$TMP/out/ok.db"; cp "$FX" "$OK"
 # every round ended in one week
 sql "$OK" "UPDATE jobs SET ended = '2026-10-27T10:00:00.000Z' WHERE round IS NOT NULL;"
@@ -386,11 +387,6 @@ report --db "$OK" --out "$TMP/o/ok.html" >/dev/null
 T2="$(text "$(qs "$TMP/o/ok.html")")"
 assert_contains "weekly trends need 4 weeks" "$T2" "not enough data: weekly trends need 4 weeks, there is 1"
 assert_not_contains "no What to change section" "$(cat "$QS")" "What to change"
-cp "$FX" "$TMP/out/few.db"
-# 1 of 4 rulings confirmed
-sql "$TMP/out/few.db" "DELETE FROM findings WHERE review_id = 'j1' AND n IN (2, 3, 7, 8, 9, 10);
-"
-report --db "$TMP/out/few.db" --out "$TMP/o/few.html" >/dev/null
 
 echo "-- weeks across the new year"
 # render_case <name> <sql>: the empty db plus the rows, rendered

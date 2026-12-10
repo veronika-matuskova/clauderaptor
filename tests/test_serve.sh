@@ -15,7 +15,7 @@ export HOME="$TMP/home"; unset CLAUDE_CONFIG_DIR
 # The KB page reads this folder (made-up articles), never the user's private kb/ that git finds through the checkout.
 export CLAUDERAPTOR_KB_DIR="$TMP/kbfx"; mkdir -p "$CLAUDERAPTOR_KB_DIR"
 printf -- '---\ntitle: Served one\ndate: 2026-11-01\nquestion: Is it served?\ntags: [s]\n---\nBody.\n' >"$CLAUDERAPTOR_KB_DIR/served.md"
-# The Tasks page reads these (a made-up folder, no store), never the real tasks/ or ~/.local/state/clauderaptor-tasks.
+# The Tasks page reads these (a made-up folder, no store at first), never the real tasks/ or ~/.local/state/clauderaptor-tasks.
 export CLAUDERAPTOR_TASKS_DIR="$TMP/tasksfx" CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/tstate"; mkdir -p "$CLAUDERAPTOR_TASKS_DIR"
 export STATS_EDGE="$TMP/no-edge/msedge.exe" STATS_WINDOWS_USERS_DIR="$TMP/users"  # never the real Edge
 mkdir -p "$PR_QUEUE_DIR/reviews" "$HOME" "$TMP/projects/p" "$TMP/bin" "$TMP/users/alice/AppData/Local/Microsoft/Edge"
@@ -157,8 +157,8 @@ assert "tasks A15: one script, with that nonce" test "$(grep -c "<script nonce=\
 assert_contains "tasks A15: it is the Tasks page" "$R" '<title>Tasks · clauderaptor stats</title>'
 assert "tasks A15: /tasks.html without a token: 403" test "$(code "$PORT" GET /tasks.html)" = 403
 assert "tasks A15: /Tasks.html: 404" test "$(code "$PORT" GET "/Tasks.html?t=$TOKEN")" = 404
-mkdir -p "$CLAUDERAPTOR_TASKS_DIR/delta"
-assert_not_contains "tasks A15: before the refresh the new folder is not there" "$(body "$PORT" GET "/tasks.html?t=$TOKEN")" 'delta'
+python3 -I -B "$ROOT/apps/stats/tasks.py" add-epic delta >/dev/null && python3 -I -B "$ROOT/apps/stats/tasks.py" add delta "Delta going" --status in-progress >/dev/null || echo "tasks.py failed"
+assert_not_contains "tasks A15: before the refresh the new story is not there" "$(body "$PORT" GET "/tasks.html?t=$TOKEN")" 'Delta going'
 echo "-- the Done page (request 36, part 2)"
 R="$(req "$PORT" GET "/done.html?t=$TOKEN")"
 assert "done A13: /done.html with the token: 200" test "$(head -1 <<<"$R")" = 200
@@ -261,7 +261,7 @@ assert "and stays 0600" test "$(stat -c %a "$OUT")" = 600
 assert_not_contains "pages A14: the stats file has no script" "$(cat "$QS")" "<script"
 assert "pages A14: and stays 0600" test "$(stat -c %a "$QS")" = 600
 assert_contains "the ingest read --projects" "$(body "$PORT" GET "/queue-stats.html?t=$TOKEN")" '<tr><td>sessions</td><td class="num">1</td></tr>'
-assert_contains "tasks A15: after the refresh, /tasks.html shows the added folder" "$(body "$PORT" GET "/tasks.html?t=$TOKEN")" '<section id="epic-delta" class="wide">'
+assert_contains "tasks A15: after the refresh, /tasks.html shows the added story as a card in Now" "$(body "$PORT" GET "/tasks.html?t=$TOKEN" | grep -oP '<section id="now".*?</section>' | grep -o '<span class="task-title">[^<]*</span>')" '<span class="task-title">Delta going</span>'
 assert_contains "A14: after the refresh, /kb.html lists the added article" "$(body "$PORT" GET "/kb.html?t=$TOKEN")" 'data-kb-title="Added later"'
 assert_contains "the page shows a failed refresh's error, and reloads only on ok" "$(body "$PORT" GET "/?t=$TOKEN")" \
   'if (r.ok && j.ok) { location.reload(); return; }

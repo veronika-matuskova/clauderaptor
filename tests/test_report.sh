@@ -1279,7 +1279,7 @@ want_pairs() { local ids titles i id
   printf 'fx.html|Queue now\nqueue-stats.html|Queue stats\n'
   for i in "${!ids[@]}"; do printf '%s#%s|%s\n' "$1" "${ids[$i]}" "${titles[$i]}"; done
   printf 'tasks.html|Tasks\n'
-  for id in beta alpha gamma; do printf '%s#epic-%s|%s\n' "$2" "$id" "$id"; done
+  printf '%s#overview|Overview\n%s#now|Now\n%s#next|Next\n' "$2" "$2" "$2"
   printf 'done.html|Done\nkb.html|KB\n'; }
 TP="$TMP/out/tasks.html"
 for f in "$OUT" "$QS" "$TP"; do
@@ -1323,7 +1323,7 @@ kb one icon before the link"
 done
 assert "pages A3: Queue stats' sidebar: the pages, then its sections as #<id>" test "$(navpairs "$QS")" = "$(want_pairs "" tasks.html)"
 assert "pages A3: Queue now's sidebar: the same, its sections as queue-stats.html#<id>" test "$(navpairs "$OUT")" = "$(want_pairs queue-stats.html tasks.html)"
-assert "tasks A2: Tasks' sidebar: the epics as #epic-<id>, the Queue stats sections as queue-stats.html#<id>" test "$(navpairs "$TP")" = "$(want_pairs queue-stats.html "")"
+assert "tasks A2: Tasks' sidebar: Overview, Now and Next as #<id>, the Queue stats sections as queue-stats.html#<id>" test "$(navpairs "$TP")" = "$(want_pairs queue-stats.html "")"
 assert "pages A3: 16 links in the sidebar" test "$(navpairs "$OUT" | wc -l)" -eq 16
 assert "tasks A2: aria-current is Tasks' own link, once, on tasks.html" test "$(grep -o '<a [^>]*aria-current="page"[^>]*>[^<]*</a>' "$TP")" = '<a href="tasks.html" data-page="tasks" aria-current="page">Tasks</a>'
 assert_contains "tasks A2: title" "$(cat "$TP")" "<title>Tasks · clauderaptor stats</title>"
@@ -1610,6 +1610,11 @@ else:
             tl = props(sel); tbg = over(ev(tl["background"], env), surf)
             r = ratio(ev(tl["color"], env), tbg)
             if r < 4.5: bad.append((sel, "its background", round(r, 2)))
+        for sel in [".now-card"] + [".nc-" + c for c in ("blue", "teal", "green", "amber", "orange", "red", "pink", "violet")]:
+            nbg = over(ev(props(sel)["background"], env), surf)
+            for tt in ("--text-primary", "--text-secondary"):
+                r = ratio(ev(env[tt], env), nbg)
+                if r < 4.5: bad.append((sel, tt, round(r, 2)))
         lbg = over(ev(props("ul.q,ol.q")["background"], env), surf)
         for sel in (".when", ".why"):
             r = ratio(ev(props(sel)["color"], env), lbg)
@@ -1994,39 +1999,6 @@ echo "-- the Tasks page (request 28, part 3)"
 TD="$TMP/ts"; mkdir -p "$TD"
 # rt <name> <state dir> <tasks dir>: report.py with that task store and tasks folder; the pages go to $TD/<name>/
 rt() { mkdir -p "$TD/$1"; CLAUDERAPTOR_TASKS_STATE_DIR="$2" CLAUDERAPTOR_TASKS_DIR="$3" report --db "$FX" --out "$TD/$1/r.html"; }
-# outline <html file> <section id>: the section's stories as indented lines: "<number> <title> [<status>] <k/n done>
-# - <description>", "-- fold open|closed" for a parent's fold-out and "-- Show done (n)" for a list's done stories
-outline() { python3 -I -B -c 'import re, sys
-from html.parser import HTMLParser
-h = open(sys.argv[1]).read()
-sec = re.search(r"<section id=\"%s\"[^>]*>.*?</section>" % re.escape(sys.argv[2]), h, re.S).group(0)
-class P(HTMLParser):
-    def __init__(s):
-        super().__init__(); s.lines = []; s.depth = 0; s.stack = []; s.cap = None; s.done = None
-    def handle_starttag(s, t, a):
-        a = dict(a); c = a.get("class", "")
-        if t == "ul": s.depth += 1
-        elif t == "li" and c == "task":
-            s.stack.append({"i": len(s.lines), "d": s.depth, "num": "", "title": "", "st": "", "k": "", "desc": ""}); s.lines.append(None)
-        elif t == "details" and c == "task-subs": s.lines.append("  " * s.depth + "-- fold " + ("open" if "open" in a else "closed"))
-        elif t == "details" and c == "task-done": s.done = (len(s.lines), s.depth, "open" in a); s.lines.append(None)
-        elif t == "span" and c in ("task-num", "task-title", "task-kids"): s.cap = c
-        elif t == "span" and c.startswith("badge") and s.stack: s.cap = "task-st"
-        elif t == "p" and c == "task-desc": s.cap = "task-desc"
-        elif t == "summary" and s.done and s.lines[s.done[0]] is None: s.cap = "sd"
-    def handle_data(s, d):
-        if s.cap == "sd":
-            i, dp, o = s.done; s.lines[i] = "  " * dp + "-- " + d + (" (open)" if o else "")
-        elif s.cap and s.stack:
-            k = {"task-num": "num", "task-title": "title", "task-st": "st", "task-kids": "k", "task-desc": "desc"}[s.cap]
-            s.stack[-1][k] += d
-    def handle_endtag(s, t):
-        if t in ("span", "p", "summary"): s.cap = None
-        elif t == "ul": s.depth -= 1
-        elif t == "li" and s.stack:
-            x = s.stack.pop()
-            s.lines[x["i"]] = "  " * x["d"] + (x["num"] + " " if x["num"] else "") + x["title"] + " [" + x["st"] + "]" + (" " + x["k"] if x["k"] else "") + (" - " + x["desc"] if x["desc"] else "")
-p = P(); p.feed(sec); print("\n".join(p.lines))' "$1" "$2"; }
 # shead <html file> <section id>: whether the section starts open, and its heading's text
 shead() { python3 -I -B -c 'import html, re, sys
 h = open(sys.argv[1]).read()
@@ -2051,13 +2023,9 @@ out="$(report --db "$FX" --out "$TMP/o/tn/my-tasks.html")"; rc=$?
 assert "tasks A3: --out my-tasks.html exits 0" test "$rc" -eq 0
 assert "tasks A3: and writes all five pages" test "$(find "$TMP/o/tn" -type f -printf '%f\n' | sort | tr '\n' ' ')" = "done.html kb.html my-tasks.html queue-stats.html tasks.html "
 
-# A4: the main fixture: store epics beta, alpha; folders alpha, beta, gamma, .hidden and a file notes.md
-assert "tasks A4: sections: the store's epics in stored order, then the folders, no Task store" test "$(secids "$TP")" = "epic-beta epic-alpha epic-gamma "
-TTXT="$(text "$TP")"
-assert "tasks A4: gamma (a folder only) and alpha (no stories) say no story list yet" test "$(grep -o 'no story list yet' <<<"$TTXT" | wc -l)" -eq 2
-assert_not_contains "tasks A4: the hidden folder is not an epic" "$(cat "$TP")" 'epic-hidden'
-assert_not_contains "tasks A4: notes.md neither" "$(cat "$TP")" 'epic-notes'
-assert "tasks A4: every epic section is wide" test "$(grep -o '<section id="epic-[a-z]*" class="wide">' "$TP" | wc -l)" -eq 3
+# A4: the main fixture: epic beta (a story in progress, an idea, a done one), epic alpha (no stories): the board
+assert "tasks A4: sections: Overview, Now, Next, all wide, no Task store and no epic-* section" test "$(grep -o '<section id="[a-z-]*" class="wide">' "$TP" | tr '\n' ' ')" = '<section id="overview" class="wide"> <section id="now" class="wide"> <section id="next" class="wide"> '
+assert "tasks A4: and secids lists the same three" test "$(secids "$TP")" = "overview now next "
 
 # The "Task store" notes escape the paths they show: a path with <b> in it comes out as &lt;b&gt;, never as a tag
 mkdir -p "$TMP/tx<b>ok" "$TMP/ts<b>bad"; printf 'not a database' >"$TMP/ts<b>bad/tasks.db"
@@ -2067,9 +2035,6 @@ assert_not_contains "tasks: and no raw <b> from that path is in the page" "$E1" 
 rt esc2 "$TMP/ts<b>bad" "$TMP/tx<b>ok" >/dev/null; E2="$(cat "$TD/esc2/tasks.html")"
 assert_contains "tasks: an unreadable store's path is escaped in the Task store note" "$E2" "can't read the task store $TMP/ts&lt;b&gt;bad/tasks.db: "
 assert_not_contains "tasks: and no raw <b> from that path is in the page" "$E2" "ts<b>bad"
-rt esc3 "$TMP/ts<b>none" "$TMP/tx<b>gone" >/dev/null; E3="$(cat "$TD/esc3/tasks.html")"
-assert_contains "tasks: a missing tasks folder's path (the error) is escaped in the Task store note" "$E3" "no tasks folder at $TMP/tx&lt;b&gt;gone"
-assert_not_contains "tasks: and no raw <b> from that path is in the page" "$E3" "tx<b>gone"
 # The sqlite error in the note is escaped too: a db whose stories view reads a dropped table named <b>x
 mkdir -p "$TMP/ts-view"; python3 -I -B -c 'import sqlite3, sys
 c = sqlite3.connect(sys.argv[1])
@@ -2079,104 +2044,6 @@ rt esc4 "$TMP/ts-view" "$TMP/tx<b>ok" >/dev/null; E4="$(cat "$TD/esc4/tasks.html
 assert_contains "tasks: the sqlite error in the unreadable-store note is escaped" "$E4" "main.&lt;b&gt;x"
 assert_not_contains "tasks: and no raw <b>x from the error is in the page" "$E4" "main.<b>x"
 
-# A5-A8: counts, folding, rows and order. Stories are [number, title, description, status, sub-stories].
-TS2="$TMP/tstate2"; TX2="$TMP/tasksfx2"
-mkstore "$TS2" "$TX2" '{"epics": {
- "c1": [["1", "Alpha", "first one", "in progress", []], [null, "Bravo", "", "idea", []], [null, "Charlie", "", "done", []]],
- "c2": [[null, "Done2", "", "done", []], [null, "Idea2", "", "idea", []]],
- "c3": [[null, "Done3", "", "done", []], [null, "Dropped3", "", "dropped", []]],
- "ord": [[null, "A", "", "idea", []], [null, "B", "", "in progress", []], [null, "C", "", "done", []], [null, "D", "", "idea", []], [null, "E", "", "in progress", []], [null, "F", "", "dropped", []]],
- "nodone": [[null, "X", "", "idea", []], [null, "Y", "", "in progress", []]],
- "par": [[null, "P", "", "idea", [[null, "P1", "", "done", []], [null, "P2", "", "dropped", []]]],
-         [null, "Q", "", "idea", [[null, "Q1", "", "done", []], [null, "Q2", "", "idea", [[null, "Q3", "", "idea", []]]]]]]}}' || echo "mkstore failed"
-rt cnt "$TS2" "$TX2" >/dev/null; CP="$TD/cnt/tasks.html"
-assert "tasks A5: [in progress, idea, done]: 2 open, 1 done, the section open" test "$(shead "$CP" epic-c1)" = "open: c1 2 open · 1 done"
-assert "tasks A5: [done, idea]: 1 open, 1 done, still open" test "$(shead "$CP" epic-c2)" = "open: c2 1 open · 1 done"
-assert "tasks A5: [done, dropped]: a done badge and no counts, the section closed" test "$(shead "$CP" epic-c3)" = "closed: c3 done"
-assert "tasks A6: a row: number, title, status, description; a story without a number has none" test "$(outline "$CP" epic-c1)" = "  1 Alpha [in progress] - first one
-  Bravo [idea]
--- Show done (1)
-  Charlie [done]"
-assert_contains "tasks A6: the row's text: number, title, badge, description" "$(text "$CP")" "1 Alpha in progress first one"
-assert "tasks A7: in progress first, then the other open ones, the done ones last in a closed Show done" test "$(outline "$CP" epic-ord)" = "  B [in progress]
-  E [in progress]
-  A [idea]
-  D [idea]
--- Show done (2)
-  C [done]
-  F [dropped]"
-assert "tasks A7: a list with nothing done has no Show done" test "$(outline "$CP" epic-nodone)" = "  Y [in progress]
-  X [idea]"
-assert "tasks A8: parents: P (all sub-stories done) is done, Q open; folds closed, open sub-stories first, done ones in Show done, any depth" test "$(outline "$CP" epic-par)" = "  Q [idea] 1/2 done
-  -- fold closed
-    Q2 [idea] 0/1 done
-    -- fold closed
-      Q3 [idea]
-  -- Show done (1)
-    Q1 [done]
--- Show done (1)
-  P [idea] 2/2 done
-  -- fold closed
-  -- Show done (2)
-    P1 [done]
-    P2 [dropped]"
-assert "tasks A8: the epic's counts take P as done and Q as open" test "$(shead "$CP" epic-par)" = "open: par 1 open · 1 done"
-assert_not_contains "tasks A8: Show done is closed (no open attribute)" "$(cat "$CP")" '<details class="task-done" open'
-
-# A5b: folder-only epics are listed sorted by name, whatever order they were made in
-FS="$TMP/fstate"; FD="$TMP/ftasks"
-mkstore "$FS" "$FD" '{"epics": {}}' || echo "mkstore failed"
-mkdir -p "$FD/zeta" "$FD/alpha" "$FD/mid" "$FD/beta"
-out="$(rt fold "$FS" "$FD")"; rc=$?
-assert "tasks A5b: several folder-only epics: exit 0" test "$rc" -eq 0
-assert "tasks A5b: their sections are in name order" test "$(secids "$TD/fold/tasks.html")" = "task-store epic-alpha epic-beta epic-mid epic-zeta "
-
-# A8b: a parent's k/n counts a sub-story as done when all of its own sub-stories are done
-DS="$TMP/dstate"; DX="$TMP/dtasks"
-mkstore "$DS" "$DX" '{"epics": {"deep": [[null, "R", "", "idea", [[null, "R1", "", "idea", [[null, "R2", "", "done", []]]]]]]}}' || echo "mkstore failed"
-rt deep "$DS" "$DX" >/dev/null
-assert "tasks A8b: R's only sub-story R1 is an idea with all its sub-stories done: R shows 1/1 done, and so does R1 for R2" test "$(outline "$TD/deep/tasks.html" epic-deep)" = "-- Show done (1)
-  R [idea] 1/1 done
-  -- fold closed
-  -- Show done (1)
-    R1 [idea] 1/1 done
-    -- fold closed
-    -- Show done (1)
-      R2 [done]"
-
-# A8c: a parent whose own status is done or dropped but with an open sub-story is open (is_done judges it by its sub-stories)
-PS2="$TMP/pstate"; PX2="$TMP/ptasks"
-mkstore "$PS2" "$PX2" '{"epics": {"pd": [[null, "Z", "", "idea", []], [null, "PD", "", "done", [[null, "PS", "", "idea", []]]], [null, "PX", "", "dropped", [[null, "PY", "", "in progress", []]]], [null, "Fin", "", "done", []]]}}' || echo "mkstore failed"
-rt pd "$PS2" "$PX2" >/dev/null
-assert "tasks A8c: a done and a dropped parent with open sub-stories sit in the open list above Show done, sub-stories in their fold-outs" test "$(outline "$TD/pd/tasks.html" epic-pd)" = "  Z [idea]
-  PD [done] 0/1 done
-  -- fold closed
-    PS [idea]
-  PX [dropped] 0/1 done
-  -- fold closed
-    PY [in progress]
--- Show done (1)
-  Fin [done]"
-assert "tasks A8c: the epic counts them as open" test "$(shead "$TD/pd/tasks.html" epic-pd)" = "open: pd 3 open · 1 done"
-
-# A8d: the markup of a row: classes, the in-progress badge, no empty spans, the order inside a row, the fold's summary
-MS="$TMP/mstate"; MX="$TMP/mtasks"
-mkstore "$MS" "$MX" '{"epics": {"mk": [["7", "T", "desc here", "idea", [[null, "S", "", "idea", []]]]]}}' || echo "mkstore failed"
-rt mk "$MS" "$MX" >/dev/null; MK="$(cat "$TD/mk/tasks.html")"
-CPH="$(cat "$CP")"
-assert_contains "tasks A8d: an in-progress story's badge has the run class" "$CPH" '<span class="badge run">in progress</span>'
-assert_contains "tasks A8d: an idea's badge has no run class" "$CPH" '<span class="badge">idea</span>'
-assert_not_contains "tasks A8d: a done badge has no run class either" "$CPH" '<span class="badge run">done</span>'
-assert_contains "tasks A8d: a numbered story has its number span" "$CPH" '<span class="task-num">1</span>'
-assert "tasks A8d: a story with no number has no (empty) number span: only Alpha's in the counts page" test "$(grep -o 'class="task-num"' "$CP" | wc -l)" -eq 1
-assert_not_contains "tasks A8d: a story with no description has no empty description paragraph" "$CPH" '<p class="task-desc"></p>'
-assert_not_contains "tasks A8d: a list with nothing open has no empty <ul> (epic c3)" "$CPH" '<ul class="tasks"></ul>'
-assert_contains "tasks A8d: a row is a div.task-row inside li.task" "$CPH" '<li class="task"><div class="task-row">'
-assert_contains "tasks A8d: the epic heading's counts are in span.task-head" "$CPH" '<span class="task-head">2 open · 1 done</span>'
-assert_contains "tasks A8d: the fold-out's summary is Sub-stories" "$(cat "$TD/cnt/tasks.html")" '<summary>Sub-stories</summary>'
-assert_contains "tasks A8d: in a row, the counts, then the description, then the fold-out" "$MK" '<span class="task-kids">0/1 done</span></div><p class="task-desc">desc here</p><details class="task-subs">'
-assert_contains "tasks A8d: the Tasks link in the sidebar follows the Tasks icon (the generic page icon is the KB's)" "$(cat "$TD/mk/r.html")" '<path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg><a href="tasks.html" data-page="tasks">Tasks</a>'
-
 # A9: no store at all, and a store with no epics
 NS="$TMP/nostate"; SD1="$TMP/solo"; mkdir -p "$SD1/solo"
 out="$(rt nodb "$NS" "$SD1")"; rc=$?
@@ -2184,8 +2051,8 @@ assert "tasks A9: no tasks.db: exit 0" test "$rc" -eq 0
 assert "tasks A9: and all five pages" test "$(find "$TD/nodb" -type f -printf '%f\n' | sort | tr '\n' ' ')" = "done.html kb.html queue-stats.html r.html tasks.html "
 NT="$(text "$TD/nodb/tasks.html")"
 assert_contains "tasks A9: the note, with the db's path" "$NT" "no task store yet at $NS/tasks.db: start one with tasks.py add-epic <name>, or restore tasks.json with tasks.py import"
-assert "tasks A9: the Task store section comes first, then the folder, which has no story list yet" test "$(secids "$TD/nodb/tasks.html")" = "task-store epic-solo "
-assert_contains "tasks A9: the folder shows" "$NT" "solo no story list yet"
+assert "tasks A9: a missing store gives only the Task store section" test "$(secids "$TD/nodb/tasks.html")" = "task-store "
+assert_not_contains "tasks A9: the tasks folder is not scanned: its folder is no section and no note" "$NT" "solo"
 ES="$TMP/estate"; mkstore "$ES" "$TMP/efx" '{"epics": {}}' || echo "mkstore failed"
 out="$(rt noepics "$ES" "$SD1")"; rc=$?
 assert "tasks A9: a db with no epics: exit 0" test "$rc" -eq 0
@@ -2200,87 +2067,12 @@ out="$(rt bad1 "$BS" "$SD1")"; rc=$?
 assert "tasks A10: a text file as tasks.db: exit 0" test "$rc" -eq 0
 assert "tasks A10: all pages" test "$(find "$TD/bad1" -type f | wc -l)" -eq 5
 assert_contains "tasks A10: the note, with sqlite's reason" "$(text "$TD/bad1/tasks.html")" "can't read the task store $BS/tasks.db: file is not a database"
-assert_contains "tasks A10: the folders still show" "$(text "$TD/bad1/tasks.html")" "solo no story list yet"
+assert "tasks A10: a store of junk bytes gives only the Task store section" test "$(secids "$TD/bad1/tasks.html")" = "task-store "
 ZS="$TMP/zerostate"; mkdir -p "$ZS"; : >"$ZS/tasks.db"
 out="$(rt bad2 "$ZS" "$SD1")"; rc=$?
 assert "tasks A10: a 0-byte tasks.db: exit 0" test "$rc" -eq 0
 assert "tasks A10: all pages" test "$(find "$TD/bad2" -type f | wc -l)" -eq 5
 assert_contains "tasks A10: the note, with sqlite's reason" "$(text "$TD/bad2/tasks.html")" "can't read the task store $ZS/tasks.db: no such table: stories"
-
-# A11: the tasks folder is missing: the note, the store's epics still there, no folder-only epics
-out="$(rt nodir "$TS2" "$TMP/no-such-tasks")"; rc=$?
-assert "tasks A11: a missing tasks folder: exit 0" test "$rc" -eq 0
-assert_contains "tasks A11: the note" "$(text "$TD/nodir/tasks.html")" "no tasks folder at $TMP/no-such-tasks"
-assert "tasks A11: Task store first, then the store's epics only" test "$(secids "$TD/nodir/tasks.html")" = "task-store epic-c1 epic-c2 epic-c3 epic-ord epic-nodone epic-par "
-assert "tasks A11: with their stories" test "$(outline "$TD/nodir/tasks.html" epic-c1 | head -1)" = "  1 Alpha [in progress] - first one"
-
-# A11b: the tasks folder exists but can't be read: the note with the reason, the store's epics still there
-if [ "$(id -u)" -eq 0 ]; then
-  echo "  skip tasks A11b (root reads mode 000 dirs)"
-else
-  LD="$TMP/locked-tasks"; mkdir -p "$LD"; chmod 000 "$LD"
-  out="$(rt lockdir "$TS2" "$LD")"; rc=$?
-  chmod 700 "$LD"
-  assert "tasks A11b: an unreadable tasks folder: exit 0" test "$rc" -eq 0
-  assert_contains "tasks A11b: the note, with the reason" "$(text "$TD/lockdir/tasks.html")" "can't read the tasks folder $LD: Permission denied"
-  assert "tasks A11b: the store's epics still show" test "$(secids "$TD/lockdir/tasks.html")" = "task-store epic-c1 epic-c2 epic-c3 epic-ord epic-nodone epic-par "
-  # the folder path with markup in it goes into the note escaped
-  LB="$TMP/locked<b>tasks"; mkdir -p "$LB"; chmod 000 "$LB"
-  out="$(rt lockesc "$TS2" "$LB")"; rc=$?
-  chmod 700 "$LB"
-  LH="$(cat "$TD/lockesc/tasks.html")"
-  assert "tasks A11b: a folder name with markup: exit 0" test "$rc" -eq 0
-  assert_contains "tasks A11b: the folder name is escaped in the raw html" "$LH" "locked&lt;b&gt;tasks"
-  assert_not_contains "tasks A11b: no raw <b> from the folder name" "$LH" "locked<b>tasks"
-fi
-
-# A12: store text and folder names go in escaped
-XS="$TMP/xstate"; XD="$TMP/xtasks"
-mkstore "$XS" "$XD" '{"epics": {"<i>x\"": [[null, "<script>alert(1)</script>\"><img src=x onerror=alert(1)>", "\"><b>d</b>", "idea", []]], "plain": []}}' || echo "mkstore failed"
-mkdir -p "$XD/<u>dir"
-out="$(rt esc "$XS" "$XD")"; rc=$?
-assert "tasks A12: exit 0" test "$rc" -eq 0
-XH="$(cat "$TD/esc/tasks.html")"; XR="$(cat "$TD/esc/r.html")"
-for pg in "$XH" "$XR"; do
-  assert_not_contains "tasks A12: no raw script, img, <i> or <b> from the store" "$pg" '<script>alert(1)</script>'
-  assert_not_contains "tasks A12: no raw <img src=x" "$pg" '<img src=x'
-  assert_not_contains "tasks A12: no raw <i>x" "$pg" '<i>x'
-  assert_not_contains "tasks A12: no raw <b>d" "$pg" '<b>d</b>'
-  assert_not_contains "tasks A12: no raw <u>dir" "$pg" '<u>dir'
-done
-assert_contains "tasks A12: the title is escaped in its row" "$XH" '<span class="task-title">&lt;script&gt;alert(1)&lt;/script&gt;&quot;&gt;&lt;img src=x onerror=alert(1)&gt;</span>'
-assert_contains "tasks A12: the description is escaped" "$XH" '<p class="task-desc">&quot;&gt;&lt;b&gt;d&lt;/b&gt;</p>'
-assert_contains "tasks A12: the sidebar link on Tasks is escaped" "$XH" '<a href="#epic-i-x">&lt;i&gt;x&quot;</a>'
-assert_contains "tasks A12: and on the other pages" "$XR" '<a href="tasks.html#epic-i-x" data-page="tasks">&lt;i&gt;x&quot;</a>'
-assert_contains "tasks A12: the folder name is escaped" "$XH" '&lt;u&gt;dir'
-assert_contains "tasks A12: text() shows the strings as text" "$(text "$TD/esc/tasks.html")" '<i>x" 1 open · 0 done <script>alert(1)</script>"><img src=x onerror=alert(1)> idea "><b>d</b>'
-
-# A13: ids are unique and made of [a-z0-9-]; no link dangles
-IS="$TMP/istate"; ID="$TMP/itasks"
-mkstore "$IS" "$ID" '{"epics": {"a b": [], "a-b": [], "a_b": [], "ňň": [], "šš": []}}' || echo "mkstore failed"
-out="$(rt ids "$IS" "$ID")"; rc=$?
-assert "tasks A13: exit 0" test "$rc" -eq 0
-assert "tasks A13: a b, a-b and a_b get epic-a-b, epic-a-b-2 and epic-a-b-3; names with no letters a unique, non-empty id" test "$(secids "$TD/ids/tasks.html")" = "epic-a-b epic-a-b-2 epic-a-b-3 epic-untitled epic-untitled-2 "
-assert "tasks A13: every section id matches [a-z0-9-]+" test -z "$(secids "$TD/ids/tasks.html" | tr ' ' '\n' | grep . | grep -vE '^[a-z0-9-]+$')"
-for f in "$TD/ids/tasks.html" "$TD/ids/r.html" "$TD/ids/queue-stats.html" "$TD/esc/tasks.html" "$TD/esc/r.html"; do
-  b="$(basename "$f")"; t="$(dirname "$f")/tasks.html"
-  assert "tasks A13: ids are unique ($b, $(basename "$(dirname "$f")"))" test -z "$(grep -o ' id="[^"]*"' "$f" | sort | uniq -d)"
-  while read -r id; do
-    assert "tasks A13: #$id is a section here ($b)" test "$(grep -o "<[a-z]* id=\"$id\"" "$f")" = "<section id=\"$id\""
-  done < <(grep -o 'href="#[a-z0-9-]*"' "$f" | sed -E 's/href="#//; s/"//')
-  while read -r id; do
-    assert "tasks A13: tasks.html#$id is a section of tasks.html ($b)" test "$(grep -o "<[a-z]* id=\"$id\"" "$t")" = "<section id=\"$id\""
-  done < <(grep -o 'href="tasks.html#[a-z0-9-]*"' "$f" | sed -E 's/href="tasks.html#//; s/"//')
-done
-assert "tasks A13: the other pages link to the 5 epics of the ids store" test "$(grep -o 'href="tasks.html#epic-[a-z0-9-]*"' "$TD/ids/r.html" | wc -l)" -eq 5
-
-# A14: served_page points the Tasks links at the server and keeps #epic-… on the Tasks page
-SQ="$(served "$TD/ids/r.html")"; ST="$(served "$TD/ids/tasks.html")"
-assert_contains "tasks A14: on Queue now, an epic link: /tasks.html?t=<token>#epic-…" "$SQ" "<a href=\"/tasks.html?t=$K#epic-a-b-2\" data-page=\"tasks\">a-b</a>"
-assert_contains "tasks A14: the Tasks link" "$SQ" "<a href=\"/tasks.html?t=$K\" data-page=\"tasks\">Tasks</a>"
-assert_contains "tasks A14: on the Tasks page, #epic-… stays" "$ST" '<a href="#epic-a-b-2">a-b</a>'
-assert_contains "tasks A14: and its own link goes to the server" "$ST" "<a href=\"/tasks.html?t=$K\" data-page=\"tasks\" aria-current=\"page\">Tasks</a>"
-assert_not_contains "tasks A14: no tasks.html left relative" "$SQ" 'href="tasks.html'
 
 # A17: the colours of CSS are the ones from before the Tasks page, and the 16 theme label colours of the Done page
 assert "tasks A17: the # colour literals of CSS are the same set as before" test "$(py 'import re
@@ -2520,6 +2312,172 @@ assert_contains "done A10: on load the controls are shown, then it filters (a re
     filter();
   }'
 assert "done A10: the stored value never goes into a selector: the script's only selectors are literals" test "$(grep -o 'querySelector[A-Za-z]*([^)]*)' <<<"$SERVED" | tr '\n' ' ')" = 'querySelectorAll("section > details") querySelectorAll("nav details[data-nav]") querySelectorAll("main [data-repo]") '
+
+echo "-- the Tasks board (request 36, part 3)"
+# bitems <tasks.html> <section id>: one line per card or item of the section: "<class> | <data-repo> | <visible text>"
+bitems() { python3 -I -B -c 'import html, re, sys
+h = open(sys.argv[1]).read()
+sec = re.search(r"<section id=\"%s\".*?</section>" % sys.argv[2], h, re.S).group(0)
+for cls, repo, body in re.findall(r"<li class=\"((?:now-card|next-item)[^\"]*)\" data-repo=\"([^\"]*)\">(.*?)</li>", sec, re.S):
+    print("%s | %s | %s" % (cls, html.unescape(repo), html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body))).strip()))' "$1" "$2"; }
+# blegend <tasks.html>: one line per legend item: "<data-repo> | <text> | <dot colour or grey>"
+blegend() { python3 -I -B -c 'import html, re, sys
+h = open(sys.argv[1]).read()
+for repo, dot, txt in re.findall(r"<li class=\"legend-item\" data-repo=\"([^\"]*)\"><span class=\"legend-dot\"( style=\"[^\"]*\")?></span>([^<]*)</li>", h):
+    print("%s | %s | %s" % (html.unescape(repo), html.unescape(txt), (re.search(r"--theme-([a-z]+)", dot).group(1) if dot else "grey")))' "$1"; }
+# bstore <name> <json>: a made-up version-2 store (see mkstore2), the pages in $TD/<name>/; BP is its Tasks page
+bstore() { mkstore2 "$TMP/bs-$1" "$TMP/bt-$1" "$2" || echo "mkstore2 failed"; rt "$1" "$TMP/bs-$1" "$TMP/bt-$1" >/dev/null; BP="$TD/$1/tasks.html"; }
+bstore bd '{"epics": [
+ {"name": "gamma", "repo": "zed", "stories": [["1", "Zed idea", "", "idea"]]},
+ {"name": "alpha", "repo": "app", "stories": [
+  ["1", "Going two parts", "", "in progress", [["1a", "First part", "", "idea"], [null, "Second part", "", "in progress"]], "Quality"],
+  ["2", "Going mid", "", "in progress", [[null, "M1", "", "done"], ["2b", "M2", "", "idea"], [null, "M3", "", "done"]], "Speed"],
+  ["3", "Going all done", "", "in progress", [[null, "F1", "", "done"], [null, "F2", "", "dropped"], [null, "F3", "", "done"]], "Quality"],
+  ["4", "Going no parts", "", "in progress", [], "Quality"],
+  ["5", "Going dropped parts", "", "in progress", [[null, "D1", "", "dropped"]], "Quality"],
+  ["6", "Going nested", "", "in progress", [[null, "N1", "", "in progress", [[null, "N1a", "", "done"]]]], "Quality"],
+  ["7", "Idea with parts", "", "idea", [[null, "I1", "", "done"], [null, "I2", "", "idea"]], "Speed"],
+  ["8", "Done story", "", "done", [], "Gone"],
+  ["9", "Dropped story", "", "dropped", [], "Gone"],
+  ["10", "Idea no parts", "", "idea"]]},
+ {"name": "beta", "repo": null, "stories": [
+  ["1", "Beta going", "", "in progress", [], "Q"],
+  [null, "Beta no theme", "", "in progress"],
+  [null, "Beta nocolour", "", "in progress", [], "Nocol"],
+  [null, "Beta black", "", "in progress", [], "Blk"],
+  [null, "Beta idea", "", "idea", [], "Q"]]}],
+ "colours": [["app", "Quality", "teal"], ["app", "Speed", "green"], ["app", "Gone", "red"], [null, "Q", "violet"], [null, "Nocol", "pink"], [null, "Blk", "pink"]]}'
+sql "$TMP/bs-bd/tasks.db" "DELETE FROM theme_colours WHERE theme = 'Nocol'; UPDATE theme_colours SET colour = 'black' WHERE theme = 'Blk'"
+rt bd "$TMP/bs-bd" "$TMP/bt-bd" >/dev/null
+# bsec <tasks.html> <section id>: that section's html
+bsec() { python3 -I -B -c 'import re, sys
+print(re.search(r"<section id=\"%s\".*?</section>" % sys.argv[2], open(sys.argv[1]).read(), re.S).group(0))' "$1" "$2"; }
+# btitles <tasks.html> <section id>: the titles of the section's cards or items, in order, "|"-separated
+btitles() { bsec "$1" "$2" | grep -o '<span class="task-title">[^<]*' | sed 's/.*>//' | tr '\n' '|'; }
+BD="$(cat "$BP")"
+# A1: the sections
+assert "tasks A1: the generated Tasks page has the sections overview now next" test "$(secids "$BP")" = "overview now next "
+assert "tasks A1: all wide, no epic-* section" test "$(grep -o '<section id="[a-z-]*" class="wide">' "$BP" | tr '\n' ' ')" = '<section id="overview" class="wide"> <section id="now" class="wide"> <section id="next" class="wide"> '
+assert "tasks A1: the sidebar of the Tasks page: #overview #now #next" test "$(navpairs "$BP" | grep -E '^#(overview|now|next)\|' | tr '\n' ' ')" = '#overview|Overview #now|Now #next|Next '
+assert "tasks A1: and on Queue now: tasks.html#overview, #now, #next" test "$(navpairs "$TD/bd/r.html" | grep '^tasks.html#' | tr '\n' ' ')" = 'tasks.html#overview|Overview tasks.html#now|Now tasks.html#next|Next '
+# A2: one card per top-level in-progress story, across epics, in stored order
+assert "tasks A2: the cards' titles: alpha's six in stored order, then beta's four; the epics in stored order" test "$(btitles "$BP" now)" = 'Going two parts|Going mid|Going all done|Going no parts|Going dropped parts|Going nested|Beta going|Beta no theme|Beta nocolour|Beta black|'
+for gone in 'Zed idea' 'Idea with parts' 'Done story' 'Dropped story' 'Second part' 'M1' 'Beta idea'; do
+  assert_not_contains "tasks A2: no card for $gone (an idea, a done or dropped story, or a part)" "$(bsec "$BP" now)" "$gone"
+done
+# A3: label, number, title and tint follow the theme's colour
+assert "tasks A3: a themed story: its colour's class, its label, number and title" test "$(bitems "$BP" now | grep ' Going mid ')" = 'now-card nc-green | app | app · Speed 2 Going mid alpha 2/3 parts · next: 2b M2'
+assert_contains "tasks A3: the card's html: class, data-repo, then the label, number and title" "$BD" '<li class="now-card nc-green" data-repo="app"><div class="task-row"><span class="theme-label tc-green">app · Speed</span><span class="task-num">2</span><span class="task-title">Going mid</span>'
+assert "tasks A3: no theme: a neutral card and the grey label" test "$(bitems "$BP" now | grep 'Beta no theme')" = 'now-card | (no repo) | no repo · no theme Beta no theme beta'
+assert "tasks A3: a theme with no colour row: neutral, grey label" test "$(bitems "$BP" now | grep 'Beta nocolour')" = 'now-card | (no repo) | no repo · Nocol Beta nocolour beta'
+assert "tasks A3: a theme whose colour is unknown (black): neutral, grey label" test "$(bitems "$BP" now | grep 'Beta black')" = 'now-card | (no repo) | no repo · Blk Beta black beta'
+assert "tasks A3: no card or label has a class for the black colour" test "$(grep -c 'nc-black\|tc-black' "$BP")" -eq 0
+assert "tasks A3: the cards' classes follow their colours: the neutral ones have none" test "$(grep -o '<li class="now-card[^"]*"' "$BP" | tr '\n' ' ')" = '<li class="now-card nc-teal" <li class="now-card nc-green" <li class="now-card nc-teal" <li class="now-card nc-teal" <li class="now-card nc-teal" <li class="now-card nc-teal" <li class="now-card nc-violet" <li class="now-card" <li class="now-card" <li class="now-card" '
+# A4: the progress line at each boundary
+assert_contains "tasks A4: no parts: the card ends after its row, no bar and no parts text" "$BD" '<span class="task-num">4</span><span class="task-title">Going no parts</span><span class="card-epic">alpha</span></div></li>'
+assert_contains "tasks A4: only dropped parts: the same" "$BD" '<span class="task-num">5</span><span class="task-title">Going dropped parts</span><span class="card-epic">alpha</span></div></li>'
+assert_contains "tasks A4: [idea, in progress]: 0 of 2, next is the first part, with its number" "$BD" '<progress value="0" max="2"></progress><span class="nc-parts">0/2 parts · next: 1a First part</span>'
+assert_contains "tasks A4: [done, idea, done]: 2 of 3, next is the second part" "$BD" '<progress value="2" max="3"></progress><span class="nc-parts">2/3 parts · next: 2b M2</span>'
+assert_contains "tasks A4: [done, dropped, done]: 2 of 2, all done, no next" "$BD" '<progress value="2" max="2"></progress><span class="nc-parts">2/2 parts · all done</span>'
+assert_not_contains "tasks A4: and no next on it" "$(bitems "$BP" now | grep 'Going all done')" 'next'
+assert_contains "tasks A4: a part in progress whose own sub-parts are all done counts as not done" "$BD" '<progress value="0" max="1"></progress><span class="nc-parts">0/1 parts · next: N1</span>'
+assert "tasks A4: a part with no number: next shows its title alone (no stray space)" test "$(grep -c 'next: N1<' "$BP")" -eq 1
+assert "tasks A4: one bar per card with parts: 4" test "$(grep -o '<progress' "$BP" | wc -l)" -eq 4
+# A5: Next lists the top-level ideas in stored order
+assert "tasks A5: the ideas' labels, numbers and titles, in stored order, one with a/b parts" test "$(bitems "$BP" next)" = 'next-item | zed | zed · no theme 1 Zed idea gamma
+next-item | app | app · Speed 7 Idea with parts alpha 1/2 parts
+next-item | app | app · no theme 10 Idea no parts alpha
+next-item | (no repo) | no repo · Q Beta idea beta'
+assert_contains "tasks A5: the item's html: the row, then a/b parts" "$BD" '<span class="task-title">Idea with parts</span><span class="card-epic">alpha</span><span class="task-kids">1/2 parts</span></div></li>'
+# A6: the epic name shows once two epics have stories
+assert_contains "tasks A6: three epics with stories: a card shows its epic" "$BD" '<span class="task-title">Beta going</span><span class="card-epic">beta</span>'
+bstore ep1 '{"epics": [{"name": "solo", "repo": "app", "stories": [["1", "Only going", "", "in progress", [], "Quality"], ["2", "Only idea", "", "idea"]]}, {"name": "empty", "repo": "app", "stories": []}], "colours": [["app", "Quality", "teal"]]}'
+assert_not_contains "tasks A6: one epic with stories and an empty epic: no epic name on the cards" "$(bsec "$BP" now)" 'card-epic'
+assert_not_contains "tasks A6: nor on the items" "$(bsec "$BP" next)" 'card-epic'
+assert "tasks A6: and its card and item read without it" test "$(bitems "$BP" now; bitems "$BP" next)" = 'now-card nc-teal | app | app · Quality 1 Only going
+next-item | app | app · no theme 2 Only idea'
+bstore ep2 '{"epics": [{"name": "one", "repo": "app", "stories": [["1", "First going", "", "in progress"]]}, {"name": "two", "repo": "app", "stories": [["1", "Second idea", "", "idea"]]}]}'
+assert "tasks A6: two epics with stories: each card and item shows its epic, even in one repo" test "$(bitems "$BP" now; bitems "$BP" next)" = 'now-card | app | app · no theme 1 First going one
+next-item | app | app · no theme 1 Second idea two'
+# A7: the legend
+assert "tasks A7: one item per (repo, theme) of the Now and Next stories, by theme then repo, no theme last; Gone (done only) is absent" test "$(blegend "$TD/bd/tasks.html")" = '(no repo) | no repo · Blk | grey
+(no repo) | no repo · Nocol | grey
+(no repo) | no repo · Q | violet
+app | app · Quality | teal
+app | app · Speed | green
+(no repo) | no repo · no theme | grey
+app | app · no theme | grey
+zed | zed · no theme | grey'
+bstore lg1 '{"epics": [{"name": "a", "repo": "app", "stories": [["1", "S1", "", "in progress", [], "Speed"], ["2", "S2", "", "idea", [], "Quality"], ["3", "S3", "", "idea"], ["4", "S4", "", "done", [], "Old"]]}, {"name": "b", "repo": "app", "stories": [["1", "S5", "", "in progress", [], "Quality"]]}], "colours": [["app", "Quality", "teal"], ["app", "Speed", "amber"], ["app", "Old", "red"]]}'
+assert "tasks A7: one repo: the theme alone, each pair once" test "$(blegend "$BP")" = 'app | Quality | teal
+app | Speed | amber
+app | no theme | grey'
+bstore lg2 '{"epics": [{"name": "a", "repo": null, "stories": [["1", "S1", "", "in progress", [], "Q"]]}], "colours": [[null, "Q", "violet"]]}'
+assert "tasks A7: no repo is a repo group of its own: one group, the theme alone, its data-repo is (no repo)" test "$(blegend "$BP")" = '(no repo) | Q | violet'
+bstore lg3 '{"epics": [{"name": "a", "repo": null, "stories": [["1", "S1", "", "in progress", [], "Q"]]}, {"name": "b", "repo": "app", "stories": [["1", "S2", "", "idea", [], "Q"]]}], "colours": [[null, "Q", "violet"], ["app", "Q", "teal"]]}'
+assert "tasks A7: no repo and one repo: two groups, so repo · theme" test "$(blegend "$BP")" = '(no repo) | no repo · Q | violet
+app | app · Q | teal'
+# A8: the board is filterable by the served script
+assert "tasks A8: every card, item and legend item has a data-repo" test "$(grep -o '<li class="\(now-card\|next-item\|legend-item\)[^"]*"' "$TD/bd/tasks.html" | wc -l)" -eq "$(grep -o '<li class="\(now-card\|next-item\|legend-item\)[^"]*" data-repo="[^"]*"' "$TD/bd/tasks.html" | wc -l)"
+assert "tasks A8: the repo select: the same options as the Done page's" test "$(dopts "$TD/bd/tasks.html")" = "$(dopts "$TD/bd/done.html")"
+assert "tasks A8: which are All repos, the epics' repos sorted, then no repo" test "$(dopts "$TD/bd/tasks.html")" = 'All repos|app|zed|no repo / |app|zed|(no repo)'
+assert_contains "tasks A8: the none line is in the Overview, hidden" "$(bsec "$TD/bd/tasks.html" overview)" '<p id="filter-none" hidden>Nothing matches these filters.</p>'
+assert_contains "tasks A8: the legend comes before the filter in the Overview" "$(bsec "$TD/bd/tasks.html" overview | grep -o '<ul class="theme-legend">\|<label class="repo-filter"' | tr '\n' ' ')" '<ul class="theme-legend"> <label class="repo-filter"'
+SERVED_T="$(served "$TD/bd/tasks.html")"
+assert_contains "tasks A8: the served Tasks page has the filter's script" "$SERVED_T" 'document.querySelectorAll("main [data-repo]")'
+# A9: empty states
+bstore em1 '{"epics": [{"name": "a", "repo": "app", "stories": [["1", "Only idea", "", "idea"]]}]}'
+assert_contains "tasks A9: only ideas: Now says nothing in progress" "$(bsec "$BP" now)" '<p class="empty">Nothing in progress.</p>'
+assert "tasks A9: and the sections are still overview now next" test "$(secids "$BP")" = "overview now next "
+assert_not_contains "tasks A9: Next has no empty line then" "$(bsec "$BP" next)" 'No ideas yet.'
+bstore em2 '{"epics": [{"name": "a", "repo": "app", "stories": [["1", "Only going", "", "in progress"]]}]}'
+assert_contains "tasks A9: only in-progress stories: Next says no ideas yet" "$(bsec "$BP" next)" '<p class="empty">No ideas yet.</p>'
+assert_not_contains "tasks A9: and Now has no empty line" "$(bsec "$BP" now)" 'Nothing in progress.'
+assert "tasks A9: one in-progress story is enough for the Overview" test "$(secids "$BP")" = "overview now next "
+bstore em3 '{"epics": [{"name": "a", "repo": "app", "stories": [["1", "Fin", "", "done"], ["2", "Out", "", "dropped"], [null, "Part going", "", "done", [[null, "x", "", "in progress"]]]]}]}'
+assert "tasks A9: all done or dropped: Now and Next only, no Overview" test "$(secids "$BP")" = "now next "
+assert_contains "tasks A9: both empty lines show" "$(cat "$BP")" '<p class="empty">Nothing in progress.</p>'
+assert_contains "tasks A9: and the other" "$(cat "$BP")" '<p class="empty">No ideas yet.</p>'
+assert_not_contains "tasks A9: and there is no repo filter" "$(cat "$BP")" 'id="repo-filter"'
+bstore em4 '{"epics": [{"name": "a", "repo": "app", "stories": []}]}'
+assert "tasks A9: an epic with no stories at all: the same, no Overview" test "$(secids "$BP")" = "now next "
+# A10: store notes, with the paths escaped
+mkdir -p "$TMP/ts<b>&amp;junk2"; printf 'not a database' >"$TMP/ts<b>&amp;junk2/tasks.db"
+rt esc5 "$TMP/ts<b>&amp;junk2" "$TMP/bt-em1" >/dev/null; E5="$(cat "$TD/esc5/tasks.html")"
+assert_contains "tasks A10: an unreadable store's path with <b> and &amp; is escaped in its note" "$E5" "can't read the task store $TMP/ts&lt;b&gt;&amp;amp;junk2/tasks.db: file is not a database"
+assert_not_contains "tasks A10: and no raw <b> from it" "$E5" 'ts<b>'
+rt esc6 "$TMP/ts<b>&amp;none2" "$TMP/bt-em1" >/dev/null; E6="$(cat "$TD/esc6/tasks.html")"
+assert_contains "tasks A10: a missing store's path likewise" "$E6" "no task store yet at $TMP/ts&lt;b&gt;&amp;amp;none2/tasks.db: start one with"
+assert_not_contains "tasks A10: and no raw <b> from it" "$E6" 'ts<b>'
+assert "tasks A10: each of those pages has only the Task store section" test "$(secids "$TD/esc5/tasks.html")$(secids "$TD/esc6/tasks.html")" = "task-store task-store "
+# A11: every store string is escaped: title, number, theme, repo, epic name and the next part's title
+bstore xs '{"epics": [
+ {"name": "<e>\"&", "repo": "app", "stories": [["1", "<b>x</b>&", "", "in progress", [[null, "<u>p</u>&", "", "idea"]], "<i>"], [null, "Idea", "", "idea"]]},
+ {"name": "plain", "repo": "app", "stories": [["2", "Other", "", "in progress", [], "<i>"]]}], "colours": [["app", "<i>", "blue"]]}'
+sql "$TMP/bs-xs/tasks.db" "UPDATE epics SET repo = '<r>&' WHERE name = 'plain'; UPDATE stories SET number = '<n>\"><img src=x onerror=1>' WHERE title = '<b>x</b>&'; UPDATE stories SET number = '<p>&' WHERE title = '<u>p</u>&'"
+rt xs "$TMP/bs-xs" "$TMP/bt-xs" >/dev/null; XB="$(cat "$BP")"
+for want in '<span class="task-title">&lt;b&gt;x&lt;/b&gt;&amp;</span>' '<span class="task-num">&lt;n&gt;&quot;&gt;&lt;img src=x onerror=1&gt;</span>' 'tc-blue">app · &lt;i&gt;</span>' \
+  '<span class="card-epic">&lt;e&gt;&quot;&amp;</span>' 'next: &lt;p&gt;&amp; &lt;u&gt;p&lt;/u&gt;&amp;</span>' '&lt;r&gt;&amp; · &lt;i&gt;</li>' 'data-repo="&lt;r&gt;&amp;"' '<option value="&lt;r&gt;&amp;">&lt;r&gt;&amp;</option>' \
+  'app · &lt;i&gt;</li>'; do
+  assert_contains "tasks A11: escaped in the html: $want" "$XB" "$want"
+done
+for raw in '<b>x' '<img src=x' '<i>' '<e>' '<r>' '<u>p' '<n>' '<p>&'; do
+  assert_not_contains "tasks A11: no raw $raw" "$XB" "$raw"
+done
+assert_contains "tasks A11: the original text shows as text" "$(text "$BP")" '<b>x</b>& <e>"&'
+# A12: card tints keep the contrast of the text
+assert_contains "tasks A12: the eight .nc-<colour> rules have only a background" "$(py 'import re
+print(" ".join(re.findall(r"^\.nc-[a-z]+\{background:color-mix\(in srgb,var\(--theme-[a-z]+\) \d+%,var\(--surface-1\)\)\}$", r.CSS, re.M)).count("nc-"))')" 8
+BADNC="$(css_check contrast "$(sed -E '/^\.nc-green\{/ s/14%/60%/' <<<"$CSSX")")"
+assert_contains "tasks A12: the checker names .nc-green when its tint is 60% (Default light)" "$BADNC" "Default light contrast: [('.nc-green'"
+# A14: the docs
+README_T="$(cat "$ROOT/apps/stats/README.md")"
+for want in '"Overview"' '"Now"' '"Next"' 'Nothing in progress.' 'No ideas yet.' 'a/b parts'; do
+  assert_contains "tasks A14: the README names $want" "$README_T" "$want"
+done
+assert_not_contains "tasks A14: and not Show done" "$README_T" 'Show done'
+assert_not_contains "tasks A14: nor one link per epic" "$README_T" 'one link per epic'
+assert_contains "tasks A14: the docstring has the Tasks board line" "$(py 'print(r.__doc__)')" "The Tasks board (p_tasks) shows the in-progress top-level stories"
 
 echo "-- no bytecode in the checkout"
 assert "no __pycache__ in scripts/" test -z "$(find "$ROOT/scripts" -name __pycache__)"

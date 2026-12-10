@@ -18,6 +18,9 @@ right Last ingested, the Theme picker and Refresh) and, on the left, the same si
 (722px). Default (light or dark, by the system) and Iris (from skydeck; dark only) colour themes; the served page's
 script keeps the theme (in a cookie, across raptor-stats runs) and remembers collapsed sections and folded sidebar
 entries across Refresh.
+The Tasks board (p_tasks) shows the in-progress top-level stories of the task store as cards under Now, tinted by
+their theme's colour with a bar of their parts done, and the ideas as lines under Next, over an Overview section
+with the theme legend and the repo filter (the served page's script filters its `main [data-repo]` elements).
 The Done page (p_done) lists the done and dropped top-level stories of the task store, newest status change first,
 each with its description, its parts and its files; the served page's script filters it by status and by repo (the
 repo choice is kept in sessionStorage, like the collapsed sections), and acts on any `main [data-repo]` element.
@@ -1161,14 +1164,12 @@ color:var(--warn)}
 @media (prefers-reduced-motion:reduce){.dot{animation:none}}
 .decide{display:inline-block;padding:0 9px;border:1px solid color-mix(in srgb,var(--series-2) 40%,transparent);border-radius:999px;
 background:color-mix(in srgb,var(--series-2) 12%,var(--surface-1));color:var(--warn);font-size:12px;font-weight:500;line-height:20px}
-.task-head{display:flex;align-items:center;gap:8px;margin-left:auto}
 .tasks{list-style:none;margin:0;padding:0}.tasks .tasks{margin:6px 0 0 18px}
 .task{padding:8px 0;border-bottom:1px solid var(--grid);overflow-wrap:anywhere}.task:last-child{border-bottom:0}
 .task-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
 .task-num{font-size:12px;font-variant-numeric:tabular-nums;color:var(--text-secondary)}
 .task-title{font-weight:600;color:var(--text-primary)}
 .task-kids{font-size:12px;color:var(--text-secondary)}
-.task-desc{margin:4px 0 0;font-size:13px;color:var(--text-secondary)}
 .theme-label{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:12px;
 font-weight:500;white-space:nowrap;color:var(--text-secondary);background:var(--tint)}
 .tc-blue{color:var(--theme-blue);background:color-mix(in srgb,var(--theme-blue) 14%,var(--surface-1))}
@@ -1179,6 +1180,28 @@ font-weight:500;white-space:nowrap;color:var(--text-secondary);background:var(--
 .tc-red{color:var(--theme-red);background:color-mix(in srgb,var(--theme-red) 14%,var(--surface-1))}
 .tc-pink{color:var(--theme-pink);background:color-mix(in srgb,var(--theme-pink) 14%,var(--surface-1))}
 .tc-violet{color:var(--theme-violet);background:color-mix(in srgb,var(--theme-violet) 14%,var(--surface-1))}
+.nc-blue{background:color-mix(in srgb,var(--theme-blue) 14%,var(--surface-1))}
+.nc-teal{background:color-mix(in srgb,var(--theme-teal) 14%,var(--surface-1))}
+.nc-green{background:color-mix(in srgb,var(--theme-green) 14%,var(--surface-1))}
+.nc-amber{background:color-mix(in srgb,var(--theme-amber) 14%,var(--surface-1))}
+.nc-orange{background:color-mix(in srgb,var(--theme-orange) 14%,var(--surface-1))}
+.nc-red{background:color-mix(in srgb,var(--theme-red) 14%,var(--surface-1))}
+.nc-pink{background:color-mix(in srgb,var(--theme-pink) 14%,var(--surface-1))}
+.nc-violet{background:color-mix(in srgb,var(--theme-violet) 14%,var(--surface-1))}
+.board-now,.board-next{list-style:none;margin:0;padding:0}
+.board-now{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:12px}
+.now-card{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--border);border-radius:10px;
+background:var(--surface-1);box-shadow:var(--shadow);overflow-wrap:anywhere}
+.now-card[hidden],.next-item[hidden],.legend-item[hidden]{display:none}
+.nc-progress{display:flex;flex-direction:column;gap:4px}
+.nc-progress progress{width:100%;height:6px;accent-color:var(--text-secondary)}
+.nc-parts{font-size:12px;color:var(--text-secondary)}
+.board-next{border:1px solid var(--border);border-radius:8px;background:var(--surface-1)}
+.next-item{padding:8px 12px;border-bottom:1px solid var(--grid);overflow-wrap:anywhere}.next-item:last-child{border-bottom:0}
+.card-epic{font-size:12px;color:var(--text-secondary)}
+.theme-legend{display:flex;flex-wrap:wrap;gap:6px 16px;list-style:none;margin:0 0 12px;padding:0}
+.legend-item{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary)}
+.legend-dot{width:10px;height:10px;border-radius:50%;background:var(--muted)}
 .done-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0 0 12px}
 #status-filter{display:inline-flex;gap:4px}#status-filter[hidden]{display:none}
 #status-filter button{box-sizing:border-box;height:32px;padding:0 12px;border:1px solid var(--border);border-radius:8px;
@@ -1301,81 +1324,98 @@ def p_kb(db, dbpath, kb_dir=None):
                        "".join(kb_article(a) for a in articles)), "kb")]
 
 
-def task_list(stories):
-    """A list of stories: in progress first, then the other open ones (stored order), the done ones last in a closed
-    <details>. "" for no stories."""
-    open_ = [s for s in stories if not tasks.is_done(s)]
-    ordered = ([s for s in open_ if s["status"] == "in progress"] + [s for s in open_ if s["status"] != "in progress"])
-    done = [s for s in stories if tasks.is_done(s)]
-    out = '<ul class="tasks">%s</ul>' % "".join(task_item(s) for s in ordered) if ordered else ""
-    if done:
-        out += ('<details class="task-done"><summary>Show done (%d)</summary><ul class="tasks">%s</ul></details>'
-                % (len(done), "".join(task_item(s) for s in done)))
-    return out
+def part_progress(story):
+    """(a, b, next_part) of a story's direct parts that are not dropped: b of them, a with status done, and the first
+    that isn't done (stored order), None when all are done or there are none."""
+    parts = [p for p in story.get("stories") or [] if p["status"] != "dropped"]
+    nxt = next((p for p in parts if p["status"] != "done"), None)
+    return sum(p["status"] == "done" for p in parts), len(parts), nxt
 
 
-def task_item(st):
-    subs = st.get("stories") or []
-    bits = ['<span class="task-num">%s</span>' % e(st["number"]) if st.get("number") else "",
-            '<span class="task-title">%s</span>' % e(st["title"]),
-            '<span class="badge%s">%s</span>' % (" run" if st["status"] == "in progress" else "", e(st["status"]))]
-    if subs:
-        bits.append('<span class="task-kids">%d/%d done</span>' % (sum(tasks.is_done(x) for x in subs), len(subs)))
-    desc = '<p class="task-desc">%s</p>' % e(st["description"]) if st.get("description") else ""
-    fold = '<details class="task-subs"><summary>Sub-stories</summary>%s</details>' % task_list(subs) if subs else ""
-    return '<li class="task"><div class="task-row">%s</div>%s%s</li>' % ("".join(bits), desc, fold)
+NO_REPO = "(no repo)"  # data-repo and the repo filter's value for an epic with no repo; REPO_RE never allows it
 
 
-def epic_section(epic, tasks_dir, sid):
-    """One epic of the task store ({"name", "stories"}; stories [] for a folder only) as a wide section."""
-    stories = epic["stories"]
-    if not stories:
-        return section(epic["name"], '<p class="empty">no story list yet</p>', sid, wide=True)
-    n_done = sum(tasks.is_done(s) for s in stories)
-    all_done = n_done == len(stories)
-    head = ('<span class="badge">done</span>' if all_done else
-            '<span class="task-head">%d open · %d done</span>' % (len(stories) - n_done, n_done))
-    return section(epic["name"], task_list(stories), sid, wide=True, closed=all_done, head=head)
+def board_head(st, repo, colours, epic):
+    """The label, number and title of a board story, then the epic's name when `epic` is set (several epics)."""
+    return "".join((theme_label(repo, st.get("theme"), colours),
+                    '<span class="task-num">%s</span>' % e(st["number"]) if st.get("number") else "",
+                    '<span class="task-title">%s</span>' % e(st["title"]),
+                    '<span class="card-epic">%s</span>' % e(epic) if epic is not None else ""))
+
+
+def now_card(st, repo, colours, epic=None):
+    """The card of an in-progress top-level story of an epic with that repo: tinted by its theme's colour, with the
+    progress of its parts when it has any."""
+    c = colours.get((repo, st.get("theme"))) if st.get("theme") is not None else None
+    a, b, nxt = part_progress(st)
+    prog = ""
+    if b:
+        prog = ('<div class="nc-progress"><progress value="%d" max="%d"></progress><span class="nc-parts">%s</span></div>'
+                % (a, b, "%d/%d parts · all done" % (a, b) if nxt is None else
+                   "%d/%d parts · next: %s" % (a, b, " ".join(x for x in (e(nxt.get("number") or ""), e(nxt["title"])) if x))))
+    return ('<li class="now-card%s" data-repo="%s"><div class="task-row">%s</div>%s</li>'
+            % (" nc-" + c if c in tasks.THEME_COLOURS else "", e(NO_REPO if repo is None else repo),
+               board_head(st, repo, colours, epic), prog))
+
+
+def next_item(st, repo, colours, epic=None):
+    """The line of an idea (top-level story) of an epic with that repo, with a/b parts when it has parts."""
+    a, b, _ = part_progress(st)
+    return ('<li class="next-item" data-repo="%s"><div class="task-row">%s%s</div></li>'
+            % (e(NO_REPO if repo is None else repo), board_head(st, repo, colours, epic),
+               '<span class="task-kids">%d/%d parts</span>' % (a, b) if b else ""))
+
+
+def theme_legend(board, colours):
+    """The legend of the (repo, theme) pairs of the board stories ([(repo, story)]): sorted by theme, then repo, the "no
+    theme" ones last. "repo · theme" when the themes come from two or more repo groups, else the theme alone."""
+    themed = sorted({(repo, st["theme"]) for repo, st in board if st.get("theme") is not None},
+                    key=lambda p: (p[1], p[0] is not None, p[0] or ""))
+    bare = sorted({repo for repo, st in board if st.get("theme") is None}, key=lambda r: (r is not None, r or ""))
+    prefixed = len({r for r, _ in themed}) >= 2
+    items = []
+    for repo, theme in themed + [(r, None) for r in bare]:
+        c = colours.get((repo, theme)) if theme is not None else None
+        text = ("no theme" if theme is None else e(theme))
+        if prefixed:
+            text = "%s · %s" % ("no repo" if repo is None else e(repo), text)
+        items.append('<li class="legend-item" data-repo="%s"><span class="legend-dot"%s></span>%s</li>'
+                     % (e(NO_REPO if repo is None else repo),
+                        ' style="background:var(--theme-%s)"' % c if c in tasks.THEME_COLOURS else "", text))
+    return '<ul class="theme-legend">%s</ul>' % "".join(items)
 
 
 def p_tasks(db, dbpath):
-    notes, epics = [], []
+    """The Tasks board: the in-progress top-level stories as cards (Now) and the ideas as lines (Next), by theme.
+    Never fails: a missing or unreadable store, or one with no epics, gives only the Task store note."""
+    notes, epics, colours = [], [], {}
     store = tasks.default_db()
     if not os.path.exists(store):
         notes.append("no task store yet at %s: start one with tasks.py add-epic &lt;name&gt;, or restore tasks.json "
                      "with tasks.py import" % e(store))
     else:
         try:
-            epics = tasks.load(store)
+            epics, colours = tasks.load(store), tasks.load_theme_colours(store)
         except sqlite3.Error as err:
             notes.append("can't read the task store %s: %s" % (e(store), e(err)))
         else:
             if not epics:
                 notes.append("no epics yet: add one with tasks.py add-epic &lt;name&gt;")
-    folder, folders = None, []
-    try:
-        folder = tasks.find_tasks_dir()
-    except tasks.Die as err:
-        notes.append(e(err))
-    if folder:
-        try:
-            names = {ep["name"] for ep in epics}
-            folders = sorted(n for n in os.listdir(folder) if not n.startswith(".") and n not in names
-                             and os.path.isdir(os.path.join(folder, n)))
-        except OSError as err:
-            notes.append("can't read the tasks folder %s: %s" % (e(folder), e(err.strerror or err)))
-    secs = []
     if notes:
-        secs.append(section("Task store", "".join('<p class="empty">%s</p>' % n for n in notes), "task-store"))
-    seen = set()
-    for ep in epics + [{"name": n, "stories": []} for n in folders]:
-        base = "epic-" + (slug(ep["name"]) or "untitled")
-        sid, i = base, 1
-        while sid in seen:
-            i += 1
-            sid = "%s-%d" % (base, i)
-        seen.add(sid)
-        secs.append(epic_section(ep, folder, sid))
+        return [section("Task store", "".join('<p class="empty">%s</p>' % n for n in notes), "task-store")]
+    now = [(ep, st) for ep in epics for st in ep["stories"] if st["status"] == "in progress"]
+    nxt = [(ep, st) for ep in epics for st in ep["stories"] if st["status"] == "idea"]
+    secs = []
+    several = sum(bool(ep["stories"]) for ep in epics) >= 2
+    name = lambda ep: ep["name"] if several else None
+    if now or nxt:
+        legend = theme_legend([(ep.get("repo"), st) for ep, st in now + nxt], colours)
+        secs.append(section("Overview", legend + repo_filter(epics) + '<p id="filter-none" hidden>Nothing matches these filters.</p>',
+                            "overview", wide=True))
+    secs.append(section("Now", '<ul class="board-now">%s</ul>' % "".join(now_card(st, ep.get("repo"), colours, name(ep)) for ep, st in now)
+                        if now else '<p class="empty">Nothing in progress.</p>', "now", wide=True))
+    secs.append(section("Next", '<ul class="board-next">%s</ul>' % "".join(next_item(st, ep.get("repo"), colours, name(ep)) for ep, st in nxt)
+                        if nxt else '<p class="empty">No ideas yet.</p>', "next", wide=True))
     return secs
 
 
@@ -1386,9 +1426,6 @@ def theme_label(repo, theme, colours):
     return '<span class="theme-label%s">%s · %s</span>' % (
         " tc-" + c if c in tasks.THEME_COLOURS else "", "no repo" if repo is None else e(repo),
         "no theme" if theme is None else e(theme))
-
-
-NO_REPO = "(no repo)"  # data-repo and the repo filter's value for an epic with no repo; REPO_RE never allows it
 
 
 def repo_filter(epics):

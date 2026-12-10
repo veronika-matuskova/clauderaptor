@@ -149,7 +149,8 @@ assert_contains "cost per ready: few ready, high cost each" "$T" "code medium 5 
 assert_contains "a share below $((5)) is not enough data" "$T" "suite – 1 \$9.00 \$9.00 not enough data (n=1)"
 assert_contains "weekly trends with 4 weeks" "$T" "Week of Rounds Merged First-pass yield Review cost Rule changes 2026-10-05 1 1 not enough data (n=1) – 0 2026-10-12 1 1 not enough data (n=1) – 0 2026-10-19 2 1 not enough data (n=1) – 0 2026-10-26 7 2 not enough data (n=2) \$11.10 0"
 assert_contains "queue review cost per day, no suite audits" "$T" "2026-10-27 \$8.60 12"
-assert_contains "A10: the cost-per-day chart draws the day's bar" "$(tr -d '\n' <"$QS")" "<title>2026-10-27: \$8.60 in 12 reviews</title><rect class=\"hit\""
+assert "A10: the cost-per-day chart draws the day's bar" grep -Eq "<title>2026-10-27: \\\$8\\.60 in 12 reviews</title><rect class=\"hit\"[^>]*/><path class=\"s1\"" <(tr -d '\n' <"$QS")
+assert_contains "A10: the cost-per-day heading counts the reviews" "$T" "Queue review cost per day n=17 reviews (code, tests, judge)"
 assert_contains "data note: stays on this machine" "$T" "The data stays on this machine"
 
 # no_network <html file> <the --out file's name>: the page links only to the pages (the --out file and

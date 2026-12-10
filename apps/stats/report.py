@@ -6,7 +6,7 @@
 --db defaults to stats.py's db ($CLAUDERAPTOR_STATS_DIR/stats.db, else
 ${XDG_STATE_HOME:-~/.local/state}/clauderaptor-stats/stats.db), --out to report.html next to it. PAGES lists the
 pages: the first, Queue now, goes to --out; every other one to its file next to --out (Queue stats:
-queue-stats.html, Tasks: tasks.html, KB: kb.html; an --out of such a name is refused, exit 2). The Knowledge / KB page lists the articles
+queue-stats.html, Tasks: tasks.html, Done: done.html, KB: kb.html; an --out of such a name is refused, exit 2). The Knowledge / KB page lists the articles
 of kb.py's folder (--kb-dir, else $CLAUDERAPTOR_KB_DIR, else the main checkout's kb/) with a reading pane; with no
 usable folder it shows one line, never an error. Each page is self-contained (inline CSS and SVG, the
 logo and icon inlined as data: PNGs, no script, no fonts; the only links go to the pages and their sections), so
@@ -18,6 +18,9 @@ right Last ingested, the Theme picker and Refresh) and, on the left, the same si
 (722px). Default (light or dark, by the system) and Iris (from skydeck; dark only) colour themes; the served page's
 script keeps the theme (in a cookie, across raptor-stats runs) and remembers collapsed sections and folded sidebar
 entries across Refresh.
+The Done page (p_done) lists the done and dropped top-level stories of the task store, newest status change first,
+each with its description, its parts and its files; the served page's script filters it by status and by repo (the
+repo choice is kept in sessionStorage, like the collapsed sections), and acts on any `main [data-repo]` element.
 Like the db the pages stay on this machine: report.py refuses (exit 2) to write them into a git work tree, and
 writes each 0600, atomically.
 The files have a Refresh button that stays hidden: serve.py serves a page with a script (served_page: a CSP
@@ -1016,6 +1019,14 @@ CSS = """
 :root[data-theme="dark"] .viz-root{color-scheme:dark;--surface-1:#1a1a19;--page:#0d0d0d;--text-primary:#f0efec;
 --text-secondary:#c3c2b7;--grid:#2c2c2a;--axis:#383835;--border:rgba(255,255,255,.10);--series-1:#3987e5;
 --series-2:#d95926;--series-3:#199e70;--track:#184f95}
+/* The theme labels' colours (the task store's theme_colours names): text on a 14% tint of itself over the card. */
+.viz-root{--theme-blue:#1f5fb8;--theme-teal:#0b7066;--theme-green:#246a29;--theme-amber:#865600;--theme-orange:#9c3e0b;
+--theme-red:#bd2830;--theme-pink:#b0306a;--theme-violet:#6a48c0}
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .viz-root{--theme-blue:#7ab3f5;
+--theme-teal:#4fd1c5;--theme-green:#7bd88f;--theme-amber:#f0b94a;--theme-orange:#f59a5b;--theme-red:#f47a7a;
+--theme-pink:#f08cc0;--theme-violet:#b9a0ff}}
+:root[data-theme="dark"] .viz-root{--theme-blue:#7ab3f5;--theme-teal:#4fd1c5;--theme-green:#7bd88f;--theme-amber:#f0b94a;
+--theme-orange:#f59a5b;--theme-red:#f47a7a;--theme-pink:#f08cc0;--theme-violet:#b9a0ff}
 /* Tokens the look adds: a faint shadow in Default light (none in dark), and tints mixed from the theme's own colours. */
 .viz-root{--shadow:0 1px 2px rgba(11,11,11,.05);--hover:color-mix(in srgb,var(--text-primary) 5%,transparent);
 --active:color-mix(in srgb,var(--text-primary) 8%,transparent);--tint:color-mix(in srgb,var(--text-primary) 3%,transparent);
@@ -1029,7 +1040,9 @@ CSS = """
 --text-secondary:#aaa1b9;--muted:#7a7090;--grid:#332c45;--axis:#41395a;--border:#4b4364;--accent:#9d7df2;
 --series-1:#3987e5;--series-2:#d95926;--series-3:#199e70;--track:#184f95;--shadow:none;
 --hover:color-mix(in srgb,var(--text-primary) 5%,transparent);--active:color-mix(in srgb,var(--text-primary) 8%,transparent);
---tint:color-mix(in srgb,var(--text-primary) 3%,transparent);--warn:color-mix(in srgb,var(--series-2) 72%,var(--text-primary))}
+--tint:color-mix(in srgb,var(--text-primary) 3%,transparent);--warn:color-mix(in srgb,var(--series-2) 72%,var(--text-primary));
+--theme-blue:#7ab3f5;--theme-teal:#4fd1c5;--theme-green:#7bd88f;--theme-amber:#f0b94a;--theme-orange:#f59a5b;
+--theme-red:#f47a7a;--theme-pink:#f08cc0;--theme-violet:#b9a0ff}
 body{margin:0;background:var(--page);color:var(--text-primary);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 button,select{font:inherit;color:inherit}
 .shell{display:flex;align-items:flex-start}
@@ -1156,6 +1169,29 @@ background:color-mix(in srgb,var(--series-2) 12%,var(--surface-1));color:var(--w
 .task-title{font-weight:600;color:var(--text-primary)}
 .task-kids{font-size:12px;color:var(--text-secondary)}
 .task-desc{margin:4px 0 0;font-size:13px;color:var(--text-secondary)}
+.theme-label{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:12px;
+font-weight:500;white-space:nowrap;color:var(--text-secondary);background:var(--tint)}
+.tc-blue{color:var(--theme-blue);background:color-mix(in srgb,var(--theme-blue) 14%,var(--surface-1))}
+.tc-teal{color:var(--theme-teal);background:color-mix(in srgb,var(--theme-teal) 14%,var(--surface-1))}
+.tc-green{color:var(--theme-green);background:color-mix(in srgb,var(--theme-green) 14%,var(--surface-1))}
+.tc-amber{color:var(--theme-amber);background:color-mix(in srgb,var(--theme-amber) 14%,var(--surface-1))}
+.tc-orange{color:var(--theme-orange);background:color-mix(in srgb,var(--theme-orange) 14%,var(--surface-1))}
+.tc-red{color:var(--theme-red);background:color-mix(in srgb,var(--theme-red) 14%,var(--surface-1))}
+.tc-pink{color:var(--theme-pink);background:color-mix(in srgb,var(--theme-pink) 14%,var(--surface-1))}
+.tc-violet{color:var(--theme-violet);background:color-mix(in srgb,var(--theme-violet) 14%,var(--surface-1))}
+.done-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0 0 12px}
+#status-filter{display:inline-flex;gap:4px}#status-filter[hidden]{display:none}
+#status-filter button{box-sizing:border-box;height:32px;padding:0 12px;border:1px solid var(--border);border-radius:8px;
+background:var(--surface-1);box-shadow:var(--shadow);font-weight:500;cursor:pointer}
+#status-filter button[aria-pressed="true"]{background:var(--active)}
+.repo-filter{display:inline-flex;align-items:center;gap:8px;color:var(--text-secondary)}.repo-filter[hidden]{display:none}
+#filter-none{margin:0 0 12px;color:var(--text-secondary);font-style:italic}#filter-none[hidden]{display:none}
+.done-entry[hidden]{display:none}
+.task-row time{margin-left:auto;font-size:12px;color:var(--text-secondary);font-variant-numeric:tabular-nums;white-space:nowrap}
+.done-desc{margin:4px 0 0;font-size:13px;color:var(--text-secondary);overflow-wrap:anywhere}
+.done-dropped{color:var(--text-secondary)}
+.done-dropped>.task-row .task-title{text-decoration:line-through;color:var(--text-secondary)}
+.done-file{font-size:12px;color:var(--text-secondary)}
 #kb-count{margin:0 0 12px;color:var(--text-secondary)}
 #kb-list{list-style:none;margin:0;padding:0;border:1px solid var(--border);border-radius:8px;background:var(--surface-1)}
 .kb-item{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:9px 12px;border-bottom:1px solid var(--grid);overflow-wrap:anywhere}
@@ -1343,6 +1379,103 @@ def p_tasks(db, dbpath):
     return secs
 
 
+def theme_label(repo, theme, colours):
+    """The "repo · theme" label of a story: coloured by colours ({(repo, theme): name}, tasks.load_theme_colours()),
+    grey with no theme, no entry or a name that isn't a palette colour. No repo reads "no repo", no theme "no theme"."""
+    c = colours.get((repo, theme)) if theme is not None else None
+    return '<span class="theme-label%s">%s · %s</span>' % (
+        " tc-" + c if c in tasks.THEME_COLOURS else "", "no repo" if repo is None else e(repo),
+        "no theme" if theme is None else e(theme))
+
+
+NO_REPO = "(no repo)"  # data-repo and the repo filter's value for an epic with no repo; REPO_RE never allows it
+
+
+def repo_filter(epics):
+    """The repo filter, hidden in the file (the served script shows it): All repos, the repo of every epic sorted by
+    name, then "no repo" when an epic has none. It filters the `main [data-repo]` elements."""
+    repos = sorted({ep.get("repo") for ep in epics if ep.get("repo") is not None})
+    opts = ['<option value="">All repos</option>'] + ['<option value="%s">%s</option>' % (e(r), e(r)) for r in repos]
+    if any(ep.get("repo") is None for ep in epics):
+        opts.append('<option value="%s">no repo</option>' % e(NO_REPO))
+    return ('<label class="repo-filter" id="repo-filter-label" hidden>Repo <span class="select">'
+            '<select id="repo-filter">%s</select>%s</span></label>' % ("".join(opts), CHEV))
+
+
+def local_day(raw):
+    """The local date (YYYY-MM-DD) of a UTC timestamp, or None when it doesn't match tasks.DATE_RE, doesn't exist on the
+    calendar (2026-02-30), or can't be shown in the local time zone (year 0001, or 9999-12-31 east of UTC)."""
+    if not isinstance(raw, str) or not tasks.DATE_RE.fullmatch(raw):
+        return None
+    try:
+        return datetime.datetime.fromtimestamp(stats.epoch(raw)).strftime("%Y-%m-%d")
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def real_date(raw):
+    """True for a timestamp with a local date to show; the sort and the display both go by this."""
+    return local_day(raw) is not None
+
+
+def shown_date(raw):
+    """<time> with the local date of a UTC timestamp; "" when it has none (see local_day)."""
+    day = local_day(raw)
+    return "" if day is None else '<time datetime="%s">%s</time>' % (e(raw), day)
+
+
+def done_part(st):
+    """A part of a done story, at any depth: number, title and status badge, then its own parts."""
+    kids = st.get("stories") or []
+    row = ('<span class="task-num">%s</span>' % e(st["number"]) if st.get("number") else "",
+           '<span class="task-title">%s</span>' % e(st["title"]),
+           '<span class="badge%s">%s</span>' % (" run" if st["status"] == "in progress" else "", e(st["status"])))
+    return ('<li class="task%s"><div class="task-row">%s</div>%s</li>'
+            % (" done-dropped" if st["status"] == "dropped" else "", "".join(row),
+               '<ul class="tasks">%s</ul>' % "".join(done_part(k) for k in kids) if kids else ""))
+
+
+def done_entry(st, repo, colours):
+    """A done or dropped top-level story of an epic with that repo: its row, description, parts and (folded) files."""
+    parts, files = st.get("stories") or [], st.get("files") or []
+    row = ('<span class="task-num">%s</span>' % e(st["number"]) if st.get("number") else "",
+           '<span class="task-title">%s</span>' % e(st["title"]), theme_label(repo, st.get("theme"), colours),
+           shown_date(st.get("status_changed")))
+    return ('<li class="task done-entry%s" data-status="%s" data-repo="%s"><div class="task-row">%s</div>%s%s%s</li>'
+            % (" done-dropped" if st["status"] == "dropped" else "", e(st["status"]), e(NO_REPO if repo is None else repo),
+               "".join(row), '<p class="done-desc">%s</p>' % e(st["description"]) if st.get("description") else "",
+               '<ul class="tasks">%s</ul>' % "".join(done_part(k) for k in parts) if parts else "",
+               '<details><summary>Files (%d)</summary><ul class="tasks">%s</ul></details>'
+               % (len(files), "".join('<li class="done-file">%s</li>' % e(f) for f in files)) if files else ""))
+
+
+def p_done(db, dbpath):
+    """The done and dropped top-level stories of every epic, newest status change first, then the undated ones in stored
+    order. Never fails: no store or nothing done shows one line, an unreadable store says why."""
+    store, epics, colours = tasks.default_db(), [], {}
+    if os.path.exists(store):
+        try:
+            epics, colours = tasks.load(store), tasks.load_theme_colours(store)
+        except sqlite3.Error as err:
+            return [section("Done and dropped", '<p class="empty">can\'t read the task store %s: %s</p>' % (e(store), e(err)),
+                            "done", wide=True)]
+    found = [(ep.get("repo"), st) for ep in epics for st in ep["stories"] if st["status"] in ("done", "dropped")]
+    if not found:
+        return [section("Done and dropped", '<p class="empty">Nothing done or dropped yet.</p>', "done", wide=True)]
+
+    def dated(item):
+        d = item[1].get("status_changed")
+        return real_date(d)
+    newest = sorted((x for x in found if dated(x)), key=lambda x: x[1]["status_changed"], reverse=True)  # stable
+    body = ('<div class="done-filters"><div id="status-filter" role="group" aria-label="Status" hidden>'
+            '<button type="button" data-show="" aria-pressed="true">All</button>'
+            '<button type="button" data-show="done" aria-pressed="false">Done</button>'
+            '<button type="button" data-show="dropped" aria-pressed="false">Dropped</button></div>%s</div>'
+            '<p id="filter-none" hidden>Nothing matches these filters.</p><ul class="tasks">%s</ul>'
+            % (repo_filter(epics), "".join(done_entry(st, repo, colours) for repo, st in newest + [x for x in found if not dated(x)])))
+    return [section("Done and dropped", body, "done", wide=True)]
+
+
 STATS_INTRO = ('<h1>clauderaptor: how the PR queue is doing</h1><p class="sub">A round is one run of a branch through '
                'the queue. Shares show their n; below %d they say "not enough data".</p>' % MIN_N)
 # The pages, in sidebar order. The first is written to --out and served at /; every other one is written to its
@@ -1351,6 +1484,7 @@ PAGES = (
     Page("queue-now", "Queue now", "PR queue", None, p_queue_now),
     Page("queue-stats", "Queue stats", "PR queue", "queue-stats.html", p_queue_stats, STATS_INTRO),
     Page("tasks", "Tasks", "Work", "tasks.html", p_tasks),
+    Page("done", "Done", "Work", "done.html", p_done),
     Page("kb", "KB", "Knowledge", "kb.html", p_kb),
 )
 APP = "clauderaptor stats"
@@ -1435,7 +1569,10 @@ def csp_served(nonce):
 # the theme (Default or Iris) in a cookie: serve.py takes a new port each run, and localStorage is per port, a
 # cookie on 127.0.0.1 isn't, so the theme survives a new raptor-stats run. A stored string is only compared with
 # the page's own ids and keys and with "iris"; it never goes into HTML or a selector. Storage errors leave the page
-# working, unsaved.
+# working, unsaved. It also filters the Done page: the status buttons and the repo select (shown here, hidden in the
+# file) set `hidden` on every `main [data-repo]` element that doesn't match (data-status is compared only when the
+# element has one) and show "Nothing matches" when none is left; the repo choice is kept in sessionStorage and
+# restored only when it equals one of the select's option values.
 SCRIPT = """(function () {
   var T = %s, b = document.getElementById("refresh"), n = document.getElementById("refresh-note");
   var CK = "clauderaptor-stats-collapsed", PK = "clauderaptor-stats-palette", root = document.documentElement;
@@ -1488,6 +1625,36 @@ SCRIPT = """(function () {
       palette(v);
       try { document.cookie = PK + "=" + (v ? "iris; max-age=31536000" : "; max-age=0") + "; path=/; SameSite=Strict"; } catch (x) {}
     });
+  }
+  var RK = "clauderaptor-stats-repo", rs = document.getElementById("repo-filter"), sf = document.getElementById("status-filter");
+  if (rs) {
+    var rl = document.getElementById("repo-filter-label"), nn = document.getElementById("filter-none"), sv = "", want = "", found = false;
+    var sb = sf ? sf.getElementsByTagName("button") : [];
+    var filter = function () {
+      var els = document.querySelectorAll("main [data-repo]"), shown = 0, k, hide, st;
+      for (k = 0; k < els.length; k++) {
+        st = els[k].getAttribute("data-status");
+        hide = (rs.value !== "" && els[k].getAttribute("data-repo") !== rs.value) || (st !== null && sv !== "" && st !== sv);
+        els[k].hidden = hide;
+        if (!hide) shown++;
+      }
+      if (nn) nn.hidden = shown > 0;
+    };
+    try { want = sessionStorage.getItem(RK) || ""; } catch (x) { want = ""; }
+    for (i = 0; i < rs.options.length; i++) if (rs.options[i].value === want) found = true;
+    rs.value = found ? want : "";
+    rs.addEventListener("change", function () {
+      try { sessionStorage.setItem(RK, rs.value); } catch (x) {}
+      filter();
+    });
+    for (i = 0; i < sb.length; i++) sb[i].addEventListener("click", function () {
+      sv = this.getAttribute("data-show");
+      for (var j = 0; j < sb.length; j++) sb[j].setAttribute("aria-pressed", sb[j] === this ? "true" : "false");
+      filter();
+    });
+    if (sf) sf.hidden = false;
+    if (rl) rl.hidden = false;
+    filter();
   }
   if (!b || !n) return;
   if (/[?&]k=/.test(location.search)) history.replaceState(null, "", "/?t=" + T);

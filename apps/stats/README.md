@@ -39,7 +39,7 @@ page sends a heartbeat every minute; the server stops 10 minutes after its last 
 after the window closes. Opened as a plain file, the page has no script and the button stays hidden.
 
 The server serves Queue now at `/` (the `--out` file, `report.html`) and every other page at `/<file>` (Queue
-stats at `/queue-stats.html`, Tasks at `/tasks.html`, from the files next to `report.html`), each with the token; the sidebar's links on a
+stats at `/queue-stats.html`, Tasks at `/tasks.html`, Done at `/done.html`, from the files next to `report.html`), each with the token; the sidebar's links on a
 served page carry it. Any other path is 404, and Edge's one-time link opens only `/`.
 
 ## Layout
@@ -48,7 +48,7 @@ The app is a set of pages in a shadcn-like look. Each has the same top bar and t
 shows a breadcrumb, "PR queue / <page>", and on the right the last ingest, the **Theme** picker and **Refresh**. The
 sidebar (248px, on the left) starts with the logo and the name "clauderaptor stats", then lists the categories and
 their pages, so far "PR queue" with **Queue now** (`report.html`) and **Queue stats** (`queue-stats.html`, next to
-it), "Work" with **Tasks** (`tasks.html`, next to it, see Tasks below, and one link per epic), and "Knowledge" with **KB** (`kb.html`, next to it, see KB below), and under each page the links to its sections (Queue now has only one, so none). Categories and pages can be
+it), "Work" with **Tasks** (`tasks.html`, next to it, see Tasks below, and one link per epic) and **Done** (`done.html`, next to it, see Done below), and "Knowledge" with **KB** (`kb.html`, next to it, see KB below), and under each page the links to its sections (Queue now has only one, so none). Categories and pages can be
 folded (a page with sections by its chevron); the served pages remember what is folded while the window is open.
 Each section is a card that can be collapsed by clicking its heading, and the served page remembers collapsed
 sections across Refresh (the plain file starts with all open).
@@ -202,6 +202,28 @@ closed "Show done (n)". The page reads the same db and tasks folder as `tasks.py
 first section "Task store" notes what is missing, `no task store yet at <db>: ...`, `no epics yet: ...`,
 `can't read the task store <db>: <reason>`, or `no tasks folder at <path>` (then only the store's epics show). Like the
 db, `tasks.html` is in `.gitignore` and the pre-commit hook refuses it.
+
+The **Done** page (category Work, `done.html`) lists the done and dropped stories of every epic with their details, so
+they can be reviewed: one wide section, "Done and dropped". Only top-level stories whose own status is `done` or
+`dropped` are listed (a parent that is in progress with all its parts done is not; parts are never entries of their
+own). The newest status change comes first (equal dates keep stored order), then the stories with no date, in stored
+order (epics in stored order, and the stories within each). An entry shows, on one row, its number, title, a "repo ·
+theme" label and the local date of its last status change (the UTC `status_changed` in local time, `YYYY-MM-DD`); below
+it the whole description, then its parts at any depth with their status badges, then its files as text (never links) in
+a closed "Files (n)". The label is coloured by the theme's colour in the task store (`theme_colours`: blue, teal, green,
+amber, orange, red, pink or violet, each readable on Default light, Default dark and Iris); a story with no theme, a
+theme with no colour or an unknown colour name gets a grey label, and an epic with no repo reads "no repo". A dropped
+entry has its title struck through and its text greyed.
+
+The filters work in the served page only; the plain file stays unfiltered and shows every entry. The status buttons
+All / Done / Dropped start at All and are not remembered. The repo select lists All repos, then the repo of every epic of
+the store (also one with nothing done), sorted by name, then "no repo" when an epic has none; the choice is kept in
+`sessionStorage` (`clauderaptor-stats-repo`) like the collapsed sections, so it survives pages and Refresh within one
+`raptor-stats` window and is forgotten with a new run, and it is restored only when it is one of the select's options.
+The script acts on every `main [data-repo]` element (with a `data-status` it also checks the status), and shows
+"Nothing matches these filters." when none is left. With no store, no stories, or none done or dropped, the page shows
+"Nothing done or dropped yet." and no filters; an unreadable store shows `can't read the task store <db>: <reason>`.
+It never fails the build. Like the db, `done.html` is in `.gitignore` and the pre-commit hook refuses it.
 
 ## Data
 The db and the report stay on this machine, in `${XDG_STATE_HOME:-~/.local/state}/clauderaptor-stats/`, never in

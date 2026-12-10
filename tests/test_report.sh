@@ -2349,6 +2349,9 @@ assert "done A1: aria-current is Done's own link, once" test "$(grep -o '<a [^>]
 assert "done A1: the sidebar lists Done right after Tasks, in Work" test "$(grep -o 'data-nav="[a-z-]*"' "$DDD" | sed 's/data-nav=//' | tr '\n' ' ' | grep -o '"cat-work" "page-tasks" "page-done" "cat-knowledge"')" = '"cat-work" "page-tasks" "page-done" "cat-knowledge"'
 assert "done A1: one section, id done, wide, titled Done and dropped" test "$(grep -o '<section id="[a-z-]*"[^>]*><details open><summary><h2>[^<]*' "$DDD")" = '<section id="done" class="wide"><details open><summary><h2>Done and dropped'
 assert_contains "done A1: the crumb is Work / Done" "$(grep -o '<header>.*</header>' "$DDD")" '<div class="crumb"><span>Work</span>'
+assert_contains "done A1: and ends with the page's title" "$(grep -o '<div class="crumb">.*</div>' "$DDD")" '<b>Done</b>'
+assert "done A8: the pressed status button is filled with --active" test "$(decl '#status-filter button[aria-pressed="true"]' background)" = "var(--active)"
+assert "done A8: the description wraps anywhere" test "$(decl .done-desc overflow-wrap)" = anywhere
 out="$(report --db "$FX" --out "$TMP/o/named/done.html")"; rc=$?
 assert "done A1: --out named done.html exits 2" test "$rc" -eq 2
 assert "done A1: and says why" test "$out" = "report: --out can't be named done.html: that is the Done page's file, written next to --out"

@@ -2390,6 +2390,18 @@ assert "done A3: and every page is written" test "$(find "$TD/dy2" -name "*.html
 assert "done A3: it sorts with the undated stories, in stored order" test "$(dtitles "$TD/dy2/done.html")" = "Dropped new|Same day A|Beta same day|Old done|Undated done|Beta undated dropped|Beta pure"
 assert_not_contains "done A3: and shows no <time>" "$(dentry "$TD/dy2/done.html" "Beta pure")" "<time"
 assert_contains "done A3: a valid date still shows its <time>" "$(dentry "$TD/dy2/done.html" "Dropped new")" "<time datetime="
+# A3: a pattern-less timestamp, and dates at the calendar's edges (no local date to show), count as undated; no build fails
+i=0
+for bad in '2026-1-5T1:2:3Z' '2026-11-05T10:00:00' '2026-11-05T10:00:00+01:00' '0001-01-01T00:00:00Z' '9999-12-31T23:59:59Z'; do
+  i=$((i+1))
+  sql "$DNS/tasks.db" "UPDATE stories SET status_changed = '$bad' WHERE title = 'Beta pure'"
+  out="$(TZ=CET-1 rt dz$i "$DNS" "$DNX")"; rc=$?
+  assert "done A3: '$bad' (CET-1): report exits 0" test "$rc" -eq 0
+  assert "done A3: '$bad': every page is written" test "$(find "$TD/dz$i" -name "*.html" | wc -l)" -eq "$(find "$TD/dy" -name "*.html" | wc -l)"
+  assert "done A3: '$bad': it sorts with the undated stories, in stored order" test "$(dtitles "$TD/dz$i/done.html")" = "Dropped new|Same day A|Beta same day|Old done|Undated done|Beta undated dropped|Beta pure"
+  assert_not_contains "done A3: '$bad': no <time>" "$(dentry "$TD/dz$i/done.html" "Beta pure")" "<time"
+  assert_contains "done A3: '$bad': a valid date still shows its <time>" "$(dentry "$TD/dz$i/done.html" "Dropped new")" "<time datetime="
+done
 # A5: the local date, on both sides of midnight
 DTZS="$TMP/dntzstate"; DTZX="$TMP/dntztasks"
 mkstore2 "$DTZS" "$DTZX" '{"epics": [{"name": "t", "repo": "r", "stories": [

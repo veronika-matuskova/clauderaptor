@@ -1402,22 +1402,26 @@ def repo_filter(epics):
             '<select id="repo-filter">%s</select>%s</span></label>' % ("".join(opts), CHEV))
 
 
-def real_date(raw):
-    """True for a UTC timestamp that matches tasks.DATE_RE and exists on the calendar (not 2026-02-30)."""
+def local_day(raw):
+    """The local date (YYYY-MM-DD) of a UTC timestamp, or None when it doesn't match tasks.DATE_RE, doesn't exist on the
+    calendar (2026-02-30), or can't be shown in the local time zone (year 0001, or 9999-12-31 east of UTC)."""
     if not isinstance(raw, str) or not tasks.DATE_RE.fullmatch(raw):
-        return False
+        return None
     try:
-        time.strptime(raw, "%Y-%m-%dT%H:%M:%SZ")
-    except ValueError:
-        return False
-    return True
+        return datetime.datetime.fromtimestamp(stats.epoch(raw)).strftime("%Y-%m-%d")
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def real_date(raw):
+    """True for a timestamp with a local date to show; the sort and the display both go by this."""
+    return local_day(raw) is not None
 
 
 def shown_date(raw):
-    """<time> with the local date of a UTC timestamp; "" when there is none, it doesn't match or doesn't exist."""
-    if not real_date(raw):
-        return ""
-    return '<time datetime="%s">%s</time>' % (e(raw), datetime.datetime.fromtimestamp(stats.epoch(raw)).strftime("%Y-%m-%d"))
+    """<time> with the local date of a UTC timestamp; "" when it has none (see local_day)."""
+    day = local_day(raw)
+    return "" if day is None else '<time datetime="%s">%s</time>' % (e(raw), day)
 
 
 def done_part(st):

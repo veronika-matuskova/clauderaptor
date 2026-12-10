@@ -47,7 +47,7 @@ assert "the report next to the db" test -f "$SD/report.html"
 assert "pages A16: and the Queue stats page" test -f "$SD/queue-stats.html"
 assert "tasks A18: and the Tasks page" test -f "$SD/tasks.html"
 assert "and the KB page, from the env's folder" grep -q 'No articles in '"$CLAUDERAPTOR_KB_DIR"' yet.' "$SD/kb.html"
-assert_contains "the report has the ingested numbers" "$(cat "$SD/queue-stats.html")" "Merged branches</div><div class=\"tv\">1<"
+assert_contains "the report has the ingested numbers" "$(sed -E 's/<[^>]+>/ /g; s/ +/ /g' "$SD/queue-stats.html")" "Agent cost found for 0 of 1 merged branches"
 assert_contains "the report written as a file" "$out" "report: $SD/report.html"
 assert_contains "the file's Refresh button is hidden" "$(cat "$SD/report.html")" '<button id="refresh" type="button" hidden>'
 assert_contains "pages A16: the stats file's too" "$(cat "$SD/queue-stats.html")" '<button id="refresh" type="button" hidden>'

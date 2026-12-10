@@ -19,7 +19,7 @@ right Last ingested, the Theme picker and Refresh) and, on the left, the same si
 script keeps the theme (in a cookie, across raptor-stats runs) and remembers collapsed sections and folded sidebar
 entries across Refresh.
 The Done page (p_done) lists the done and dropped top-level stories of the task store, newest status change first,
-each with its description, its parts and its files; the served page's script filters it by status and by repo (the
+each with its description, its parts and its files; the served page's script filters it by status and by its repo (the
 repo choice is kept in sessionStorage, like the collapsed sections), and acts on any `main [data-repo]` element.
 Like the db the pages stay on this machine: report.py refuses (exit 2) to write them into a git work tree, and
 writes each 0600, atomically.
@@ -34,31 +34,28 @@ Outside WSL it prints the report's path instead. $STATS_EDGE overrides msedge.ex
 $STATS_WINDOWS_USERS_DIR /mnt/c/Users (for tests).
 "Before and after" (s_milestones) shows the periods between the milestones (stats.py's milestones table, from
 apps/stats/milestones.json) as columns: Start, then one per milestone with a time, sorted by time, each running to
-the next milestone (or now); milestones with the same time share one column. Each column has six rows, each with
+the next milestone (or now); milestones with the same time share one column. Each column has five rows, each with
 its n in small text: mutation findings per test review; mutants the tests missed, of those the test reviews
 tried (over the test reviews that report counts, mut_tried not NULL; n is those reviews, and with none tried "no
 mutants tried"); the share of the judge's rulings it confirms for test-review and for code-review findings
-(findings.source); first-pass yield; and the mutation share of the test reviews' finding kinds (categorised
-findings). Below MIN_N a cell shows a dash, with "not enough data (n=...)" as its tooltip. From the second column
-on, a cell gets an arrow, green (better) or red (worse than the previous period), when it and the previous
-column's cell are both numbers and differ as shown; the last row never gets one. First-pass yield counts each cycle
+(findings.source); and first-pass yield. Below MIN_N a cell shows a dash, with "not enough data (n=...)" as its
+tooltip. From the second column on, a cell gets an arrow, green (better) or red (worse than the previous period),
+when it and the previous column's cell are both numbers and differ as shown. First-pass yield counts each cycle
 whose round-1 job has finished (merged, ready, failed or escalated; one still queued or running isn't counted) and
 passes it when that job merged or ended ready, so a failed round 1 is not first-pass even when a later round
-merges. The All repos table comes first, then a folded table per repo with a counted row in any period (a job's
-repo is jobs.repo, a review's or ruling's reviews.repo, else its job's; All repos sums them, with the reviews and
-rulings that have no repo). A branch counts by its cycle's start (its jobs since its last merge: the round-1 job's
-started, else queued, else ended), and so do its reviews; a review without a job counts by its finished time. A
-start at or after a milestone's time is in the period it opens. Under the tables: the definitions, and the list of
-milestones, each with its note (milestones.note, from "note" in milestones.json) folded; a milestone not on main
-yet has no column and is listed as such. A db without the milestones table shows "no data yet"; one whose
-milestones table has no note column yet (schema 6, not ingested since) lists the milestones without notes.
-The cost-and-tokens section reads stats.py's transcript views (v_tokens_by_role, v_cache_hit_rate,
-v_subagent_share, v_cost_per_merged_branch) and says "no data yet" while a db doesn't have them.
+merges. The table counts all repos, with the reviews and rulings that have no repo. A branch counts by its cycle's
+start (its jobs since its last merge: the round-1 job's started, else queued, else ended), and so do its reviews; a
+review without a job counts by its finished time. A start at or after a milestone's time is in the period it
+opens. Under the table: the definitions, and the list of milestones, each with its note (milestones.note, from
+"note" in milestones.json) folded; a milestone not on main yet has no column and is listed as such. A db without
+the milestones table shows "no data yet"; one whose milestones table has no note column yet (schema 6, not
+ingested since) lists the milestones without notes.
+The cost-and-tokens section reads stats.py's transcript views (v_tokens_by_role, v_cost_per_merged_branch) and
+says "no data yet" while a db doesn't have them.
 The queue's numbers count only the queue's own reviews, reviews.run_by = 'queue' (all of them in a db without
-run_by yet: schema 7, not ingested since): the headline's review runs and cost, Review value's findings by
-severity, mutation kill rate and cost per review kind and level (and its costly-ready hint), the finding kinds of
-the category hint, Before and after's test-review rows, the Timeline's review cost per day and per week, and By
-repo's review cost. An agent's own reviews before it queued the branch (run_by agent) have their own table in
+run_by yet: schema 7, not ingested since): Review value's cost per review kind and level, Before and after's
+test-review rows, and the Timeline's review cost per day and per week. An agent's own reviews before it queued the
+branch (run_by agent) have their own table in
 Review value, "Agents' reviews before queueing": per kind, how many, their cost, the share that said ready, the
 mutants caught of those tried, and how many the queue reused (cached > 0: "already reviewed as ready"). Their cost
 still counts toward their branch's in Cost and tokens (v_cost_per_merged_branch).
@@ -81,7 +78,6 @@ import os
 import re
 import shutil
 import sqlite3
-import statistics
 import subprocess
 import sys
 import tempfile
@@ -183,10 +179,6 @@ def share(num, den):
     return "%.0f%% (n=%d)" % (100.0 * num / den, den)
 
 
-def ratio(num, den):
-    return None if not den or den < MIN_N else num / den
-
-
 # --- charts (inline SVG; each mark's <title> is its hover tooltip) ----------------------------------------------
 
 def bar_path(x, y, w, h, r=4, horizontal=True):
@@ -233,9 +225,8 @@ def nice_ticks(top, whole=False):
     return ticks
 
 
-def columns(rows, fmt=compact, aria="", whole=True, marks=None, keys=None):
-    """Columns on one baseline with one y axis: rows of (x label, value, tooltip). marks: {key: tooltip}, a
-    dashed line over each column whose key (keys[i], default its label) is one (e.g. a rule change that day)."""
+def columns(rows, fmt=compact, aria="", whole=True):
+    """Columns on one baseline with one y axis: rows of (x label, value, tooltip)."""
     if not rows:
         return '<p class="empty">no data yet</p>'
     W, H, left, bottom, top_pad = 640, 200, 48, 28, 10
@@ -258,52 +249,12 @@ def columns(rows, fmt=compact, aria="", whole=True, marks=None, keys=None):
         if h > 0:
             out.append('<path class="s1" d="%s"/>' % bar_path(x, top_pad + plot_h - h, bw, h, horizontal=False))
         out.append('</g>')
-        key = keys[i] if keys else label
-        if marks and key in marks:
-            cx = x + bw / 2
-            out.append('<g class="mark rule"><title>%s</title><line class="rule-mark" x1="%.1f" x2="%.1f" y1="%d" '
-                       'y2="%d"/><rect class="hit" x="%.1f" y="%d" width="8" height="%d"/></g>'
-                       % (e(marks[key]), cx, cx, top_pad, top_pad + plot_h, cx - 4, top_pad, plot_h))
         if i % every == 0:
             out.append('<text class="tick" x="%.1f" y="%d" text-anchor="middle">%s</text>'
                        % (x + bw / 2, H - 10, e(label)))
     out.append('<line class="axis" x1="%d" x2="%d" y1="%.1f" y2="%.1f"/></svg>'
                % (left, W - 8, top_pad + plot_h, top_pad + plot_h))
     return "".join(out)
-
-
-def segbar(parts, aria=""):
-    """A tall segmented bar of one whole (<= 3 parts, categorical slots 1-3), share printed where it fits."""
-    total = sum(v for _, v in parts)
-    if not total:
-        return '<p class="empty">no data yet</p>'
-    W, H = 640, 28
-    out = ['<svg class="chart seg" viewBox="0 0 %d %d" role="img" aria-label="%s">' % (W, H, e(aria))]
-    x = 0.0
-    shown = [(n, v) for n, v in parts if v]
-    for i, (name, v) in enumerate(shown):
-        w = W * v / total
-        gap = 2 if i < len(shown) - 1 else 0
-        pct = "%.0f%%" % (100.0 * v / total)
-        out.append('<g class="mark"><title>%s: %d of %d (%s)</title><rect class="s%d" x="%.1f" y="0" width="%.1f" '
-                   'height="%d" rx="4"/>' % (e(name), v, total, pct, i + 1, x, max(w - gap, 0.5), H))
-        if w > 44:
-            out.append('<text class="inside" x="%.1f" y="18">%s</text>' % (x + 8, pct))
-        out.append('</g>')
-        x += w
-    out.append('</svg><p class="legend">%s</p>' % " ".join(
-        '<span><i class="sw s%d"></i>%s %d</span>' % (i + 1, e(n), v) for i, (n, v) in enumerate(shown)))
-    return "".join(out)
-
-
-def meter(value, label):
-    if value is None:
-        return '<p class="empty">%s</p>' % e(label)
-    w = max(0.0, min(1.0, value)) * 640
-    return ('<svg class="chart meter" viewBox="0 0 640 12" role="img" aria-label="%s"><title>%s</title>'
-            '<rect class="track" x="0" y="0" width="640" height="12" rx="6"/>'
-            '<rect class="s1" x="0" y="0" width="%.1f" height="12" rx="6"/></svg><p class="sub">%s</p>'
-            % (e(label), e(label), w, e(label)))
 
 
 def table(head, rows, num_cols=()):
@@ -320,11 +271,6 @@ def details(inner, summary="Table"):
     return "<details><summary>%s</summary>%s</details>" % (e(summary), inner)
 
 
-def tile(label, value, sub):
-    return ('<div class="tile"><div class="tl">%s</div><div class="tv">%s</div><div class="ts">%s</div></div>'
-            % (e(label), e(value), e(sub)))
-
-
 # --- the numbers ----------------------------------------------------------------------------------------------
 
 QUEUE_KINDS = "('code', 'tests', 'judge')"
@@ -338,19 +284,6 @@ def queue_only(db, t=""):
 
 def metrics(db):
     m = {}
-    merged = db.q("SELECT repo, branch, rounds, merged_at FROM v_rounds_per_branch ORDER BY merged_at")
-    m["merged"] = merged
-    rounds = [r[2] for r in merged if r[2] is not None]
-    m["n_merged"] = len(merged)
-    m["first_pass"] = sum(1 for r in rounds if r == 1)
-    m["median_rounds"] = statistics.median(rounds) if rounds else None
-    cost = db.one("SELECT SUM(cost_usd), COUNT(*) FROM reviews WHERE kind IN %s AND %s"
-                  % (QUEUE_KINDS, queue_only(db))) or (None, 0)
-    m["review_cost"], m["n_reviews"] = cost[0] or 0.0, cost[1]
-    rul = dict((r[0], r[1]) for r in db.q("SELECT ruling, findings FROM v_judge_rulings"))
-    m["rulings"] = rul
-    m["n_ruled"] = sum(rul.values())
-    m["confirmed"] = rul.get("confirmed", 0)
     m["failures"] = db.q("SELECT fail_reason, SUM(failures) FROM v_failures_by_reason GROUP BY fail_reason "
                          "ORDER BY 2 DESC, 1")
     m["n_failed"] = sum(r[1] for r in m["failures"])
@@ -363,7 +296,7 @@ def metrics(db):
 
 # Sections that span both columns of the two-column layout (from a 1420px window: 1200px plus the sidebar); the
 # others sit in the two columns.
-WIDE = ("queue-now", "headline", "milestones", "tokens", "timeline", "repos", "kb")
+WIDE = ("queue-now", "milestones", "tokens", "timeline", "kb")
 
 
 class Section(str):
@@ -379,76 +312,16 @@ def section(title, body, sid, wide=False, closed=False, head=""):
     return s
 
 
-def s_headline(m):
-    n = m["n_merged"]
-    per = m["review_cost"] / n if n else None
-    tiles = [
-        tile("Merged branches", compact(n), "from %d review runs" % m["n_reviews"]),
-        tile("First-pass yield", share(m["first_pass"], n).split(" (")[0], "merged in 1 round, n=%d" % n),
-        tile("Median rounds to merge", "–" if m["median_rounds"] is None else "%g" % m["median_rounds"],
-             "n=%d" % n),
-        tile("Review cost", money(m["review_cost"]), "%s per merged branch" % money(per)),
-        tile("Reviewer precision", share(m["confirmed"], m["n_ruled"]).split(" (")[0],
-             "judge-confirmed blocking findings, n=%d" % m["n_ruled"]),
-    ]
-    return section("Headline", '<div class="tiles">%s</div>' % "".join(tiles), "headline")
-
-
 def s_rework(db, m):
-    dist = {}
-    for r in m["merged"]:
-        if r[2] is not None:
-            dist[r[2]] = dist.get(r[2], 0) + 1
-    n = m["n_merged"]
-    rows = [(str(k), dist.get(k, 0), "%d round%s: %d branches" % (k, "" if k == 1 else "s", dist.get(k, 0)))
-            for k in range(1, max(dist) + 1)] if dist else []
-    body = ['<h3>Rounds to merge <span class="n">n=%d</span></h3>' % n,
-            '<p class="sub">How many queue rounds each merged branch took.</p>' if n >= MIN_N else
-            '<p class="sub">not enough data (n=%d)</p>' % n,
-            columns(rows, aria="rounds to merge"),
-            details(table(["Rounds", "Branches", "Share"], [(k, v, share(v, n)) for k, v, _ in rows], (0, 1)))]
     nf = m["n_failed"]
     frows = [(r or "unknown", c, "%s: %d (%s)" % (r or "unknown", c, share(c, nf))) for r, c in m["failures"]]
-    body += ['<h3>Why rounds failed <span class="n">n=%d</span></h3>' % nf, hbars(frows, aria="failure reasons"),
-             details(table(["Reason", "Failed rounds", "Share"], [(r, c, share(c, nf)) for r, c, _ in frows], (1,)))]
-    flaky = db.q("SELECT repo, branch, failed_at, passed_at FROM v_flaky_checks ORDER BY failed_at DESC")
-    n_flaky = sum(1 for r in flaky if r[3])
-    body += ['<h3>Flaky CI <span class="n">n=%d</span></h3>' % len(flaky),
-             '<p data-metric="flaky">Flaky rate: %s</p><p class="sub">A failed CI check run is flaky when the '
-             'checks passed later with no new commits: on the same commit, or with the branch queued again at the '
-             'same commit.</p>' % e(share(n_flaky, len(flaky))),
-             details(table(["Repo", "Branch", "Failed", "Passed"], [(a or "–", b, (c or "")[:16].replace("T", " "),
-                                                                    (d or "")[:16].replace("T", " "))
-                                                                   for a, b, c, d in flaky if d]),
-                     "Flaky runs (%d)" % n_flaky)]
+    body = ['<h3>Why rounds failed <span class="n">n=%d</span></h3>' % nf, hbars(frows, aria="failure reasons"),
+            details(table(["Reason", "Failed rounds", "Share"], [(r, c, share(c, nf)) for r, c, _ in frows], (1,)))]
     return section("Rework", "".join(body), "rework")
 
 
-SEVERITIES = ("blocker", "major", "minor", "other")
-
-
 def s_review_value(db, m):
-    body = ['<div class="pair">']
-    sev = {(k, s): c for k, s, c in db.q("SELECT kind, sev_norm, findings FROM v_findings_by_severity")}
-    for kind in ("code", "tests"):
-        n = sum(c for (k, _), c in sev.items() if k == kind)
-        rows = [(s, sev.get((kind, s), 0), "%s %s findings: %d (%s)" % (kind, s, sev.get((kind, s), 0),
-                                                                       share(sev.get((kind, s), 0), n)))
-                for s in SEVERITIES] if n else []
-        body.append('<div><h3>%s review findings <span class="n">n=%d</span></h3>%s</div>'
-                    % ("Code" if kind == "code" else "Test", n, hbars(rows, label_w=70, aria=kind + " findings", W=340)))
-    body.append("</div>")
-    body.append(details(table(["Kind", "Severity", "Findings"], [(k, s, c) for (k, s), c in sorted(sev.items())], (2,))))
-    nr = m["n_ruled"]
-    parts = [(r, m["rulings"].get(r, 0)) for r in ("confirmed", "downgraded", "rejected")]
-    body += ['<h3>Judge rulings on blocking findings <span class="n">n=%d</span></h3>' % nr,
-             segbar(parts, aria="judge rulings") if nr >= MIN_N else '<p class="empty">not enough data (n=%d)</p>' % nr,
-             details(table(["Ruling", "Findings", "Share"], [(r, c, share(c, nr)) for r, c in parts], (1,)))]
-    mut = db.one("SELECT SUM(mut_tried), SUM(mut_caught), COUNT(mut_tried) FROM reviews WHERE kind = 'tests' AND %s"
-                 % queue_only(db)) or (0, 0, 0)
-    tried, caught = mut[0] or 0, mut[1] or 0
-    body += ['<h3>Mutation kill rate <span class="n">n=%d mutants in %d test reviews</span></h3>' % (tried, mut[2] or 0),
-             meter(ratio(caught, tried), "%d of %d mutants caught: %s" % (caught, tried, share(caught, tried)))]
+    body = []
     lrows, bars = [], []
     for kind, level, n, total, avg, ready in m["levels"]:
         lrows.append((kind or "–", level or "–", n, money(total), money(avg), share(ready or 0, n),
@@ -498,28 +371,25 @@ FIRST_PASS = ("merged", "ready")
 
 
 def milestone_numbers(db):
-    """The rows each period counts, each starting (start time, repo): per cycle with a finished round-1 job, test
-    review, and judge ruling on a test- or code-review finding. A job's repo is jobs.repo; a review's (and its
-    rulings') is reviews.repo, else its job's; None: no repo, counted only in all repos."""
+    """The rows each period counts, each starting with its start time: per cycle with a finished round-1 job, test
+    review, and judge ruling on a test- or code-review finding."""
     starts = cycle_starts(db)
-    firsts = [(starts.get(jid), repo, outcome in FIRST_PASS) for jid, repo, outcome in
-              db.q("SELECT job_id, repo, outcome FROM jobs WHERE round = 1") if outcome in FINISHED]
-    job_repo = dict(db.q("SELECT job_id, repo FROM jobs"))
-    when, where = {}, {}
-    for rid, jid, repo, finished in db.q("SELECT id, job_id, repo, finished FROM reviews"):
-        when[rid], where[rid] = starts.get(jid) or finished, repo or job_repo.get(jid)
-    tests = {}  # test review -> [categorised findings, mutation findings, mutants tried, mutants survived]
+    firsts = [(starts.get(jid), outcome in FIRST_PASS) for jid, outcome in
+              db.q("SELECT job_id, outcome FROM jobs WHERE round = 1") if outcome in FINISHED]
+    when = {}
+    for rid, jid, finished in db.q("SELECT id, job_id, finished FROM reviews"):
+        when[rid] = starts.get(jid) or finished
+    tests = {}  # test review -> [mutation findings, mutants tried, mutants survived]
     for rid, tried, survived in db.q("SELECT id, mut_tried, mut_survived FROM reviews WHERE kind = 'tests' AND %s"
                                      % queue_only(db)):
-        tests[rid] = [0, 0, tried, survived]
-    for rid, cat in db.q("SELECT f.review_id, f.category FROM findings f JOIN reviews r ON r.id = f.review_id "
-                         "WHERE r.kind = 'tests' AND %s AND f.category IS NOT NULL" % queue_only(db, "r.")):
+        tests[rid] = [0, tried, survived]
+    for rid, in db.q("SELECT f.review_id FROM findings f JOIN reviews r ON r.id = f.review_id "
+                     "WHERE r.kind = 'tests' AND %s AND f.category = 'mutation'" % queue_only(db, "r.")):
         tests[rid][0] += 1
-        tests[rid][1] += cat == "mutation"
-    rulings = [(when[rid], where[rid], source, ruling == "confirmed") for rid, source, ruling in
+    rulings = [(when[rid], source, ruling == "confirmed") for rid, source, ruling in
                db.q("SELECT f.review_id, f.source, f.ruling FROM findings f JOIN reviews r ON r.id = f.review_id "
                     "WHERE r.kind = 'judge' AND f.ruling IS NOT NULL AND f.source IN ('tests', 'code')")]
-    return firsts, [(when[rid], where[rid], *t) for rid, t in tests.items()], rulings
+    return firsts, [(when[rid], *t) for rid, t in tests.items()], rulings
 
 
 def in_period(t, lo, hi):
@@ -538,19 +408,18 @@ def cell_share(num, den):
     return float("%.0f" % (100.0 * num / den)), "%.0f%%" % (100.0 * num / den), "n=%d" % den
 
 
-def period_cells(nums, lo, hi, repo=None):
-    """One (value, text, n_text) per MILESTONE_ROWS row for the period lo <= start < hi, of one repo (None: all
-    repos). value is the number as shown (a float; None: below MIN_N, or no mutants tried: no mark possible);
-    text is the value as text, or DASH below MIN_N, or "no mutants tried"; n_text is "n=<n>"."""
+def period_cells(nums, lo, hi):
+    """One (value, text, n_text) per MILESTONE_ROWS row for the period lo <= start < hi. value is the number as
+    shown (a float; None: below MIN_N, or no mutants tried: no mark possible); text is the value as text, or DASH
+    below MIN_N, or "no mutants tried"; n_text is "n=<n>"."""
     firsts, tests, rulings = nums
-    inside = lambda t, r: in_period(t, lo, hi) and (repo is None or r == repo)  # noqa: E731
-    tr = [x[2:] for x in tests if inside(*x[:2])]
-    cat, mut = sum(x[0] for x in tr), sum(x[1] for x in tr)
+    tr = [x[1:] for x in tests if in_period(x[0], lo, hi)]
+    mut = sum(x[0] for x in tr)
     if len(tr) < MIN_N:
         per = (None, DASH, "n=%d" % len(tr))
     else:
         per = (float("%.1f" % (mut / len(tr))), "%.1f" % (mut / len(tr)), "n=%d" % len(tr))
-    counts = [(tried, survived) for _, _, tried, survived in tr if tried is not None]
+    counts = [(tried, survived) for _, tried, survived in tr if tried is not None]
     tried, survived = sum(x[0] for x in counts), sum(x[1] for x in counts)
     n_text = "n=%d" % len(counts)
     if len(counts) < MIN_N:
@@ -562,20 +431,19 @@ def period_cells(nums, lo, hi, repo=None):
             100.0 * survived / tried, survived, tried), n_text)
     cells = [per, surv]
     for src in ("tests", "code"):
-        rs = [ok for t, r, s, ok in rulings if s == src and inside(t, r)]
+        rs = [ok for t, s, ok in rulings if s == src and in_period(t, lo, hi)]
         cells.append(cell_share(sum(rs), len(rs)))
-    fp = [ok for t, r, ok in firsts if inside(t, r)]
-    return cells + [cell_share(sum(fp), len(fp)), cell_share(mut, cat)]
+    fp = [ok for t, ok in firsts if in_period(t, lo, hi)]
+    return cells + [cell_share(sum(fp), len(fp))]
 
 
-# (name, better): "lower" or "higher" is better; None: no better or worse (a share of kinds, 17f)
+# (name, better): "lower" or "higher" is better
 MILESTONE_ROWS = (
     ("Weak tests found per test review (mutation findings)", "lower"),
     ("Mutants the tests missed", "lower"),
     ("Test-review findings the judge kept", "higher"),
     ("Code-review findings the judge kept", "higher"),
-    ("Branches through on the first try", "higher"),
-    ("Share of test-review findings that are mutations", None))
+    ("Branches through on the first try", "higher"))
 
 MILESTONE_DEFS = (
     "Mutation findings per test review, over the test reviews counted in the period.",
@@ -584,8 +452,7 @@ MILESTONE_DEFS = (
     "Of the judge's rulings on test-review findings, the share it confirmed.",
     "Of the judge's rulings on code-review findings, the share it confirmed.",
     "Of the branches whose first round has finished, the share whose first round merged (or ended ready): a failed "
-    "first round is not first-pass even when a later round merges.",
-    "Of the test reviews' findings with a category, the share of kind mutation.")
+    "first round is not first-pass even when a later round merges.")
 
 
 class Html(str):
@@ -603,8 +470,8 @@ def milestone_periods(ms):
 
 def mark(prev, cur, better):
     """The change mark (an arrow, better or worse than the previous period) as HTML, or "": nothing when either
-    value is missing, they are equal as shown, or the row has no better or worse."""
-    if better is None or prev is None or cur is None or prev == cur:
+    value is missing, or they are equal as shown."""
+    if prev is None or cur is None or prev == cur:
         return ""
     good = (cur < prev) == (better == "lower")
     return '<span class="chg %s" title="%s than the previous period">%s</span>' % (
@@ -644,10 +511,7 @@ def s_milestones(db):
                        'apps/stats/milestones.json.</p>', "milestones")
     nums = milestone_numbers(db)
     periods = milestone_periods(ms)
-    repos = sorted({x[1] for rows in nums for x in rows if x[1] and any(in_period(x[0], lo, hi) for lo, hi, _ in periods)})
     body = [period_table([period_cells(nums, lo, hi) for lo, hi, _ in periods], periods, "All repos")]
-    for rp in repos:
-        body.append(details(period_table([period_cells(nums, lo, hi, rp) for lo, hi, _ in periods], periods), rp))
     body.append('<p class="sub">Each column is a period between two milestones (a commit on a repo\'s main, from '
                 'apps/stats/milestones.json): it runs from the milestone in its heading to the next one, or to '
                 'now. A branch counts in the period its first round started in, a review in its branch\'s, or '
@@ -664,56 +528,26 @@ def s_milestones(db):
     return section("Before and after", "".join(body), "milestones")
 
 
-def pct(v):
-    return "%.0f%%" % (100.0 * v)
-
-
 def s_tokens(db):
-    """stats.py's transcript views: est. $ by role, cache hit rate, subagent share, cost per merged branch."""
+    """stats.py's transcript views: est. $ by role, cost per merged branch."""
     body = ['<p class="sub">From the session transcripts (numbers only). Agent $ is an estimate: tokens at list '
             'prices, not a bill. Roles: main, agent, review, judge, other; subagents count toward their parent.</p>']
-    roles = db.q("SELECT role, repo, sessions, subagent_sessions, msgs, tokens_in, tokens_out, tokens_cache_w, "
-                 "tokens_cache_r, cost_usd_est, subagent_cost_usd_est, unpriced_msgs FROM v_tokens_by_role "
-                 "ORDER BY role, repo")
+    roles = db.q("SELECT role, sessions, tokens_in, tokens_out, tokens_cache_w, tokens_cache_r, cost_usd_est, "
+                 "unpriced_msgs FROM v_tokens_by_role ORDER BY role")
     body.append("<h3>Estimated $ by role (estimate)</h3>")
     if roles:
         by = {}
         for r in roles:
             b = by.setdefault(r[0], [0.0, 0, 0])
-            b[0] += r[9] or 0
-            b[1] += r[2] or 0
-            b[2] += sum(x or 0 for x in r[5:9])
+            b[0] += r[6] or 0
+            b[1] += r[1] or 0
+            b[2] += sum(x or 0 for x in r[2:6])
         body.append(hbars([(k, v[0], "%s: %s estimate, %d sessions, %s tokens" % (k, money(v[0]), v[1], compact(v[2])))
                            for k, v in sorted(by.items(), key=lambda kv: -kv[1][0])],
                           fmt=lambda v: money(v) + " est.", aria="estimated cost by role"))
-        unpriced = sum(r[11] or 0 for r in roles)
+        unpriced = sum(r[7] or 0 for r in roles)
         if unpriced:
             body.append('<p class="sub">%d messages had no known price and are not in the estimate.</p>' % unpriced)
-        body.append(details(table(
-            ["Role", "Repo", "Sessions", "Subagent sessions", "Messages", "Tokens in", "Tokens out", "Cache writes",
-             "Cache reads", "Est. $ (estimate)", "Subagent est. $ (estimate)", "Unpriced messages"],
-            [(r[0], r[1] or "–", r[2], r[3], compact(r[4]), compact(r[5]), compact(r[6]), compact(r[7]),
-              compact(r[8]), money(r[9]), money(r[10]), r[11]) for r in roles], set(range(2, 12)))))
-    else:
-        body.append('<p class="empty">no data yet</p>')
-    cache = db.q("SELECT role, tokens_cache_r, tokens_input, cache_hit_rate FROM v_cache_hit_rate ORDER BY role")
-    body.append("<h3>Cache hit rate by role</h3>")
-    if cache:
-        body.append('<p class="sub">Cache reads over all input tokens (fresh, cache writes and cache reads).</p>')
-        body.append(hbars([(r[0], 100.0 * (r[3] or 0), "%s: %s of %s input tokens" % (
-            r[0], pct(r[3] or 0), compact(r[2]))) for r in cache], fmt=lambda v: "%.0f%%" % v, aria="cache hit rate"))
-        body.append(details(table(["Role", "Cache reads", "Input tokens", "Hit rate"],
-                                  [(r[0], compact(r[1]), compact(r[2]), "–" if r[3] is None else pct(r[3]))
-                                   for r in cache], (1, 2, 3))))
-    else:
-        body.append('<p class="empty">no data yet</p>')
-    sub = db.q("SELECT role, sessions, subagent_sessions, tokens, subagent_token_share, cost_usd_est, "
-               "subagent_cost_usd_est, subagent_cost_share FROM v_subagent_share ORDER BY role")
-    body.append("<h3>Subagent share</h3>")
-    if sub:
-        body.append(table(["Role", "Sessions", "Subagent sessions", "Share of tokens", "Share of est. $ (estimate)"],
-                          [(r[0], r[1], r[2], "–" if r[4] is None else "%s of %s" % (pct(r[4]), compact(r[3])),
-                            "–" if r[7] is None else "%s of %s" % (pct(r[7]), money(r[5]))) for r in sub], (1, 2, 3, 4)))
     else:
         body.append('<p class="empty">no data yet</p>')
     per = db.q("SELECT repo, branch, merged_at, agent_sessions, agent_cost_usd_est, review_cost_usd, judge_cost_usd "
@@ -736,26 +570,12 @@ def s_tokens(db):
 
 
 def s_timeline(db):
-    rounds = db.q("SELECT substr(ended, 1, 10), COUNT(*), SUM(outcome = 'merged') FROM jobs WHERE round IS NOT NULL "
-                  "AND ended IS NOT NULL GROUP BY 1 ORDER BY 1")
     cost = db.q("SELECT substr(finished, 1, 10), SUM(cost_usd), COUNT(*) FROM reviews WHERE finished IS NOT NULL "
                 "AND kind IN %s AND %s GROUP BY 1 ORDER BY 1" % (QUEUE_KINDS, queue_only(db)))
-    rules = db.q("SELECT substr(ts, 1, 10), repo, sha, subject FROM rule_changes WHERE ts IS NOT NULL ORDER BY ts, repo, sha")
-    marks = {}
-    for d, repo, sha, subject in rules:
-        marks[d] = (marks[d] + "; " if d in marks else "rule change %s: " % d) + "%s %s %s" % (repo, sha, subject)
-    body = ['<h3>Rounds per day <span class="n">n=%d</span></h3>' % sum(r[1] for r in rounds),
-            '<p class="sub">A dashed line marks a day the rules changed (claude/rules, CLAUDE.md, review.sh, '
-            'claude/agents): compare first-pass yield and precision before and after.</p>' if rules else "",
-            columns([(d[5:], c, "%s: %d rounds, %d merged" % (d, c, mg or 0)) for d, c, mg in rounds], aria="rounds per day",
-                    marks=marks, keys=[d for d, _, _ in rounds]),
-            '<h3>Queue review cost per day <span class="n">n=%d reviews (code, tests, judge)</span></h3>' % sum(r[2] for r in cost),
+    body = ['<h3>Queue review cost per day <span class="n">n=%d reviews (code, tests, judge)</span></h3>' % sum(r[2] for r in cost),
             columns([(d[5:], c or 0, "%s: %s in %d reviews" % (d, money(c), n)) for d, c, n in cost], fmt=money,
                     aria="review cost per day", whole=False),
-            details(table(["Day", "Rounds", "Merged"], [(d, c, mg or 0) for d, c, mg in rounds], (1, 2)), "Rounds table"),
-            details(table(["Day", "Review cost", "Reviews"], [(d, money(c), n) for d, c, n in cost], (1, 2)), "Cost table"),
-            '<h3>Rule changes <span class="n">n=%d</span></h3>' % len(rules),
-            details(table(["Day", "Repo", "Commit", "Subject"], rules), "Rule changes (%d)" % len(rules))]
+            details(table(["Day", "Review cost", "Reviews"], [(d, money(c), n) for d, c, n in cost], (1, 2)), "Cost table")]
     # A week is the date of its Monday: one row even when it runs into the new year.
     weeks = db.q("SELECT date(ended, 'weekday 0', '-6 days'), COUNT(*), SUM(outcome = 'merged'), "
                  "SUM(outcome = 'merged' AND round = 1) FROM jobs WHERE round IS NOT NULL AND ended IS NOT NULL "
@@ -775,21 +595,6 @@ def s_timeline(db):
     return section("Timeline", "".join(body), "timeline")
 
 
-def s_repos(db):
-    rows = db.q("SELECT ifnull(repo, '(unknown)'), COUNT(*), SUM(outcome = 'merged'), "
-                "SUM(outcome = 'merged' AND round = 1), SUM(outcome IN ('failed', 'escalated')) "
-                "FROM jobs WHERE round IS NOT NULL AND ended IS NOT NULL GROUP BY 1 ORDER BY 1")  # finished rounds
-    cost = dict(db.q("SELECT ifnull(repo, '(unknown)'), SUM(cost_usd) FROM reviews WHERE kind IN %s AND %s GROUP BY 1"
-                     % (QUEUE_KINDS, queue_only(db))))
-    med = {}
-    for repo, r in db.q("SELECT ifnull(repo, '(unknown)'), rounds FROM v_rounds_per_branch"):
-        med.setdefault(repo, []).append(r)
-    out = [(repo, n, mg or 0, share(fp or 0, mg or 0), "%g" % statistics.median(med[repo]) if med.get(repo) else "–",
-            f or 0, money(cost.get(repo))) for repo, n, mg, fp, f in rows]
-    return section("By repo", table(["Repo", "Rounds", "Merged", "First-pass yield", "Median rounds", "Failed rounds",
-                                     "Review cost"], out, (1, 2, 4, 5, 6)), "repos")
-
-
 def last_ingested(db, path):
     """meta's last_ingest as local time, else the db file's time (said so)."""
     last = db.one("SELECT value FROM meta WHERE key = 'last_ingest'")
@@ -805,16 +610,10 @@ def last_ingested(db, path):
 
 def s_data(db, path):
     when = last_ingested(db, path)
-    counts = []
-    for t in ("jobs", "reviews", "findings", "events_raw", "sessions", "usage_daily", "checks", "main_commits",
-              "rule_changes"):
-        r = db.one("SELECT COUNT(*) FROM %s" % t) if db.has(t) else None
-        counts.append((t, r[0] if r else "no table yet"))
-    body = ('<p>Last ingested: %s. Generated %s.</p>%s<p class="sub">The data stays on this '
+    body = ('<p>Last ingested: %s. Generated %s.</p><p class="sub">The data stays on this '
             'machine: the db and this page live outside any git checkout, and this page loads nothing from the '
             'network. Opened by raptor-stats, it talks only to its own local server (serve.py, on 127.0.0.1), '
-            'for Refresh.</p>' % (e(when), e(datetime.datetime.now().strftime("%Y-%m-%d %H:%M")),
-                              table(["Table", "Rows"], counts, (1,))))
+            'for Refresh.</p>' % (e(when), e(datetime.datetime.now().strftime("%Y-%m-%d %H:%M"))))
     return section("Data", body, "data")
 
 
@@ -1099,31 +898,19 @@ border-right:1.5px solid var(--text-secondary);border-bottom:1.5px solid var(--t
 transform:translateY(-2px) rotate(45deg)}
 section>details:not([open])>summary::after{transform:rotate(-45deg)}
 section>details>summary h2{margin:0}
-#headline{background:none;border:0;box-shadow:none}
-#headline>details{padding:0}#headline>details>summary{margin:0;padding:0 0 12px}#headline>details>summary:hover{background:none}
 .kb-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
 @media (min-width:1420px){.sections{display:grid;grid-template-columns:1fr 1fr;column-gap:16px;row-gap:16px;
 align-items:start;margin:16px 0}.sections>section{margin:0;min-width:0}.wide{grid-column:1/-1}.kb-layout{grid-template-columns:minmax(260px,1fr) minmax(0,2fr)}}
-.sub,.empty,.legend{color:var(--text-secondary)}.empty{font-style:italic}
+.sub,.empty{color:var(--text-secondary)}.empty{font-style:italic}
 .n{display:inline-flex;align-items:center;height:20px;padding:0 8px;margin-left:8px;border:1px solid var(--border);
 border-radius:999px;background:var(--tint);color:var(--text-secondary);font-size:12px;font-weight:500;vertical-align:1px}
 td .n,th .n{display:block;height:auto;padding:0;margin:0;border:0;background:none;font-size:12px;font-weight:400}
 .chg{margin-left:4px;font-weight:600}.chg.better{color:var(--series-3)}.chg.worse{color:var(--warn)}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:16px}
-.tile{background:var(--surface-1);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);padding:16px 18px}
-.tl{color:var(--text-secondary);font-size:12px;font-weight:500}
-.tv{font-size:24px;font-weight:600;margin:6px 0 2px;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-.ts{color:var(--muted);font-size:12px}
 .chart{width:100%;max-width:722px;height:auto;display:block}.chart text{font:12px system-ui,-apple-system,"Segoe UI",sans-serif}
 .lbl,.val{fill:var(--text-primary)}.tick{fill:var(--muted);font-variant-numeric:tabular-nums}
 .grid{stroke:var(--grid);stroke-width:1;stroke-dasharray:3 3}.axis{stroke:var(--axis);stroke-width:1}
-.s1{fill:var(--series-1)}.s2{fill:var(--series-2)}.s3{fill:var(--series-3)}.track{fill:var(--track)}
-.inside{fill:#fff;font-weight:600}.hit{fill:transparent}.mark:hover path,.mark:hover rect:not(.hit){opacity:.8}
-.legend span{margin-right:14px;white-space:nowrap}
-.rule-mark{stroke:var(--series-2);stroke-width:2;stroke-dasharray:4 3}
-.sw{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
-i.s1{background:var(--series-1)}i.s2{background:var(--series-2)}i.s3{background:var(--series-3)}
-.pair{display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:722px}@media (max-width:640px){.pair{grid-template-columns:1fr}}
+.s1{fill:var(--series-1)}
+.hit{fill:transparent}.mark:hover path,.mark:hover rect:not(.hit){opacity:.8}
 table{border-collapse:separate;border-spacing:0;width:100%;margin:8px 0;font-size:13px;border:1px solid var(--border);
 border-radius:10px;overflow:hidden}
 th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--grid);overflow-wrap:anywhere}
@@ -1215,7 +1002,7 @@ border-radius:6px;background:var(--tint)}
 .kb-article table{width:auto}
 .kb-figure{margin:12px 0}.kb-figure svg{display:block;max-width:100%;height:auto}
 .kb-figure figcaption{margin-top:4px;font-size:12px;color:var(--text-secondary)}
-@media (forced-colors:active){.s1,.s2,.s3{fill:CanvasText}nav a{color:LinkText}}
+@media (forced-colors:active){.s1{fill:CanvasText}nav a{color:LinkText}}
 """
 
 
@@ -1242,8 +1029,8 @@ def p_queue_now(db, dbpath):
 
 def p_queue_stats(db, dbpath):
     m = metrics(db)
-    return [s_headline(m), s_rework(db, m), s_review_value(db, m), s_milestones(db), s_tokens(db), s_timeline(db),
-            s_repos(db), s_data(db, dbpath)]
+    return [s_rework(db, m), s_review_value(db, m), s_milestones(db), s_tokens(db), s_timeline(db),
+            s_data(db, dbpath)]
 
 
 def kb_meta(a):

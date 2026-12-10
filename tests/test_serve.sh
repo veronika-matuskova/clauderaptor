@@ -127,7 +127,11 @@ assert_contains "it is Queue now" "$R" '<title>Queue now · clauderaptor stats</
 # The sidebar's links on a served page point at the server, with its token.
 assert "pages A10: the served sidebar's page links carry the token" test \
   "$(grep -o '<nav.*</nav>' <<<"$R" | grep -o 'href="[^"]*"' | sed -E 's/#[a-z-]+"$/"/' | sort | uniq -c | tr -s ' ' | tr '\n' '|')" = \
-  " 1 href=\"/?t=$TOKEN\"| 1 href=\"/done.html?t=$TOKEN\"| 1 href=\"/kb.html?t=$TOKEN\"| 9 href=\"/queue-stats.html?t=$TOKEN\"| 1 href=\"/tasks.html?t=$TOKEN\"|"
+  " 1 href=\"/?t=$TOKEN\"| 1 href=\"/done.html?t=$TOKEN\"| 1 href=\"/kb.html?t=$TOKEN\"| 7 href=\"/queue-stats.html?t=$TOKEN\"| 1 href=\"/tasks.html?t=$TOKEN\"|"
+
+# text_of <html>: its visible text on one line, tags gone
+text_of() { python3 -I -B -c 'import html, re, sys
+print(html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", sys.argv[1]))))' "$1"; }
 
 echo "-- the Queue stats page"
 R="$(req "$PORT" GET "/queue-stats.html?t=$TOKEN")"
@@ -143,10 +147,10 @@ assert_contains "pages A11: not in a frame" "$R" "X-Frame-Options: DENY"
 assert_contains "pages A11: not cached" "$R" "Cache-Control: no-store"
 assert_contains "pages A11: no referrer" "$R" "Referrer-Policy: no-referrer"
 assert_contains "pages A11: it is Queue stats" "$R" '<title>Queue stats · clauderaptor stats</title>'
-assert_contains "the page has the db's numbers" "$R" 'Merged branches</div><div class="tv">1<'
+assert_contains "the page has the db's numbers" "$(text_of "$R")" "Agent cost found for 0 of 1 merged branches"
 assert "pages A10: its sidebar's page links carry the token" test \
   "$(grep -o '<nav.*</nav>' <<<"$R" | grep -o 'href="[^"]*"' | sed -E 's/^href="#[a-z-]+"$/#/' | sort | uniq -c | tr -s ' ' | tr '\n' '|')" = \
-  " 8 #| 1 href=\"/?t=$TOKEN\"| 1 href=\"/done.html?t=$TOKEN\"| 1 href=\"/kb.html?t=$TOKEN\"| 1 href=\"/queue-stats.html?t=$TOKEN\"| 1 href=\"/tasks.html?t=$TOKEN\"|"
+  " 6 #| 1 href=\"/?t=$TOKEN\"| 1 href=\"/done.html?t=$TOKEN\"| 1 href=\"/kb.html?t=$TOKEN\"| 1 href=\"/queue-stats.html?t=$TOKEN\"| 1 href=\"/tasks.html?t=$TOKEN\"|"
 assert "pages A12: no token: 403" test "$(code "$PORT" GET /queue-stats.html)" = 403
 echo "-- the Tasks page (request 28, part 3)"
 R="$(req "$PORT" GET "/tasks.html?t=$TOKEN")"
@@ -237,7 +241,7 @@ assert "pages A12: and isn't used up there: it then opens /" test "$(code "$PORT
 assert "pages A12: once" test "$(code "$PORT" GET "/?k=$tk")" = 403
 
 echo "-- refresh picks up new data"
-assert_contains "no sessions yet" "$(body "$PORT" GET "/queue-stats.html?t=$TOKEN")" '<tr><td>sessions</td><td class="num">0</td></tr>'
+assert_contains "no sessions yet: no cost by role" "$(body "$PORT" GET "/queue-stats.html?t=$TOKEN")" '<h3>Estimated $ by role (estimate)</h3><p class="empty">no data yet</p>'
 assert_contains "the queue: nothing yet" "$(body "$PORT" GET "/?t=$TOKEN")" '<div class="repo-head"><h3>app</h3></div><p class="empty">Nothing running or queued.</p>'
 event 2
 # a branch queued since: Queue now reads the queue's files at each rebuild
@@ -250,8 +254,8 @@ printf '%s\n' '{"type":"assistant","timestamp":"2026-10-02T10:00:00.000Z","sessi
 R="$(req "$PORT" POST /refresh "X-Raptor-Token: $TOKEN" "Origin: http://127.0.0.1:$PORT")"
 assert "200" test "$(head -1 <<<"$R")" = 200
 assert_contains "ok" "$R" '{"ok": true, "message": "refreshed"}'
-assert_contains "pages A14: the stats page has the new numbers" "$(body "$PORT" GET "/queue-stats.html?t=$TOKEN")" 'Merged branches</div><div class="tv">2<'
-assert_contains "pages A14: and so does its file" "$(cat "$QS")" 'Merged branches</div><div class="tv">2<'
+assert_contains "pages A14: the stats page has the new numbers" "$(text_of "$(body "$PORT" GET "/queue-stats.html?t=$TOKEN")")" "Agent cost found for 0 of 2 merged branches"
+assert_contains "pages A14: and so does its file" "$(text_of "$(cat "$QS")")" "Agent cost found for 0 of 2 merged branches"
 assert_contains "the page shows the queue as it is now" "$(body "$PORT" GET "/?t=$TOKEN")" \
   '<h4>Queued</h4><ol class="q"><li><span class="qb">feat/now-queued</span><span class="when">waiting '
 assert_contains "and its header counts it" "$(body "$PORT" GET "/?t=$TOKEN")" '<h3>app</h3><span class="badge">1 queued</span>'
@@ -260,7 +264,7 @@ assert_not_contains "which has no script" "$(cat "$OUT")" "<script"
 assert "and stays 0600" test "$(stat -c %a "$OUT")" = 600
 assert_not_contains "pages A14: the stats file has no script" "$(cat "$QS")" "<script"
 assert "pages A14: and stays 0600" test "$(stat -c %a "$QS")" = 600
-assert_contains "the ingest read --projects" "$(body "$PORT" GET "/queue-stats.html?t=$TOKEN")" '<tr><td>sessions</td><td class="num">1</td></tr>'
+assert_contains "the ingest read --projects: a session's cost by role" "$(body "$PORT" GET "/queue-stats.html?t=$TOKEN")" '<h3>Estimated $ by role (estimate)</h3><svg'
 assert_contains "tasks A15: after the refresh, /tasks.html shows the added folder" "$(body "$PORT" GET "/tasks.html?t=$TOKEN")" '<section id="epic-delta" class="wide">'
 assert_contains "A14: after the refresh, /kb.html lists the added article" "$(body "$PORT" GET "/kb.html?t=$TOKEN")" 'data-kb-title="Added later"'
 assert_contains "the page shows a failed refresh's error, and reloads only on ok" "$(body "$PORT" GET "/?t=$TOKEN")" \
@@ -363,7 +367,7 @@ python3 -I -B "$RP" --db "$DB" --out "$TMP/xo/x.html" >/dev/null 2>&1
 start_server "$SD3" --out "$TMP/xo/x.html" --idle 120
 R="$(req "$PORT" GET "/queue-stats.html?t=$TOKEN")"
 assert "pages A11: 200 from <dir>/queue-stats.html (none in the stats folder)" test "$(head -1 <<<"$R")" = 200 -a ! -e "$SD3/queue-stats.html"
-assert_contains "pages A11: Merged branches" "$R" 'Merged branches</div><div class="tv">'
+assert_contains "pages A11: Cost per merged branch" "$R" "<h3>Cost per merged branch</h3>"
 assert_contains "pages A11: / is x.html" "$(body "$PORT" GET "/?t=$TOKEN")" '<title>Queue now · clauderaptor stats</title>'
 mv "$TMP/xo/queue-stats.html" "$TMP/xo/moved.html"
 assert "pages A11: and it is that file: gone, 503" test "$(code "$PORT" GET "/queue-stats.html?t=$TOKEN")" = 503

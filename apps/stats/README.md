@@ -2,8 +2,8 @@
 
 # clauderaptor stats
 
-How effective the PR queue is: rounds to merge, first-pass yield, review cost, how often the judge confirms the
-reviewers' findings, tokens and cache use from the Claude transcripts. It reads the queue's
+How effective the PR queue is: why rounds failed, review cost, the cost per review kind and level, tokens from
+the Claude transcripts. It reads the queue's
 state and the transcripts into a local SQLite db and renders it as one self-contained HTML page, opened in its own
 Edge app window under WSL.
 
@@ -53,8 +53,8 @@ folded (a page with sections by its chevron); the served pages remember what is 
 Each section is a card that can be collapsed by clicking its heading, and the served page remembers collapsed
 sections across Refresh (the plain file starts with all open).
 
-From a 1420px window (the 248px sidebar leaves 1172px for the page) Queue stats shows two columns: Headline, Cost and tokens,
-Timeline and By repo span both, Rework sits next to Review value, and Data comes last. Charts never
+From a 1420px window (the 248px sidebar leaves 1172px for the page) Queue stats shows two columns: Before and after, Cost and
+tokens and Timeline span both, Rework sits next to Review value, and Data comes last. Charts never
 render larger than in one column (722px); tables use the section's full width. The theme picker in the top bar
 switches between Default (light or dark, as the system is set) and Iris (skydeck's palette, MIT), which is dark only;
 the served page keeps the choice in a cookie on 127.0.0.1, so it survives Refresh and a new `raptor-stats` run (which
@@ -97,8 +97,8 @@ not from the db, so Refresh shows the current queue; "As of" says when that was.
 
 Each review's sidecar says who ran it: `"by": "queue"` when `pr-queue.sh` ran it (`REVIEW_BY=queue`), else
 `"by": "agent"`, an agent's own `review.sh` run before it queues the branch. `stats.py` keeps it as `reviews.run_by`
-(a review without the mark is the queue's). The queue's numbers count only its own reviews: the headline, Review
-value, the test rows of Before and after, the Timeline and By repo. Review value lists the agents' reviews in a
+(a review without the mark is the queue's). The queue's numbers count only its own reviews: Review
+value's cost per kind and level, the test rows of Before and after and the Timeline. Review value lists the agents' reviews in a
 table of their own, "Agents' reviews before queueing" (a suite audit, which the queue never runs, is listed there
 too), with how many the queue reused as "already reviewed as ready": a reused review keeps the agent's mark. Their
 cost still counts toward their branch's in Cost and tokens. When the queue reviews a commit again whose agent
@@ -109,12 +109,11 @@ agent review leaves the stats, and its session's cost moves to the agent estimat
 
 A milestone is a commit on a repo's main that splits the stats into periods, such as the merge of a rule change.
 The report's "Before and after" section is one table with a column per period, oldest to newest: "Start", then
-one column per milestone, headed by its name and date, running to the next milestone (or now). Its rows, each with
+one column per milestone, headed by its name and date, running to the next milestone (or now). Its five rows, each with
 its n in small text: weak tests found per test review (mutation findings); the mutants the tests missed, the share
 of the mutants the test reviews tried that survived (over the test reviews that report counts, which are its n;
 "no mutants tried" when they tried none); the share of test-review and of code-review findings the judge kept;
-the branches through on the first try; and last, the share of test-review findings that are mutations (of their
-findings with a category, those of kind mutation).
+and last, the branches through on the first try.
 
 A branch is through on the first try when its first round has finished (merged, ready, failed or escalated; a
 first round still queued or running doesn't count yet) and merged (or ended ready, with the PR left open). A
@@ -129,12 +128,11 @@ How to read it:
   with it, and a review without a job by its own time. A start exactly at a milestone's time is in the column it opens.
 - An arrow (green for better, red for worse than the previous period; hover for the words) shows from the second
   column on, when both values are numbers and differ as shown. Lower is better for the first two rows, higher for
-  the next three; the last row never gets an arrow, because a share of kinds is neither.
+  the next three.
 - The small n is how many branches, reviews or rulings the value is over. Below 5 the cell shows a dash, and
   hovering it says "not enough data" (or "no mutants tried").
-- All repos comes first. Each repo with data in any period follows as a folded table, under the repo's name (a
-  review's repo, else its branch's).
-- Under the tables: what each row counts, then the milestones, each with its note folded. A milestone not on main
+- The table counts all repos, including the reviews and rulings that have no repo.
+- Under the table: what each row measures, then the milestones, each with its note folded. A milestone not on main
   yet has no column and is listed as "not on main yet".
 
 To add one, append an entry to `apps/stats/milestones.json` (a committed list, `[]` at first) once its commit is

@@ -34,6 +34,10 @@ c = sqlite3.connect(sys.argv[1]); c.executescript(sys.argv[2]); c.commit()' "$1"
 text() { python3 -I -B -c 'import html, re, sys
 s = re.sub(r"<(style|title)>.*?</\1>", "", open(sys.argv[1]).read(), flags=re.S)
 print(html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", s))))' "$1"; }
+# sect <html file> <section id>: the visible text of that section, and nothing else
+sect() { python3 -I -B -c 'import html, re, sys
+s = re.search(r"<section id=\"%s\".*?</section>" % re.escape(sys.argv[2]), open(sys.argv[1]).read(), flags=re.S).group(0)
+print(html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", s))).strip())' "$1" "$2"; }
 # qs <--out file>: the Queue stats page written next to it
 qs() { echo "${1%/*}/queue-stats.html"; }
 
@@ -406,10 +410,6 @@ assert "a ready review with no cost: the report is written" test -f "$TMP/o/noco
 assert_contains "its cost per ready is a dash" "$(text "$(qs "$TMP/o/nocost.html")")" "judge – 1 – – not enough data (n=1) –"
 
 echo "-- the queue's reviews apart from the agents' own (reviews.run_by)"
-# sect <html file> <section id>: the visible text of that section, and nothing else
-sect() { python3 -I -B -c 'import html, re, sys
-s = re.search(r"<section id=\"%s\".*?</section>" % re.escape(sys.argv[2]), open(sys.argv[1]).read(), flags=re.S).group(0)
-print(html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", s))).strip())' "$1" "$2"; }
 AGENTS_SUB="Reused by the queue: those it found already reviewed as ready."
 # A queue test review ($0.50, 10 mutants tried, 6 caught) and an agent's ($0.90, 10 tried, 2 caught, ready), which
 # the queue reused once.
@@ -520,6 +520,7 @@ assert_not_contains "A9: no Cache hit rate" "$T4" "Cache hit rate"
 assert_not_contains "A9: no Subagent share" "$T4" "Subagent share"
 assert_not_contains "A9: no Subagent est." "$T4" "Subagent est."
 H4="$(cat "$(qs "$TMP/o/tokens.html")")"
+assert_contains "est. \$ by role: the agent tooltip has its sessions and all its tokens" "$H4" "agent: \$20.00 estimate, 5 sessions, 758.5K tokens"
 assert_contains "a role name is escaped" "$H4" "&lt;b&gt;main&lt;/b&gt;"
 assert_contains "a branch name is escaped" "$H4" "&lt;i&gt;feat/two&lt;/i&gt;"
 # tokslice <text>: the Cost and tokens section's text, from after the sidebar's text
@@ -1032,6 +1033,7 @@ MG0="$TMP/out/msghost.db"; cp "$MS" "$MG0"
 sql "$MG0" "INSERT INTO jobs (job_id, repo, branch, round, outcome) VALUES ('g1', 'ghost', 'feat/g', 1, 'merged');"
 report --db "$MG0" --out "$TMP/o/msghost.html" >/dev/null
 assert "A6: a repo whose only row has no start time (in no period) has no table" test -z "$(repos "$(qs "$TMP/o/msghost.html")")"
+assert "A7: and the row counts nowhere: All repos is the same as without it" test "$(grid "$(qs "$TMP/o/msghost.html")")" = "$MG"
 echo "-- before and after: only the queue's test reviews"
 # A11: five queue test reviews after a milestone (1 mutation finding each, 2 of 10 mutants surviving), and an agent's
 # with mutation findings and survivors of its own: the test rows of Before and after are the same as without it.

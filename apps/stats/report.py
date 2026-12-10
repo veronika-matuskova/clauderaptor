@@ -1373,13 +1373,11 @@ def theme_legend(board, colours):
                     key=lambda p: (p[1], p[0] is not None, p[0] or ""))
     bare = sorted({repo for repo, st in board if st.get("theme") is None}, key=lambda r: (r is not None, r or ""))
     prefixed = len({r for r, _ in themed}) >= 2
-    if not prefixed:
-        bare = bare[:1]  # the items would read alike: one "no theme" item (with the first repo's data-repo)
     items = []
     for repo, theme in themed + [(r, None) for r in bare]:
         c = colours.get((repo, theme)) if theme is not None else None
         text = ("no theme" if theme is None else e(theme))
-        if prefixed:
+        if prefixed or (theme is None and len(bare) > 1):  # one item per repo, each filterable: told apart by its repo
             text = "%s · %s" % ("no repo" if repo is None else e(repo), text)
         items.append('<li class="legend-item" data-repo="%s"><span class="legend-dot"%s></span>%s</li>'
                      % (e(NO_REPO if repo is None else repo),

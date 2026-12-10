@@ -2425,9 +2425,13 @@ bstore lg5 '{"epics": [{"name": "a", "repo": "app", "stories": [["1", "S1", "", 
 assert "tasks A7: themes from one repo group and a no-theme story of another: the themes come from one group, so no repo prefix; the no-theme item keeps its own data-repo" test "$(blegend "$BP")" = 'app | Q | teal
 zed | no theme | grey'
 bstore lg6 '{"epics": [{"name": "a", "repo": "app", "stories": [["1", "S1", "", "in progress", [], "Q"]]}, {"name": "b", "repo": "zed", "stories": [["1", "S2", "", "idea"]]}, {"name": "c", "repo": null, "stories": [["1", "S3", "", "idea"]]}], "colours": [["app", "Q", "teal"]]}'
-assert "tasks A7: themes from one group, no-theme stories of two other repos: one grey no theme item, last" test "$(blegend "$BP")" = 'app | Q | teal
-(no repo) | no theme | grey'
-assert "tasks A7: and it is the only no theme item" test "$(blegend "$BP" | grep -c 'no theme')" -eq 1
+assert "tasks A7: themes from one group, no-theme stories of two other repos: one no theme item per repo (each stays under the repo filter), told apart by repo, last" test "$(blegend "$BP")" = 'app | Q | teal
+(no repo) | no repo · no theme | grey
+zed | zed · no theme | grey'
+bstore lg7 '{"epics": [{"name": "a", "repo": "app", "stories": [["1", "S1", "", "in progress", [], "Q"], ["2", "S2", "", "idea"], ["3", "S3", "", "idea"]]}, {"name": "b", "repo": "zed", "stories": [["1", "S4", "", "idea", [], "Q"]]}], "colours": [["app", "Q", "teal"], ["zed", "Q", "red"]]}'
+assert "tasks A7: two repos prefixed, two unthemed stories in one repo: that repo's no theme item once" test "$(blegend "$BP")" = 'app | app · Q | teal
+zed | zed · Q | red
+app | app · no theme | grey'
 # A8: the board is filterable by the served script
 assert "tasks A8: every card, item and legend item has a data-repo" test "$(grep -o '<li class="\(now-card\|next-item\|legend-item\)[^"]*"' "$TD/bd/tasks.html" | wc -l)" -eq "$(grep -o '<li class="\(now-card\|next-item\|legend-item\)[^"]*" data-repo="[^"]*"' "$TD/bd/tasks.html" | wc -l)"
 assert "tasks A8: the repo select: the same options as the Done page's" test "$(dopts "$TD/bd/tasks.html")" = "$(dopts "$TD/bd/done.html")"
@@ -2492,6 +2496,8 @@ c = r.CSS
 n = c.index("\n.now-card{")
 print(all(c.index("\n.nc-%s{" % k) > n for k in r.tasks.THEME_COLOURS))')" = True
 assert_contains "tasks A12: the legend dot has a size, a round shape and a grey background" "$CSSX" '.legend-dot{width:10px;height:10px;border-radius:50%;background:var(--muted)}'
+assert "tasks A12: each .nc-<colour> mixes its own --theme-<colour>" test "$(py 'import re
+print(all(re.search(r"\n\.nc-%s\{background:color-mix\(in srgb,var\(--theme-%s\) " % (k, k), r.CSS) for k in r.tasks.THEME_COLOURS))')" = True
 # A12: card tints keep the contrast of the text
 assert_contains "tasks A12: the eight .nc-<colour> rules have only a background" "$(py 'import re
 print(" ".join(re.findall(r"^\.nc-[a-z]+\{background:color-mix\(in srgb,var\(--theme-[a-z]+\) \d+%,var\(--surface-1\)\)\}$", r.CSS, re.M)).count("nc-"))')" 8

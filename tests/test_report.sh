@@ -2379,6 +2379,14 @@ out="$(rt dy "$DNS" "$DNX")"
 assert "done A3: 'yesterday' sorts with the undated stories, in stored order" test "$(dtitles "$TD/dy/done.html")" = "Dropped new|Same day A|Beta same day|Old done|Undated done|Beta undated dropped|Beta pure"
 assert_not_contains "done A3: and shows no <time>" "$(dentry "$TD/dy/done.html" "Beta pure")" "<time"
 assert_not_contains "done A3: nor does an undated story" "$(dentry "$DDD" "Undated done")" "<time"
+# A3: a date that matches the pattern but is not on the calendar counts as undated too, and the build does not fail
+sql "$DNS/tasks.db" "UPDATE stories SET status_changed = '2026-02-30T10:00:00Z' WHERE title = 'Beta pure'"
+out="$(rt dy2 "$DNS" "$DNX")"; rc=$?
+assert "done A3: an impossible date: report exits 0" test "$rc" -eq 0
+assert "done A3: and every page is written" test "$(find "$TD/dy2" -name "*.html" | wc -l)" -eq "$(find "$TD/dy" -name "*.html" | wc -l)"
+assert "done A3: it sorts with the undated stories, in stored order" test "$(dtitles "$TD/dy2/done.html")" = "Dropped new|Same day A|Beta same day|Old done|Undated done|Beta undated dropped|Beta pure"
+assert_not_contains "done A3: and shows no <time>" "$(dentry "$TD/dy2/done.html" "Beta pure")" "<time"
+assert_contains "done A3: a valid date still shows its <time>" "$(dentry "$TD/dy2/done.html" "Dropped new")" "<time datetime="
 # A5: the local date, on both sides of midnight
 DTZS="$TMP/dntzstate"; DTZX="$TMP/dntztasks"
 mkstore2 "$DTZS" "$DTZX" '{"epics": [{"name": "t", "repo": "r", "stories": [
@@ -2429,6 +2437,10 @@ assert_contains "done A11: only open stories: the one line" "$(text "$TD/onlyope
 assert_not_contains "done A11: and no filters" "$(cat "$TD/onlyopen/done.html")" 'id="status-filter"'
 assert_not_contains "done A11: nor the none line" "$(cat "$TD/onlyopen/done.html")" 'id="filter-none"'
 assert_contains "done A11: a store of junk bytes: the reason, escaped, and the page still built" "$(text "$TD/bad1/done.html")" "can't read the task store $BS/tasks.db: file is not a database"
+mkdir -p "$TMP/ts<b>&amp;junk"; printf 'not a database' >"$TMP/ts<b>&amp;junk/tasks.db"
+rt bad3 "$TMP/ts<b>&amp;junk" "$TMP/dnopentasks" >/dev/null; DE="$(cat "$TD/bad3/done.html")"
+assert_contains "done A11: the error line escapes the store path" "$DE" "can't read the task store $TMP/ts&lt;b&gt;&amp;amp;junk/tasks.db: "
+assert_not_contains "done A11: and no raw tag from that path is in the page" "$DE" "ts<b>"
 assert_not_contains "done A11: no filters on the error line" "$(cat "$TD/bad1/done.html")" 'id="repo-filter"'
 # A11: load_theme_colours fails while load works (no colour column): the error line, not a failed build
 DCS="$TMP/dncolstate"; mkstore2 "$DCS" "$TMP/dncoltasks" '{"epics": [{"name": "c", "repo": "r", "stories": [["1", "Done", "", "done", [], "T"]]}], "colours": [["r", "T", "blue"]]}' || echo "mkstore2 failed"

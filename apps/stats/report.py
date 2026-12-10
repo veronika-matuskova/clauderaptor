@@ -1402,9 +1402,20 @@ def repo_filter(epics):
             '<select id="repo-filter">%s</select>%s</span></label>' % ("".join(opts), CHEV))
 
 
-def shown_date(raw):
-    """<time> with the local date of a UTC timestamp (tasks.DATE_RE); "" when there is none or it doesn't match."""
+def real_date(raw):
+    """True for a UTC timestamp that matches tasks.DATE_RE and exists on the calendar (not 2026-02-30)."""
     if not isinstance(raw, str) or not tasks.DATE_RE.fullmatch(raw):
+        return False
+    try:
+        time.strptime(raw, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return False
+    return True
+
+
+def shown_date(raw):
+    """<time> with the local date of a UTC timestamp; "" when there is none, it doesn't match or doesn't exist."""
+    if not real_date(raw):
         return ""
     return '<time datetime="%s">%s</time>' % (e(raw), datetime.datetime.fromtimestamp(stats.epoch(raw)).strftime("%Y-%m-%d"))
 
@@ -1450,7 +1461,7 @@ def p_done(db, dbpath):
 
     def dated(item):
         d = item[1].get("status_changed")
-        return isinstance(d, str) and bool(tasks.DATE_RE.fullmatch(d))
+        return real_date(d)
     newest = sorted((x for x in found if dated(x)), key=lambda x: x[1]["status_changed"], reverse=True)  # stable
     body = ('<div class="done-filters"><div id="status-filter" role="group" aria-label="Status" hidden>'
             '<button type="button" data-show="" aria-pressed="true">All</button>'

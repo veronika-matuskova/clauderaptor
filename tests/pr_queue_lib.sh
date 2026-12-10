@@ -1,0 +1,251 @@
+# shellcheck shell=bash
+# Shared setup of the tests/test_pr_queue_<part>.sh files (tests for pr-queue.sh): sourced by them, never run by
+# itself and not a test file (it has no asserts and no `finish`). A part sources tests/lib.sh itself, first.
+export TQ="$TMP/t" PR_QUEUE_DIR="$TMP/state" PR_QUEUE_CHECKS_WAIT=0 PR_QUEUE_POLL=0.2
+# review.sh reads the user's rules: give it a stand-in for ~/.claude, which the tests never touch.
+export CLAUDE_CONFIG_DIR="$TMP/claude-config"; mkdir -p "$CLAUDE_CONFIG_DIR"
+echo "Stand-in user rule." > "$CLAUDE_CONFIG_DIR/CLAUDE.md"
+unset REVIEW_DIR REVIEW_TIMEOUT PR_QUEUE_REVIEW REVIEW_MODEL REVIEW_EFFORT REVIEW_CONFIG   # reviews go to $PR_QUEUE_DIR/reviews, not a real folder
+unset SNIFF_CONFIG SNIFF_IN_SESSION REVIEW_SNIFF REVIEW_BY REVIEW_BRIEF   # REVIEW_BY, REVIEW_BRIEF: a test review of this repo sets them
+mkdir -p "$TQ/bin" "$TQ/passed"
+Q() { PATH="$TQ/bin:$PATH" bash "$ROOT/scripts/queue/pr-queue.sh" "$@" </dev/null 2>&1; }
+
+# gh: one PR, number 7. Its state, branch and body live in files under $TQ; its head is the branch on origin.
+# $TQ/checks_seq: check results to report, one per call (the last repeats): pass, fail, pending, cancel, none.
+# $TQ/head_lag: report a stale head this many times. $TQ/on_checks: a script run once, at the first checks call.
+cat > "$TQ/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$TQ/gh.log"
+origin="$(dirname "$TQ")/origin.git"
+case "$1 $2" in
+  "pr view")
+    [ -f "$TQ/pr_state" ] || exit 1
+    case "$5" in
+      number,state) [ "$(cat "$TQ/pr_state")" = OPEN ] && echo 7 ;;
+      number) echo 7 ;;
+      body) cat "$TQ/pr_body" ;;
+      state) cat "$TQ/pr_state" ;;
+      mergeCommit) echo 1234567890abcdef ;;
+      headRefOid)
+        n="$(cat "$TQ/head_lag" 2>/dev/null || echo 0)"
+        if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$TQ/head_lag"; echo stale; exit 0; fi
+        git --git-dir="$origin" rev-parse "refs/heads/$(cat "$TQ/pr_branch")" ;;
+    esac ;;
+  "pr create")
+    shift 2; title=""; body=""; head=""
+    while [ $# -gt 0 ]; do
+      case "$1" in --title) title="$2" ;; --body-file) body="$2" ;; --head) head="$2" ;; esac; shift
+    done
+    [ -f "$body" ] || { echo "open $body: no such file or directory" >&2; exit 1; }
+    echo "gh-create $title" >> "$TQ/created.log"
+    cp "$body" "$TQ/pr_body"; echo OPEN > "$TQ/pr_state"; echo "$head" > "$TQ/pr_branch" ;;
+  "pr edit") cp "$5" "$TQ/pr_body" ;;
+  "pr checks")
+    [ -f "$TQ/on_checks" ] && { bash "$TQ/on_checks"; rm -f "$TQ/on_checks"; }
+    s=pass
+    if [ -s "$TQ/checks_seq" ]; then
+      s="$(head -1 "$TQ/checks_seq")"; [ "$(wc -l < "$TQ/checks_seq")" -gt 1 ] && sed -i 1d "$TQ/checks_seq"
+    fi
+    case "$s" in
+      none) echo "no checks reported on the branch" >&2; exit 1 ;;
+      pending) printf 'pass\tLint\npending\tChecks\n'; exit 8 ;;
+      pass) printf 'pass\tLint\npass\tChecks\n' ;;
+      *) printf 'pass\tLint\n%s\tChecks\n' "$s"; exit 1 ;;
+    esac ;;
+  "pr merge")
+    [ -f "$TQ/merge_fail" ] && exit 1
+    want="$(sed -n 's/.*--match-head-commit \([^ ]*\).*/\1/p' <<<"$*")"
+    [ "$want" = "$(git --git-dir="$origin" rev-parse "refs/heads/$(cat "$TQ/pr_branch")")" ] || exit 1
+    echo MERGED > "$TQ/pr_state" ;;
+esac
+EOF
+# node: only `node scripts/e2e-gate.mjs pr-line`: prints the pass line when HEAD has a recorded pass, else fails.
+cat > "$TQ/bin/node" <<'EOF'
+#!/usr/bin/env bash
+sha="$(git rev-parse HEAD)"
+[ -f "$TQ/passed/$sha" ] || exit 1
+printf 'Full end-to-end suite passed locally on `%s` (1 passed).\n' "$sha"
+EOF
+# npm run test:e2e:full: records whether it ran under the e2e lock (and if it got PR_QUEUE_CHILD), then passes
+# unless $TQ/e2e_fail exists (it exits with the code in it, else 1). $TQ/on_e2e: a script run once, first. $TQ/e2e_nopass: it passes, but records no
+# pass (so e2e-gate.mjs pr-line fails).
+cat > "$TQ/bin/npm" <<'EOF'
+#!/usr/bin/env bash
+[ -f "$TQ/on_e2e" ] && { bash "$TQ/on_e2e"; rm -f "$TQ/on_e2e"; }
+if flock -n "$PR_QUEUE_DIR/e2e.lock" true; then echo "$* unlocked" >> "$TQ/npm.log"; else echo "$* locked" >> "$TQ/npm.log"; fi
+if [ -n "${PR_QUEUE_CHILD+set}" ]; then echo "inherited PR_QUEUE_CHILD" >> "$TQ/npm.log"; fi
+[ -f "$TQ/e2e_fail" ] && exit "$(grep -m1 . "$TQ/e2e_fail" || echo 1)"   # its exit code, if it has one
+[ -f "$TQ/e2e_nopass" ] && exit 0
+touch "$TQ/passed/$(git rev-parse HEAD)"
+EOF
+# bench (PR_QUEUE_BENCH, the speed check): prints the next line of $TQ/bench_seq (the last repeats; without it, 1.0),
+# logs in $TQ/bench.log whether it ran under the e2e lock, and fails (after printing) if $TQ/bench_fail exists.
+cat > "$TQ/bin/bench" <<'EOF'
+#!/usr/bin/env bash
+if flock -n "$PR_QUEUE_DIR/e2e.lock" true; then echo unlocked >> "$TQ/bench.log"; else echo locked >> "$TQ/bench.log"; fi
+v=1.0
+if [ -s "$TQ/bench_seq" ]; then
+  v="$(head -1 "$TQ/bench_seq")"; [ "$(wc -l < "$TQ/bench_seq")" -gt 1 ] && sed -i 1d "$TQ/bench_seq"
+fi
+echo "$v"
+[ ! -f "$TQ/bench_fail" ]
+EOF
+# The tests never run the real benchmark (but one) and never wait for a slow machine.
+export PR_QUEUE_BENCH=bench PR_QUEUE_SPEED_WAIT=0
+unset PR_QUEUE_SPEED_MAX
+# claude -p (run by review.sh): logs "code <prompt>" for a code review, "tests <first line>" for a test review,
+# "judge <its reviews line>" for a judge, and reports the verdict in $TQ/verdict, $TQ/tests_verdict (default
+# ready) or $TQ/judge_verdict (default needs changes). $TQ/claude_fail makes them all fail.
+# With $TQ/sync, each session waits up to 30 s for the other one to start, and logs in sync.log if it did.
+# With $TQ/hang, each session logs its pid in $TQ/hung and hangs for 30 s; on TERM it takes 0.5 s to end.
+# $TQ/judge_hang does the same for a judge only. A session whose prompt gives it the change's brief logs its
+# kind and the brief's text in $TQ/brief.log. $TQ/code_sniff, $TQ/tests_sniff and $TQ/judge_sniff: lines (e.g.
+# Sniff: requests) added to that kind's result, before its verdict. A judge given a sniff file also logs
+# "judge-sniff <that line>". A sniff session (review.sh --sniff) only logs "sniff <its first line>".
+cat > "$TQ/bin/claude" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$2" == "Sniff the claims in one text"* ]]; then
+  echo "sniff ${2%%$'\n'*}" >> "$TQ/claude.log"; echo '{"result": "Claims: 0\nRequests: 0\n"}'; exit 0
+fi
+prev=""; for a in "$@"; do [ "$prev" = --append-system-prompt-file ] && cp "$a" "$TQ/sysprompt"; prev="$a"; done
+b="$(grep -oE "change's brief[^/]*(/[^ ]+\.brief)" <<<"$2" | grep -oE '/[^ ]+\.brief' | head -1)"
+if [[ "$2" == *"code-review skill"* ]]; then
+  kind=code other=tests; echo "code $2" >> "$TQ/claude.log"; v="$(cat "$TQ/verdict" 2>/dev/null || echo ready)"
+elif [[ "$2" == "Judge the reviews of one change"* ]]; then
+  kind=judge other=""; echo "judge $(grep -m1 '^- Reviews to judge' <<<"$2")" >> "$TQ/claude.log"
+  v="$(cat "$TQ/judge_verdict" 2>/dev/null || echo "needs changes")"
+  if grep -q '^- Sniff results on this commit' <<<"$2"; then echo "judge-sniff $(grep -m1 '^- Sniff results on this commit' <<<"$2")" >> "$TQ/claude.log"; fi
+else
+  kind=tests other=code; echo "tests ${2%%$'\n'*}" >> "$TQ/claude.log"; v="$(cat "$TQ/tests_verdict" 2>/dev/null || echo ready)"
+fi
+if [ -n "$b" ]; then echo "$kind $(cat "$b")" >> "$TQ/brief.log"; fi
+[ -f "$TQ/claude_fail" ] && exit 1
+if [ "$kind" = judge ] && [ -f "$TQ/judge_hang" ]; then trap 'sleep 0.5; exit 1' TERM; echo "$$" >> "$TQ/hung"; sleep 30; fi
+if [ -f "$TQ/hang" ]; then trap 'sleep 0.5; exit 1' TERM; echo "$$" >> "$TQ/hung"; sleep 30; fi
+if [ -f "$TQ/sync" ] && [ -n "$other" ]; then
+  touch "$TQ/started-$kind"
+  for _ in $(seq 300); do
+    if [ -f "$TQ/started-$other" ]; then echo "$kind saw $other" >> "$TQ/sync.log"; break; fi
+    sleep 0.1
+  done
+fi
+extra="$(cat "$TQ/${kind}_sniff" 2>/dev/null)"
+python3 -I -c 'import json, sys; print(json.dumps({"result": "important: a.txt:1: broken\n" + (sys.argv[2] + "\n" if sys.argv[2] else "") + "Verdict: " + sys.argv[1], "total_cost_usd": 0.3, "duration_ms": 1000}))' "$v" "$extra"
+EOF
+# powershell.exe (the keep-awake helper): it's here from the start, so that no test runs the real one (on WSL
+# it's on PATH). It logs its pid in $TQ/awake.pids and its arguments in $TQ/awake.args (one line per start),
+# ignores INT, TERM and HUP, and ends only on stdin's EOF, then logs its pid in $TQ/awake.ended. It logs
+# "start <pid>" and "end <pid>" in $TQ/awake.seq, and the files its open fds point to in $TQ/awake.fds. With
+# $TQ/awake_fail it prints "interop off" to stderr and exits 1 at once; with $TQ/awake_slow it takes 0.5 s to end
+# after the EOF, as the real one can.
+cat > "$TQ/bin/powershell.exe" <<'EOF'
+#!/usr/bin/env bash
+echo "$$" >> "$TQ/awake.pids"; printf '%s\n' "$*" >> "$TQ/awake.args"; echo "start $$" >> "$TQ/awake.seq"
+for f in /proc/$$/fd/*; do readlink "$f"; done >> "$TQ/awake.fds" 2>/dev/null
+if [ -f "$TQ/awake_fail" ]; then echo "interop off" >&2; exit 1; fi
+trap '' INT TERM HUP
+while read -r _; do :; done
+if [ -f "$TQ/awake_slow" ]; then sleep 0.5; fi
+echo "end $$" >> "$TQ/awake.seq"; echo "$$" >> "$TQ/awake.ended"
+EOF
+chmod +x "$TQ/bin/"*
+
+# Origin, the main checkout R (with the repo's scripts), and a second clone O that moves main.
+git init -q --bare -b main "$TMP/origin.git"
+# With $TQ/push_reject, origin rejects every push.
+# shellcheck disable=SC2016  # $TQ expands when the hook runs
+printf '#!/usr/bin/env bash\n[ ! -f "$TQ/push_reject" ]\n' > "$TMP/origin.git/hooks/pre-receive"; chmod +x "$TMP/origin.git/hooks/pre-receive"
+R="$TMP/repo"; git clone -q "$TMP/origin.git" "$R" 2>/dev/null
+RQ="$PR_QUEUE_DIR/repos/repo"   # the queue of R's repo
+mkdir -p "$R/scripts"; touch "$R/scripts/e2e-gate.mjs"
+# a.txt (one line): the stub claude's every result cites a.txt:1, a reference that must hold (sniff.sh --findings).
+echo a > "$R/a.txt"
+cat > "$R/scripts/create-pr.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$TQ/created.log"
+git push -q -u origin HEAD 2>/dev/null
+echo OPEN > "$TQ/pr_state"; git branch --show-current > "$TQ/pr_branch"
+printf 'template\n\n## Local end-to-end run\n\n%s\n' "$(node scripts/e2e-gate.mjs pr-line)" > "$TQ/pr_body"
+EOF
+chmod +x "$R/scripts/create-pr.sh"
+git -C "$R" add -A && git -C "$R" commit -q -m init && git -C "$R" push -q origin main 2>/dev/null
+O="$TMP/other"; git clone -q "$TMP/origin.git" "$O" 2>/dev/null
+advance() { echo "$2" > "$O/$1"; git -C "$O" add -A; git -C "$O" commit -q -m "main: $1"; git -C "$O" push -q origin main 2>/dev/null; }
+# mkwt <name> [file] [content] [branch]: a worktree on branch fix/<name> from the current origin/main, with one commit.
+mkwt() {
+  git -C "$R" fetch -q origin
+  git -C "$R" worktree add -q "$TMP/wt-$1" -b "${4:-fix/$1}" origin/main 2>/dev/null
+  echo "${3:-$1}" > "$TMP/wt-$1/${2:-$1.txt}"
+  git -C "$TMP/wt-$1" add -A && git -C "$TMP/wt-$1" commit -q -m "$1"
+}
+reset_pr() {
+  rm -f "$TQ/pr_state" "$TQ/pr_body" "$TQ/pr_branch" "$TQ/checks_seq" "$TQ/e2e_fail" "$TQ/merge_fail" "$TQ/head_lag" "$TQ/on_checks" \
+    "$TQ/verdict" "$TQ/tests_verdict" "$TQ/judge_verdict" "$TQ/judge_hang" "$TQ/claude_fail" "$TQ/sync" "$TQ"/started-* "$TQ/sync.log" \
+    "$TQ/e2e_nopass" "$TQ/push_reject" "$TQ/awake.pids" "$TQ/awake.args" "$TQ/awake.ended" "$TQ/awake_fail" \
+    "$TQ/awake.seq" "$TQ/awake.fds" "$TQ/awake_slow" "$TQ/bench_seq" "$TQ/bench_fail" "$PR_QUEUE_DIR/speed-baseline" \
+    "$TQ/code_sniff" "$TQ/tests_sniff" "$TQ/judge_sniff"
+  : > "$TQ/gh.log"; : > "$TQ/created.log"; : > "$TQ/npm.log"; : > "$TQ/claude.log"; : > "$TQ/bench.log"
+}
+# code_reviews / test_reviews: the review sessions claude.log shows since the last reset
+code_reviews() { grep '^code ' "$TQ/claude.log"; }
+test_reviews() { grep '^tests ' "$TQ/claude.log"; }
+# called through assert
+# shellcheck disable=SC2329
+in_done() { test -n "$(find "$RQ/done" -name "*$1.job")"; }
+# shellcheck disable=SC2329
+in_failed() { test -n "$(find "$RQ/failed" -name "*$1.job")"; }
+# hold <lock file>: holds the lock in the background until release (at most 60 s), and returns once it is held
+# (at most 30 s), so that what runs next finds it held however slow the machine is.
+hold() {
+  rm -f "$TQ/held" "$TQ/release"
+  # shellcheck disable=SC2016  # expands in the holder
+  flock "$1" bash -c 'touch "$1"; for _ in $(seq 1200); do [ -e "$2" ] && break; sleep 0.05; done' _ "$TQ/held" "$TQ/release" &
+  HOLDER=$!
+  for _ in $(seq 600); do [ -e "$TQ/held" ] && break; sleep 0.05; done
+}
+# release: ends the hold, and waits until the lock is free.
+release() { touch "$TQ/release"; wait "$HOLDER"; }
+# Stats events (events.sh) go to the default file, $PR_QUEUE_DIR/events.jsonl.
+unset STATS_EVENTS STATS_EVENTS_FILE
+EVENTS="$PR_QUEUE_DIR/events.jsonl"
+# ev <branch> <python expression>: the expression over `evs`, the events of the branch's latest job (every line
+# of the file must be JSON). E.g. ev fix/a 'names()' or ev fix/a 'one("merged")["pr"]'.
+ev() {
+  python3 -I -c '
+import json, sys
+recs = [json.loads(l) for l in open(sys.argv[1])]
+mine = [r for r in recs if r["branch"] == sys.argv[2]]
+last = mine[-1]["job_id"] if mine else None
+evs = [r for r in mine if r["job_id"] == last]
+names = lambda: " ".join(r["event"] for r in evs)
+def one(name):
+    found = [r for r in evs if r["event"] == name]
+    assert len(found) == 1, (name, len(found))
+    return found[0]
+failed = lambda: "%s/%s" % (one("job_failed")["step"], one("job_failed")["reason"])
+print(eval(sys.argv[3]))' "$EVENTS" "$1" "$2" 2>&1
+}
+# gone <pid>: the process has ended.
+# shellcheck disable=SC2329  # called through assert
+gone() { ! kill -0 "$1" 2>/dev/null; }
+# sniffs_of <name> [sha]: the sniff files of fix/<name> (at that 12-character sha); revfile <name> <suffix>: its
+# review file at $h; s12 <name>: its worktree's HEAD, 12 characters (read before a merge removes the worktree).
+sniffs_of() { find "$PR_QUEUE_DIR/reviews" -name "fix-$1-${2:-*}-sniff.md"; }
+# shellcheck disable=SC2154  # h is set by the part that calls it
+revfile() { echo "$PR_QUEUE_DIR/reviews/fix-$1-$h-$2"; }
+s12() { git -C "$TMP/wt-$1" rev-parse --short=12 HEAD; }
+# The stubs of the fallbacks below (and of the judge's): no temp folder, python3 failing for a program read from stdin.
+mkdir -p "$TQ/failtmp" "$TQ/failpy"; REAL_MKTEMP="$(command -v mktemp)"; REAL_PY="$(command -v python3)"
+# failtmp/mktemp fails for a folder that pr-queue.sh itself asks for (the sniff's), not review.sh's; failpy/python3
+# fails for a program read from stdin (sniff_parse's), as a python3 that is killed would.
+cat > "$TQ/failtmp/mktemp" <<EOS
+#!/usr/bin/env bash
+if [ "\$1" = -d ] && tr '\\0' ' ' < /proc/\$PPID/cmdline | grep -q 'pr-queue\.sh'; then exit 1; fi
+exec "$REAL_MKTEMP" "\$@"
+EOS
+cat > "$TQ/failpy/python3" <<EOS
+#!/usr/bin/env bash
+if [ "\$1" = -I ] && [ "\$2" = - ]; then exit 1; fi
+exec "$REAL_PY" "\$@"
+EOS
+chmod +x "$TQ/failtmp/mktemp" "$TQ/failpy/python3"

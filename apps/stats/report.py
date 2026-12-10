@@ -104,14 +104,6 @@ _tasks_spec.loader.exec_module(tasks)
 
 MIN_N = 5  # below this many, a share is "not enough data"
 WEEKS_FOR_TRENDS = 4
-# "What to change" thresholds
-PRECISION_LOW = 0.60  # judge-confirmed share of blocking findings
-CATEGORY_MIN = 5  # findings of one category...
-CATEGORY_SHARE = 0.30  # ...and this share of the findings with a category
-READY_SHARE_HIGH = 0.70  # a review kind/level that mostly says ready...
-AVG_COST_HIGH = 1.00  # ...at this average cost ($) or more
-FIRST_PASS_LOW = 0.50
-TOP_REASON_SHARE = 0.40
 
 EDGE = "/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
 EDGE_FOLDER = ("AppData", "Local", "Microsoft", "Edge")
@@ -362,55 +354,9 @@ def metrics(db):
     m["failures"] = db.q("SELECT fail_reason, SUM(failures) FROM v_failures_by_reason GROUP BY fail_reason "
                          "ORDER BY 2 DESC, 1")
     m["n_failed"] = sum(r[1] for r in m["failures"])
-    m["categories"] = db.q("SELECT f.category, COUNT(*) FROM findings f JOIN reviews r ON r.id = f.review_id "
-                           "WHERE r.kind IN ('code', 'tests') AND %s AND f.category IS NOT NULL GROUP BY f.category "
-                           "ORDER BY 2 DESC, 1" % queue_only(db, "r."))
     m["levels"] = db.q("SELECT kind, level, COUNT(*), SUM(cost_usd), AVG(cost_usd), SUM(verdict = 'ready') "
                        "FROM reviews WHERE %s GROUP BY kind, level ORDER BY kind, level" % queue_only(db))
     return m
-
-
-REASON_ADVICE = {
-    "review_code": "the code review keeps finding changes: have agents run /code-review on their branch before "
-                   "they queue it",
-    "review_tests": "the test review keeps finding changes: add the test review's checks (mutations, missing or "
-                    "empty tests) to the agents' instructions",
-    "judge": "many rounds end at the judge: look at what it confirms and turn the repeats into agent instructions",
-    "conflict": "merge conflicts are common: keep branches small and short-lived, and queue them sooner",
-    "checks_failed": "CI checks fail after the PR opens: run the same checks locally before queueing",
-    "e2e": "the e2e suite fails in the queue: run the full suite locally before queueing",
-    "review_error": "reviews fail to run: look at the review logs (limits, timeouts) before they cost more rounds",
-}
-
-
-def hints(m):
-    """Plain-language suggestions from the thresholds above: [(id, text)]."""
-    out = []
-    if m["n_ruled"] >= MIN_N and m["confirmed"] / m["n_ruled"] < PRECISION_LOW:
-        out.append(("precision", "Most blocking findings are downgraded or rejected by the judge (reviewer "
-                    "precision %s): tighten what the code review marks important." % share(m["confirmed"], m["n_ruled"])))
-    n_cat = sum(c for _, c in m["categories"])
-    if m["categories"]:
-        cat, c = m["categories"][0]
-        if c >= CATEGORY_MIN and c / n_cat >= CATEGORY_SHARE:
-            out.append(("category", "[%s] findings keep coming back (%d of %d findings with a category): add a "
-                        "rule or agent instruction so branches get it right the first time." % (cat, c, n_cat)))
-    for kind, level, n, total, avg, ready in m["levels"]:
-        if kind in ("code", "tests") and n >= MIN_N and avg is not None and avg >= AVG_COST_HIGH \
-                and (ready or 0) / n >= READY_SHARE_HIGH:
-            out.append(("costly-ready", "%s reviews%s cost %s on average and mostly say ready (%s): a lower level "
-                        "could do for these branches." % (kind, " at " + level if level else "", money(avg),
-                                                          share(ready or 0, n))))
-    if m["n_merged"] >= MIN_N and m["first_pass"] / m["n_merged"] < FIRST_PASS_LOW:
-        out.append(("first-pass", "Fewer than half of the merged branches got through in their first round "
-                    "(first-pass yield %s)." % share(m["first_pass"], m["n_merged"])))
-    if m["n_failed"] >= MIN_N and m["failures"]:
-        reason, c = m["failures"][0]
-        if c / m["n_failed"] >= TOP_REASON_SHARE:
-            advice = REASON_ADVICE.get(reason, "look at those rounds for what they have in common")
-            out.append(("top-reason", "%s ends %s of the failed rounds: %s." % (reason or "unknown", share(
-                c, m["n_failed"]), advice)))
-    return out
 
 
 # --- sections -------------------------------------------------------------------------------------------------
@@ -844,15 +790,6 @@ def s_repos(db):
                                      "Review cost"], out, (1, 2, 4, 5, 6)), "repos")
 
 
-def s_hints(m):
-    hs = hints(m)
-    if hs:
-        body = '<ul class="hints">%s</ul>' % "".join('<li data-hint="%s">%s</li>' % (e(i), e(t)) for i, t in hs)
-    else:
-        body = '<p class="empty">Nothing stands out yet (or there is not enough data for the thresholds).</p>'
-    return section("What to change", body, "hints")
-
-
 def last_ingested(db, path):
     """meta's last_ingest as local time, else the db file's time (said so)."""
     last = db.one("SELECT value FROM meta WHERE key = 'last_ingest'")
@@ -1202,10 +1139,6 @@ section>details details>summary::before{content:"";width:5px;height:5px;border-r
 border-bottom:1.5px solid currentColor;transform:rotate(-45deg)}
 section>details details[open]>summary::before{transform:translateY(-2px) rotate(45deg)}
 section>details details>summary:hover{background:var(--hover);color:var(--text-primary)}
-ul.hints{list-style:none;margin:0;padding:0;display:grid;gap:8px}
-.hints li{position:relative;margin:0;padding:12px 14px 12px 36px;border:1px solid var(--border);border-radius:10px;
-background:var(--tint)}
-.hints li::before{content:"";position:absolute;left:15px;top:19px;width:8px;height:8px;border-radius:50%;background:var(--series-2)}
 h4{font-size:13px;margin:10px 0 4px;color:var(--text-secondary)}
 .repos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:16px;margin-top:12px}
 .repo{border:1px solid var(--border);border-radius:10px;padding:14px 16px 16px;background:var(--tint)}
@@ -1310,7 +1243,7 @@ def p_queue_now(db, dbpath):
 def p_queue_stats(db, dbpath):
     m = metrics(db)
     return [s_headline(m), s_rework(db, m), s_review_value(db, m), s_milestones(db), s_tokens(db), s_timeline(db),
-            s_repos(db), s_hints(m), s_data(db, dbpath)]
+            s_repos(db), s_data(db, dbpath)]
 
 
 def kb_meta(a):

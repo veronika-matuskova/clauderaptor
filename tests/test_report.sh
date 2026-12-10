@@ -34,7 +34,6 @@ c = sqlite3.connect(sys.argv[1]); c.executescript(sys.argv[2]); c.commit()' "$1"
 text() { python3 -I -B -c 'import html, re, sys
 s = re.sub(r"<(style|title)>.*?</\1>", "", open(sys.argv[1]).read(), flags=re.S)
 print(html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", s))))' "$1"; }
-hints() { grep -o 'data-hint="[a-z-]*"' "$1" | sort | tr '\n' ' '; }
 # qs <--out file>: the Queue stats page written next to it
 qs() { echo "${1%/*}/queue-stats.html"; }
 
@@ -116,7 +115,7 @@ assert "done A1: done.html is 0600" test "$(stat -c %a "$TMP/out/done.html")" = 
 assert "tasks A1: tasks.html is 0600" test "$(stat -c %a "$TMP/out/tasks.html")" = 600
 assert "pages A1: the --out page holds only Queue now" test "$(grep -o '<section id="[a-z-]*"' "$OUT" | tr '\n' ' ')" = '<section id="queue-now" '
 assert "pages A1: queue-stats.html holds the other nine, in order" test "$(grep -o '<section id="[a-z-]*"' "$QS" | sed -E 's/.*id="//; s/"//' | tr '\n' ' ')" = \
-  "headline rework review-value milestones tokens timeline repos hints data "
+  "headline rework review-value milestones tokens timeline repos data "
 T="$(text "$QS")"
 assert_contains "merged branches" "$T" "Merged branches 5 from 17 review runs"
 assert_contains "first-pass yield with its n" "$T" "First-pass yield 40% merged in 1 round, n=5"
@@ -371,92 +370,37 @@ assert_not_contains "A8: and none when there are no repos" "$(cat "$OUT")" 'clas
 assert_contains "no repos yet" "$(text "$OUT")" "Queue now As of "
 assert "no repos yet: said so, at the end of the page" test "$(sed -E 's/.*Queue now As of [0-9:]+\. //; s/ +$//' <<<"$(text "$OUT")")" = "No repos in the queue yet."
 
-echo "-- hints fire"
-assert_contains "all hints fire on the fixture" "$(hints "$QS")" \
-  'data-hint="category" data-hint="costly-ready" data-hint="first-pass" data-hint="precision" data-hint="top-reason" '
-assert_contains "precision hint, plain language" "$T" "Most blocking findings are downgraded or rejected by the judge (reviewer precision 30% (n=10))"
-assert_contains "category hint names the category" "$T" "[mutation] findings keep coming back (6 of 8 findings with a category): add a rule or agent instruction"
-assert_contains "costly-ready hint names the level" "$T" "code reviews at high cost \$1.20 on average and mostly say ready (100% (n=5))"
-assert_contains "top reason hint advises" "$T" "review_code ends 50% (n=6) of the failed rounds: the code review keeps finding changes"
-assert_not_contains "a cheap level that mostly says ready: no hint" "$T" "tests reviews cost"
-
-echo "-- hints at their thresholds don't fire"
+echo "-- small data: weekly trends, precision"
 OK="$TMP/out/ok.db"; cp "$FX" "$OK"
-# precision 6/10 = 60% (not below); mutation 4 of 8 (fewer than 5); high: avg exactly $1.00, ready 3 of 5 (60%);
-# first-pass 3/5 = 60%; failures: 2 review_code of 5 (40% is the line: fires).
-sql "$OK" "
-DELETE FROM jobs WHERE job_id = 'e9';
-UPDATE findings SET ruling = 'confirmed' WHERE review_id = 'j1' AND n <= 6;
-UPDATE findings SET category = 'missing' WHERE review_id = 't1' AND n IN (5, 6);
-UPDATE reviews SET cost_usd = 1.0, verdict = CASE WHEN id IN ('ch1', 'ch2') THEN 'needs changes' ELSE 'ready' END WHERE level = 'high';
-UPDATE jobs SET fail_reason = 'e2e' WHERE job_id = 'f5b';
-UPDATE jobs SET round = 1 WHERE job_id = 'm3';
-UPDATE jobs SET ended = '2026-10-27T10:00:00.000Z' WHERE round IS NOT NULL;"
+# every round ended in one week
+sql "$OK" "UPDATE jobs SET ended = '2026-10-27T10:00:00.000Z' WHERE round IS NOT NULL;"
 report --db "$OK" --out "$TMP/o/ok.html" >/dev/null
-assert "no hint but top-reason (40% is its line)" test "$(hints "$(qs "$TMP/o/ok.html")")" = 'data-hint="top-reason" '
 T2="$(text "$(qs "$TMP/o/ok.html")")"
 assert_contains "weekly trends need 4 weeks" "$T2" "not enough data: weekly trends need 4 weeks, there is 1"
-sql "$OK" "UPDATE jobs SET fail_reason = 'checks_failed' WHERE job_id = 'f4a';"
-report --db "$OK" --out "$TMP/o/ok.html" >/dev/null
-assert "below 40%: no top-reason hint" test -z "$(hints "$(qs "$TMP/o/ok.html")")"
-assert_contains "no hint: says nothing stands out" "$(text "$(qs "$TMP/o/ok.html")")" "Nothing stands out yet"
-cp "$OK" "$TMP/out/ok2.db"
-sql "$TMP/out/ok2.db" "UPDATE reviews SET verdict = 'ready' WHERE id = 'ch1';
-UPDATE findings SET ruling = 'rejected' WHERE review_id = 'j1' AND n = 6;"
-report --db "$TMP/out/ok2.db" --out "$TMP/o/ok2.html" >/dev/null
-assert "high at \$1.00 avg, 4 of 5 ready; precision 50%: both fire" test "$(hints "$(qs "$TMP/o/ok2.html")")" = 'data-hint="costly-ready" data-hint="precision" '
+assert_not_contains "no What to change section" "$(cat "$QS")" "What to change"
 cp "$FX" "$TMP/out/few.db"
-# 1 of 4 rulings confirmed; code high 3 reviews; judge 5 reviews at \$1.02 on average, 4 ready (not code or tests)
+# 1 of 4 rulings confirmed
 sql "$TMP/out/few.db" "DELETE FROM findings WHERE review_id = 'j1' AND n IN (2, 3, 7, 8, 9, 10);
-DELETE FROM reviews WHERE id IN ('ch4', 'ch5');
-INSERT INTO reviews (id, kind, verdict, cost_usd) VALUES ('j3', 'judge', 'ready', 1.5), ('j4', 'judge', 'ready', 1.5), ('j5', 'judge', 'ready', 1.5);
-DELETE FROM jobs WHERE job_id IN ('m1', 'f6', 'e7');"
+"
 report --db "$TMP/out/few.db" --out "$TMP/o/few.html" >/dev/null
 T3="$(text "$(qs "$TMP/o/few.html")")"
-assert "small n: only the category hint" test "$(hints "$(qs "$TMP/o/few.html")")" = 'data-hint="category" '
 assert_contains "small n: precision says not enough data" "$T3" "Reviewer precision not enough data judge-confirmed blocking findings, n=4"
 assert_contains "small n: no ruling bar" "$T3" "Judge rulings on blocking findings n=4 not enough data (n=4)"
 
-echo "-- hints at their exact thresholds"
-# hint_case <name> <sql>: the empty db plus the rows, rendered; prints its hints
-hint_case() { cp "$EMPTY" "$TMP/out/$1.db"; sql "$TMP/out/$1.db" "$2"
-  python3 -I -B "$RP" --db "$TMP/out/$1.db" --out "$TMP/o/$1.html" >/dev/null 2>&1; hints "$(qs "$TMP/o/$1.html")"; }
-# cat_rows <n mutation> <n other>: test-review findings with a category
-cat_rows() { echo "INSERT INTO reviews (id, kind) VALUES ('t', 'tests');
-WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < $(($1 + $2)))
-INSERT INTO findings (review_id, n, sev_norm, category) SELECT 't', n, 'major', CASE WHEN n <= $1 THEN 'mutation' ELSE 'other-' || n END FROM i;"; }
-assert "precision: exactly 5 ruled findings, 1 confirmed, fires" test "$(hint_case prec5 "INSERT INTO reviews (id, kind) VALUES ('j', 'judge');
-INSERT INTO findings (review_id, n, sev_norm, ruling) VALUES ('j', 1, 'blocker', 'confirmed'), ('j', 2, 'blocker', 'rejected'),
-  ('j', 3, 'blocker', 'rejected'), ('j', 4, 'blocker', 'downgraded'), ('j', 5, 'blocker', 'downgraded');")" = 'data-hint="precision" '
-assert "category: exactly 5 findings fires" test "$(hint_case cat5 "$(cat_rows 5 0)")" = 'data-hint="category" '
-assert "category: 4 findings doesn't" test -z "$(hint_case cat4 "$(cat_rows 4 0)")"
-assert "category: exactly 30% (6 of 20) fires" test "$(hint_case cat30 "$(cat_rows 6 14)")" = 'data-hint="category" '
-assert "category: just below 30% (6 of 21) doesn't" test -z "$(hint_case cat29 "$(cat_rows 6 15)")"
-# ready_rows <ready of 10> <cost each>: code reviews at level high
-ready_rows() { echo "WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 10)
-INSERT INTO reviews (id, kind, level, verdict, cost_usd) SELECT 'c' || n, 'code', 'high',
-  CASE WHEN n <= $1 THEN 'ready' ELSE 'needs changes' END, $2 FROM i;"; }
-assert "costly-ready: exactly 70% ready at \$1.00 fires" test "$(hint_case ready70 "$(ready_rows 7 1.0)")" = 'data-hint="costly-ready" '
-assert "costly-ready: 60% ready doesn't" test -z "$(hint_case ready60 "$(ready_rows 6 1.0)")"
-assert "costly-ready: 70% ready at \$0.99 doesn't" test -z "$(hint_case ready70c "$(ready_rows 7 0.99)")"
-# fp_rows <first-pass of 10>: merged branches, the rest in round 2
-fp_rows() { echo "WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 10)
-INSERT INTO jobs (job_id, repo, branch, round, ended, outcome) SELECT 'm' || n, 'app', 'b' || n,
-  CASE WHEN n <= $1 THEN 1 ELSE 2 END, '2026-10-01T10:00:00.000Z', 'merged' FROM i;"; }
-assert "first-pass: exactly 50% doesn't fire" test -z "$(hint_case fp50 "$(fp_rows 5)")"
-assert "first-pass: 40% fires" test "$(hint_case fp40 "$(fp_rows 4)")" = 'data-hint="first-pass" '
-
 echo "-- weeks across the new year"
+# render_case <name> <sql>: the empty db plus the rows, rendered
+render_case() { cp "$EMPTY" "$TMP/out/$1.db"; sql "$TMP/out/$1.db" "$2"
+  python3 -I -B "$RP" --db "$TMP/out/$1.db" --out "$TMP/o/$1.html" >/dev/null 2>&1; }
 ny_rows() { local d i=0; for d in 2025-12-15 2025-12-22 2025-12-29 2025-12-31 2026-01-01 2026-01-04 2026-01-05; do
   i=$((i + 1)); echo "INSERT INTO jobs (job_id, repo, branch, round, ended, outcome) VALUES ('n$i', 'app', 'b$i', 1, '${d}T12:00:00.000Z', 'merged');"
   done; }
-hint_case newyear "$(ny_rows)" >/dev/null
+render_case newyear "$(ny_rows)"
 T6="$(text "$(qs "$TMP/o/newyear.html")")"
 assert_contains "Monday 29 Dec to Sunday 4 Jan is one week" "$T6" \
   "Week of Rounds Merged First-pass yield Review cost Rule changes 2025-12-15 1 1 not enough data (n=1) – 0 2025-12-22 1 1 not enough data (n=1) – 0 2025-12-29 4 4 not enough data (n=4) – 0 2026-01-05 1 1 not enough data (n=1) – 0"
 
 echo "-- a review group without any cost"
-out="$(hint_case nocost "INSERT INTO reviews (id, kind, verdict, cost_usd) VALUES ('j', 'judge', 'ready', NULL);")"
+out="$(render_case nocost "INSERT INTO reviews (id, kind, verdict, cost_usd) VALUES ('j', 'judge', 'ready', NULL);")"
 assert "a ready review with no cost: the report is written" test -f "$TMP/o/nocost.html"
 assert_contains "its cost per ready is a dash" "$(text "$(qs "$TMP/o/nocost.html")")" "judge – 1 – – not enough data (n=1) –"
 
@@ -518,7 +462,6 @@ assert_contains "A12 (24a-2): the headline's review runs and cost" "$(sect "$FAQ
 assert "A12 (24a-2): the Timeline (cost per day, weekly review cost) is the same" test "$(sect "$FAQ" timeline)" = "$(sect "$QS" timeline)"
 assert_contains "A12 (24a-2): Queue review cost per day" "$(sect "$FAQ" timeline)" "2026-10-27 \$8.60 12"
 assert "A12 (24a-2): By repo's Review cost is the same" test "$(sect "$FAQ" repos)" = "$(sect "$QS" repos)"
-assert "A12 (24a-2): What to change (finding kinds, costly-ready) is the same" test "$(sect "$FAQ" hints)" = "$(sect "$QS" hints)"
 assert "A12 (24a-2): Review value up to the agents' table is the same" \
   test "$(sect "$FAQ" review-value | sed 's/ Agents. reviews before queueing .*//')" = "$(sect "$QS" review-value | sed 's/ Agents. reviews before queueing .*//')"
 # A db without reviews.run_by (schema 7, not ingested since): every review is the queue's.
@@ -589,7 +532,7 @@ H4="$(cat "$(qs "$TMP/o/tokens.html")")"
 assert_contains "a role name is escaped" "$H4" "&lt;b&gt;main&lt;/b&gt;"
 assert_contains "a branch name is escaped" "$H4" "&lt;i&gt;feat/two&lt;/i&gt;"
 # tokslice <text>: the Cost and tokens section's text, from after the sidebar's text
-tokslice() { grep -o 'Cost and tokens.*Timeline' <<<"${1#*What to change Data }"; }
+tokslice() { grep -o 'Cost and tokens.*Timeline' <<<"${1#*By repo Data }"; }
 assert_not_contains "A7: the Cost and tokens slice doesn't start at the sidebar" "$(tokslice "$T")" "Headline Rework Review value"
 assert_contains "no transcripts ingested: no data yet, but the merged branches are listed" "$(tokslice "$T")" \
   "Estimated \$ by role (estimate) no data yet Cache hit rate by role no data yet Subagent share no data yet Cost per merged branch Agent cost found for 0 of 5 merged branches"
@@ -609,7 +552,6 @@ T5="$(text "$(qs "$TMP/o/empty.html")")"
 assert_contains "empty: zero merged" "$T5" "Merged branches 0"
 assert_contains "empty: not enough data" "$T5" "First-pass yield not enough data"
 assert_contains "empty: no data yet" "$T5" "Why rounds failed n=0 no data yet"
-assert_contains "empty: hints say nothing" "$T5" "Nothing stands out yet"
 : > "$TMP/out/bare.db"
 out="$(report --db "$TMP/out/bare.db" --out "$TMP/o/bare.html")"; rc=$?
 assert "a db without any table renders too" test "$rc" -eq 0
@@ -1275,7 +1217,7 @@ assert_contains "pages A10: Queue stats: Queue now's link to /" "$out" "<a href=
 assert_contains "pages A10: Queue stats: its own sections stay #<id>" "$out" '<li><a href="#rework">Rework</a></li>'
 assert "pages A10: Queue stats: no other href" test -z "$(grep -o 'href="[^"]*"' <<<"$out" | grep -v '^href="data:' | \
   grep -vxE "href=\"(#[a-z-]+|/\?t=$K|/queue-stats\.html\?t=$K|/tasks\.html\?t=$K(#[a-z0-9-]+)?|/done\.html\?t=$K|/kb\.html\?t=$K)\"")"
-assert "pages A10: Queue stats: its 9 #<id> links kept" test "$(grep -o 'href="#[a-z-]*"' <<<"$out" | wc -l)" -eq 9
+assert "pages A10: Queue stats: its 8 #<id> links kept" test "$(grep -o 'href="#[a-z-]*"' <<<"$out" | wc -l)" -eq 8
 assert_contains "pages A10: Queue now: its own link to /" "$SERVEDN" \
   "<a href=\"/?t=$K\" data-page=\"queue-now\" aria-current=\"page\">Queue now</a>"
 assert_contains "pages A10: Queue now: a Queue stats section, at the server, the #<id> kept" "$SERVEDN" \
@@ -1283,7 +1225,7 @@ assert_contains "pages A10: Queue now: a Queue stats section, at the server, the
 assert_contains "pages A10: Queue now: the Queue stats page" "$SERVEDN" \
   "<a href=\"/queue-stats.html?t=$K\" data-page=\"queue-stats\">Queue stats</a>"
 assert "pages A10: Queue now: no link left to a file" test -z "$(grep -o 'href="[^"/#][^"]*"' <<<"$SERVEDN" | grep -v '^href="data:')"
-assert "pages A10: Queue now: 17 links, each with the token" test "$(grep -o "href=\"/[^\"]*?t=${K}[#a-z0-9-]*\"" <<<"$SERVEDN" | wc -l)" -eq 17
+assert "pages A10: Queue now: 16 links, each with the token" test "$(grep -o "href=\"/[^\"]*?t=${K}[#a-z0-9-]*\"" <<<"$SERVEDN" | wc -l)" -eq 16
 assert_contains "pages A10: a link to a page not in PAGES is left as it is" "$(py 'print(r.served_page(r.CSP_META + "<a href=\"x.html#y\" data-page=\"nope\">x</a></body>", "nonceNONCEnonce1234", "tokenTOKENtoken-_123456"))')" \
   '<a href="x.html#y" data-page="nope">x</a>'
 for f in "$QS" "$OUT"; do
@@ -1322,7 +1264,7 @@ for f in "$WO" "$WQ"; do
 done
 
 echo "-- the top bar, the sidebar, collapsible sections, the layout and the themes"
-SERVED="$out"; SEC_IDS="headline rework review-value milestones tokens timeline repos hints data"
+SERVED="$out"; SEC_IDS="headline rework review-value milestones tokens timeline repos data"
 # ids <html> <grep -o pattern> <prefix to cut>: the matches' ids, in order, space-separated
 ids_of() { grep -o "$2" <<<"$1" | sed -E "s/^$3//; s/\".*//" | tr '\n' ' ' | sed 's/ $//'; }
 # navpairs <html file>: the sidebar's links as href|text, one per line
@@ -1330,7 +1272,7 @@ navpairs() { python3 -I -B -c 'import html, re, sys
 n = re.findall(r"<nav[ >].*?</nav>", open(sys.argv[1]).read())
 for h, t in re.findall(r"<a href=\"([^\"]*)\"[^>]*>([^<]*)</a>", n[0] if len(n) == 1 else ""):
     print("%s|%s" % (h, html.unescape(t)))' "$1"; }
-TITLES="Headline|Rework|Review value|Before and after|Cost and tokens|Timeline|By repo|What to change|Data"
+TITLES="Headline|Rework|Review value|Before and after|Cost and tokens|Timeline|By repo|Data"
 # want_pairs <section link prefix>: the sidebar's expected links, with that before each section's #<id>
 want_pairs() { local ids titles i id
   read -ra ids <<<"$SEC_IDS"; IFS='|' read -ra titles <<<"$TITLES"
@@ -1382,7 +1324,7 @@ done
 assert "pages A3: Queue stats' sidebar: the pages, then its sections as #<id>" test "$(navpairs "$QS")" = "$(want_pairs "" tasks.html)"
 assert "pages A3: Queue now's sidebar: the same, its sections as queue-stats.html#<id>" test "$(navpairs "$OUT")" = "$(want_pairs queue-stats.html tasks.html)"
 assert "tasks A2: Tasks' sidebar: the epics as #epic-<id>, the Queue stats sections as queue-stats.html#<id>" test "$(navpairs "$TP")" = "$(want_pairs queue-stats.html "")"
-assert "pages A3: 17 links in the sidebar" test "$(navpairs "$OUT" | wc -l)" -eq 17
+assert "pages A3: 16 links in the sidebar" test "$(navpairs "$OUT" | wc -l)" -eq 16
 assert "tasks A2: aria-current is Tasks' own link, once, on tasks.html" test "$(grep -o '<a [^>]*aria-current="page"[^>]*>[^<]*</a>' "$TP")" = '<a href="tasks.html" data-page="tasks" aria-current="page">Tasks</a>'
 assert_contains "tasks A2: title" "$(cat "$TP")" "<title>Tasks · clauderaptor stats</title>"
 assert_contains "tasks A2: the breadcrumb" "$(grep -o '<header>.*</header>' "$TP")" '<div class="crumb"><span>Work</span>'
@@ -1394,12 +1336,12 @@ assert_contains "pages A5: Queue stats' title" "$H" "<title>Queue stats · claud
 assert_contains "pages A5: Queue stats starts with today's h1 and its line about n" "$H" \
   '</header><main><h1>clauderaptor: how the PR queue is doing</h1><p class="sub">A round is one run of a branch through the queue. Shares show their n; below 5 they say "not enough data".</p><div class="sections"><section id="headline"'
 assert_not_contains "pages A5: Queue now has no h1" "$HN" "<h1>"
-assert "pages A1: the sections are the 9, in order" test "$(ids_of "$H" '<section id="[a-z-]*"' '<section id="')" = "$SEC_IDS"
+assert "pages A1: the sections are the 8, in order" test "$(ids_of "$H" '<section id="[a-z-]*"' '<section id="')" = "$SEC_IDS"
 pairs="$(python3 -I -B -c 'import re, sys
 h = open(sys.argv[1]).read()
 links = re.findall(r"<a href=\"#([a-z-]+)\">([^<]*)</a>", re.search(r"<nav[ >].*?</nav>", h).group(0))
 secs = re.findall(r"<section id=\"([a-z-]+)\"[^>]*><details open><summary><h2>([^<]*)</h2>", h)
-print("same" if links == secs and len(links) == 9 else "differ: %r %r" % (links, secs))' "$QS")"
+print("same" if links == secs and len(links) == 8 else "differ: %r %r" % (links, secs))' "$QS")"
 assert_contains "pages A3: each link's text is its section's title" "$pairs" "same"
 # No link dangles: on each page (the fixture's and Queue now's), ids are unique, a #<id> is a section of that page
 # and a queue-stats.html#<id> a section of queue-stats.html next to it.
@@ -1417,8 +1359,8 @@ for f in "$OUT" "$QS" "$TP" "$QOUT" "$(qs "$QOUT")" "$(dirname "$QOUT")/tasks.ht
     assert "tasks A13: tasks.html#$id is a section there ($b)" test "$(grep -o "<[a-z]* id=\"$id\"" "$t")" = "<section id=\"$id\""
   done < <(grep -o 'href="tasks.html#[a-z0-9-]*"' "$f" | sed -E 's/href="tasks.html#//; s/"//')
 done
-assert "pages A7: Queue stats has its 9 own links" test "$(grep -o 'href="#' "$QS" | wc -l)" -eq 9
-assert "pages A7: Queue now has 9 links to them" test "$(grep -o 'href="queue-stats.html#' "$OUT" | wc -l)" -eq 9
+assert "pages A7: Queue stats has its 8 own links" test "$(grep -o 'href="#' "$QS" | wc -l)" -eq 8
+assert "pages A7: Queue now has 8 links to them" test "$(grep -o 'href="queue-stats.html#' "$OUT" | wc -l)" -eq 8
 assert "pages A7: Queue now's page link is its own file" test "$(grep -o 'href="[a-z.-]*html" data-page="queue-now"' "$QOUT")" = 'href="queue.html" data-page="queue-now"'
 CSSX="$(py 'print(r.CSS)')"
 # rule <selector> [css]: the declarations of the rules with exactly this selector (media blocks flattened)
@@ -1441,10 +1383,10 @@ sec5="$(python3 -I -B -c 'import re, sys
 h = open(sys.argv[1]).read()
 heads = re.findall(r"<section id=\"([a-z-]+)\"(?: class=\"wide\")?><details open><summary><h2>([^<]*)</h2></summary>", h)
 bodies = re.findall(r"<section id=\"[a-z-]+\"[^>]*>(.*?)</section>", h)
-ok = len(bodies) == 9 and all(b.startswith("<details open>") and b.endswith("</details>") and b.count("<details open>") == 1 for b in bodies)
+ok = len(bodies) == 8 and all(b.startswith("<details open>") and b.endswith("</details>") and b.count("<details open>") == 1 for b in bodies)
 print(" ".join(i for i, _ in heads), "|", "bodies inside" if ok else "bodies not inside")' "$QS")"
-assert_contains "A5: 9 sections, each <details open><summary><h2>, in order" "$sec5" "$SEC_IDS | bodies inside"
-assert "A6: only the 9 section details and the sidebar's 8 are open" test "$(grep -o '<details[^>]*>' "$QS" | grep -vx '<details>' | sed 's/ data-nav="[a-z-]*"/ data-nav/' | LC_ALL=C sort | uniq -c | tr -s ' ' | tr '\n' '|')" = " 8 <details open data-nav>| 9 <details open>|"
+assert_contains "A5: 8 sections, each <details open><summary><h2>, in order" "$sec5" "$SEC_IDS | bodies inside"
+assert "A6: only the 8 section details and the sidebar's 8 are open" test "$(grep -o '<details[^>]*>' "$QS" | grep -vx '<details>' | sed 's/ data-nav="[a-z-]*"/ data-nav/' | LC_ALL=C sort | uniq -c | tr -s ' ' | tr '\n' '|')" = " 8 <details open data-nav>| 8 <details open>|"
 assert_contains "A6: the Table details are still there, closed" "$H" "<details><summary>Table</summary>"
 assert "A8: main is 1536px" test "$(decl main max-width)" = 1536px
 assert_not_contains "A8: and nothing is 760px any more" "$CSSX" "max-width:760px"
@@ -1559,7 +1501,7 @@ assert_contains "A11: and the page ends as before" "$SERVED" "})();</script></bo
 assert_not_contains "A11: the file has no sessionStorage" "$H" "sessionStorage"
 assert_not_contains "pages A9: nor the Queue now file" "$HN" "sessionStorage"
 assert_contains "A12: the served page has the sidebar, the logo first" "$SERVED" '<nav aria-label="Pages"><img class="logo" src="data:image/png;base64,'
-assert "A12: and the 9 open sections" test "$(grep -o '<details open><summary><h2>' <<<"$SERVED" | wc -l)" -eq 9
+assert "A12: and the 8 open sections" test "$(grep -o '<details open><summary><h2>' <<<"$SERVED" | wc -l)" -eq 8
 DEF='.viz-root{color-scheme:light;--surface-1:#fcfcfb;--page:#f9f9f7;--text-primary:#0b0b0b;--text-secondary:#52514e;
 --muted:#898781;--grid:#e1e0d9;--axis:#c3c2b7;--border:rgba(11,11,11,.10);--series-1:#2a78d6;--series-2:#eb6834;
 --series-3:#1baf7a;--track:#cde2fb}
@@ -1750,8 +1692,6 @@ assert "A11: rounded" test -n "$(decl table border-radius)"
 assert "A11: clipping to it" test "$(decl table overflow)" = hidden
 assert "A11: no border under the last row" test "$(decl 'tbody tr:last-child td' border-bottom)" = 0
 assert "A11: rows have a hover" test -n "$(rule 'tbody tr:hover td')"
-assert "A11: a hint is a callout: a border" test -n "$(decl '.hints li' border)"
-assert "A11: and a background" test -n "$(decl '.hints li' background)"
 assert "A11: the chart grid is dashed" test -n "$(decl .grid stroke-dasharray)"
 assert "A11: .decide's text is --warn" test "$(decl .decide color)" = "var(--warn)"
 assert "queue A6: the reason breaks onto its own line" test "$(decl .why flex-basis)" = 100%

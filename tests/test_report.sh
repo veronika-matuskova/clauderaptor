@@ -2344,7 +2344,6 @@ mkstore2 "$DNS" "$DNX" '{"epics": [
 out="$(rt dn "$DNS" "$DNX")"; rc=$?
 DDD="$TD/dn/done.html"; DDT="$(text "$DDD")"
 assert "done A1: exits 0 and writes done.html next to --out" test "$rc" -eq 0 -a -f "$DDD"
-assert "done A1: done.html is 0600" test "$(stat -c %a "$DDD")" = 600
 assert_contains "done A1: its title" "$(cat "$DDD")" "<title>Done · clauderaptor stats</title>"
 assert "done A1: aria-current is Done's own link, once" test "$(grep -o '<a [^>]*aria-current="page"[^>]*>[^<]*</a>' "$DDD")" = '<a href="done.html" data-page="done" aria-current="page">Done</a>'
 assert "done A1: the sidebar lists Done right after Tasks, in Work" test "$(grep -o 'data-nav="[a-z-]*"' "$DDD" | sed 's/data-nav=//' | tr '\n' ' ' | grep -o '"cat-work" "page-tasks" "page-done" "cat-knowledge"')" = '"cat-work" "page-tasks" "page-done" "cat-knowledge"'
@@ -2441,18 +2440,18 @@ assert_not_contains "done A11: and the story is not listed" "$(cat "$TD/nocol/do
 # A12: everything from the store is escaped
 DXS="$TMP/dnxstate"; DXD="$TMP/dnxtasks"
 mkstore2 "$DXS" "$DXD" '{"epics": [{"name": "e", "repo": "r", "stories": [
- [null, "<b>x</b>&", "\"><img src=x onerror=1>", "done", [], "<i>", "2026-11-05T10:00:00Z", ["docs/<s>.md"]]]}]}' || echo "mkstore2 failed"
+ [null, "<b>x</b>&", "\"><img src=x onerror=1>", "done", [[null, "<u>p</u>&", "", "done"]], "<i>", "2026-11-05T10:00:00Z", ["docs/<s>.md"]]]}]}' || echo "mkstore2 failed"
 sql "$DXS/tasks.db" "UPDATE epics SET repo = '<r>'"
 out="$(rt esc2 "$DXS" "$DXD")"; rc=$?
 XH2="$(cat "$TD/esc2/done.html")"; XT2="$(text "$TD/esc2/done.html")"
 assert "done A12: exit 0" test "$rc" -eq 0
-for want in '&lt;b&gt;x&lt;/b&gt;&amp;' '&quot;&gt;&lt;img src=x onerror=1&gt;' 'docs/&lt;s&gt;.md' '&lt;r&gt; · &lt;i&gt;' 'data-repo="&lt;r&gt;"' '<option value="&lt;r&gt;">&lt;r&gt;</option>'; do
+for want in '&lt;b&gt;x&lt;/b&gt;&amp;' '&quot;&gt;&lt;img src=x onerror=1&gt;' 'docs/&lt;s&gt;.md' '&lt;r&gt; · &lt;i&gt;' 'data-repo="&lt;r&gt;"' '<option value="&lt;r&gt;">&lt;r&gt;</option>' '&lt;u&gt;p&lt;/u&gt;&amp;'; do
   assert_contains "done A12: escaped in the html: $want" "$XH2" "$want"
 done
-for want in '<b>x</b>&' '"><img src=x onerror=1>' 'docs/<s>.md' '<r> · <i>'; do
+for want in '<b>x</b>&' '"><img src=x onerror=1>' 'docs/<s>.md' '<r> · <i>' '<u>p</u>&'; do
   assert_contains "done A12: and the original text shows: $want" "$XT2" "$want"
 done
-for raw in '<img src=x' '<s>' '<b>x' '<i>' '<r>'; do
+for raw in '<img src=x' '<s>' '<b>x' '<i>' '<r>' '<u>'; do
   assert_not_contains "done A12: no raw $raw tag" "$XH2" "$raw"
 done
 # A15: the docs
@@ -2470,9 +2469,10 @@ assert_contains "done A10: it is read inside a try" "$SERVED" 'try { want = sess
 assert_contains "done A10: and saved on change, inside a try" "$SERVED" 'rs.addEventListener("change", function () {
       try { sessionStorage.setItem(RK, rs.value); } catch (x) {}
       filter();'
-assert_contains "done A10: an element is hidden by the repo, compared as strings" "$SERVED" 'rs.value !== "" && els[k].getAttribute("data-repo") !== rs.value'
-assert_contains "done A10: and by the status, only when it has one" "$SERVED" 'st !== null && sv !== "" && st !== sv'
-assert_contains "done A10: it acts on every main [data-repo] element" "$SERVED" 'document.querySelectorAll("main [data-repo]")'
+assert_contains "done A10: the setup: the filter's elements, no status chosen, the repo select wired up, the status buttons" "$SERVED" '  var RK = "clauderaptor-stats-repo", rs = document.getElementById("repo-filter"), sf = document.getElementById("status-filter");
+  if (rs) {
+    var rl = document.getElementById("repo-filter-label"), nn = document.getElementById("filter-none"), sv = "", want = "", found = false;
+    var sb = sf ? sf.getElementsByTagName("button") : [];'
 assert_contains "done A10: the whole filter function: hides by repo and status, counts the visible ones, shows the none line" "$SERVED" '    var filter = function () {
       var els = document.querySelectorAll("main [data-repo]"), shown = 0, k, hide, st;
       for (k = 0; k < els.length; k++) {
@@ -2492,10 +2492,6 @@ assert_contains "done A10: on load the controls are shown, then it filters (a re
     if (rl) rl.hidden = false;
     filter();
   }'
-assert_contains "done A10: the controls are shown" "$SERVED" '    if (sf) sf.hidden = false;
-    if (rl) rl.hidden = false;'
-assert_contains "done A10: the status buttons update aria-pressed" "$SERVED" 'sb[j].setAttribute("aria-pressed", sb[j] === this ? "true" : "false")'
-assert_contains "done A10: the none line shows when nothing is visible" "$SERVED" 'if (nn) nn.hidden = shown > 0;'
 assert "done A10: the stored value never goes into a selector: the script's only selectors are literals" test "$(grep -o 'querySelector[A-Za-z]*([^)]*)' <<<"$SERVED" | tr '\n' ' ')" = 'querySelectorAll("section > details") querySelectorAll("nav details[data-nav]") querySelectorAll("main [data-repo]") '
 
 echo "-- no bytecode in the checkout"

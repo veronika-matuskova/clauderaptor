@@ -128,7 +128,9 @@ undocumented_events() {
   done < <(emitted_events "$@" | sort -u)
 }
 QS=("$ROOT"/scripts/queue/*.sh)
-assert "contract: every emitted event has its heading" test -z "$(undocumented_events "$ROOT/scripts/queue/stats-contract.md" "${QS[@]}")"
+missing="$(undocumented_events "$ROOT/scripts/queue/stats-contract.md" "${QS[@]}")"
+if [ -n "$missing" ]; then echo "$missing"; fi
+assert "contract: every emitted event has its heading" test -z "$missing"
 found="$(emitted_events "${QS[@]}")"
 assert_contains "contract: finds an event at the start of a line"   "$found" $'\njob_queued'
 assert_contains "contract: finds an event after EV_ assignments"    "$found" $'\njob_failed'

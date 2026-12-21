@@ -76,7 +76,7 @@ alive() { [ -e "/proc/$1" ] && ! grep -q '^[0-9]* ([^)]*) Z' "/proc/$1/stat" 2>/
 # start_server <stats dir> [serve.py run args...]: a server in the background; sets PID, PORT and TOKEN
 start_server() {
   local sd="$1"; shift
-  python3 -I -B "$SV" run --db "$sd/stats.db" "$@" >"$sd.hs" 2>>"$sd.log" &
+  python3 -I -B ${WRAP:+"$WRAP"} "$SV" run --db "$sd/stats.db" "$@" >"$sd.hs" 2>>"$sd.log" &
   PID=$!; echo "$PID" >> "$TMP/pids"
   for _ in $(seq 150); do grep -q '^ready ' "$sd.hs" 2>/dev/null && break; sleep 0.1; done
   PORT="$(state "$sd" port)"; TOKEN="$(state "$sd" token)"
@@ -742,6 +742,59 @@ assert_contains "SIGTERM: the held refresh finished with 200" "$(cat "$TMP/term.
 assert "SIGTERM: then the old server is gone" gone "$Q9"
 rm -f "$HOLD"
 kill "$Q10"; assert "the newest copy server stops" gone "$Q10"
+
+echo "-- stopping: a refresh's answer is sent before the server exits"
+# wrap.py runs serve.py with the answer to POST /refresh slowed down: WRAP_MODE=hold writes $WRAP_ENTERED, then waits
+# for $WRAP_GO (at most 30 s) before it writes; WRAP_MODE=fail raises as a closed connection does.
+cat > "$TMP/wrap.py" <<'EOF3'
+import os, runpy, sys, time
+g = runpy.run_path(sys.argv[1], run_name="serve_wrapped")
+orig = g["Handler"].reply
+def reply(self, code, *a, **k):
+    if self.command == "POST" and self.path == "/refresh" and code == 200:
+        if os.environ.get("WRAP_MODE") == "hold":
+            open(os.environ["WRAP_ENTERED"], "w").close()
+            deadline = time.monotonic() + 30
+            while not os.path.exists(os.environ["WRAP_GO"]) and time.monotonic() < deadline:
+                time.sleep(0.05)
+        elif os.environ.get("WRAP_MODE") == "fail" and not os.path.exists(os.environ["WRAP_GO"]):
+            open(os.environ["WRAP_GO"], "w").close()  # only the first answer fails
+            raise BrokenPipeError("the client is gone")
+    return orig(self, code, *a, **k)
+g["Handler"].reply = reply
+g["main"](sys.argv[2:])
+EOF3
+# wstart <mode> <stats dir>: a server run through wrap.py (start_server puts $WRAP before serve.py)
+wstart() {
+  export WRAP_MODE="$1" WRAP_ENTERED="$TMP/entered" WRAP_GO="$TMP/go"
+  WRAP="$TMP/wrap.py" start_server "$2" --projects "$TMP/projects" --idle 120
+}
+SDW="$TMP/wrapsd"; mkdir -p "$SDW"; cp "$DB" "$SDW/stats.db"
+wstart hold "$SDW"
+WPID="$PID"; WPORT="$PORT"
+python3 -I -B "$TMP/req.py" "$WPORT" POST /refresh "X-Raptor-Token: $TOKEN" >"$TMP/wres.out" 2>&1 &
+wreq=$!
+for _ in $(seq 300); do [ -e "$TMP/entered" ] && break; sleep 0.1; done
+assert "stopping: the refresh ran and is about to answer" test -e "$TMP/entered"
+kill -TERM "$WPID"
+sleep 1
+assert "stopping: the server is still up while the answer is not sent" alive "$WPID"
+touch "$TMP/go"; wait "$wreq"
+assert "stopping: the client got the 200 of the refresh" test "$(head -1 "$TMP/wres.out")" = 200
+assert_contains "stopping: with its message" "$(cat "$TMP/wres.out")" '"message": "refreshed"'
+assert "stopping: then the server is gone" gone "$WPID"
+rm -f "$TMP/entered" "$TMP/go"
+
+echo "-- an answer that cannot be written does not keep the refresh lock"
+wstart fail "$SDW"
+WPID="$PID"; WPORT="$PORT"
+r1="$(req "$WPORT" POST /refresh "X-Raptor-Token: $TOKEN")"
+assert "failed write: the client got no 200" test "$(head -1 <<<"$r1")" != 200
+r2="$(req "$WPORT" POST /refresh "X-Raptor-Token: $TOKEN")"
+assert "failed write: the next refresh is 200, not 409" test "$(head -1 <<<"$r2")" = 200
+kill "$WPID"; assert "failed write: the server stops" gone "$WPID"
+unset WRAP_MODE
+rm -f "$TMP/go"
 
 echo "-- no bytecode in the checkout"
 assert "no __pycache__ in apps/" test -z "$(find "$ROOT/apps" -name __pycache__)"

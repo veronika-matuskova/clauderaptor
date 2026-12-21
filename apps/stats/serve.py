@@ -200,36 +200,49 @@ class Server(http.server.ThreadingHTTPServer):
             expires = self.tickets.pop(t, None)
         return expires is not None and expires > time.monotonic()
 
-    def refresh(self):
-        """(status, reply) of an ingest and a rebuild of the report: 409 while another runs."""
+    def refresh(self, send=None):
+        """(status, reply) of an ingest and a rebuild of the report: 409 while another runs. send(status, reply),
+        if given, writes the answer while the refresh still holds its lock, so a server that is stopping
+        (which waits for that lock) sends it before it exits. The lock is released if send raises."""
+        send = send or (lambda *_: None)
         if self.outdated():
-            return 409, {"ok": False, "error": STALE}
+            res = 409, {"ok": False, "error": STALE}
+            send(*res)
+            return res
         if not self.refreshing.acquire(blocking=False):
-            return 409, {"ok": False, "error": "a refresh is already running"}
+            res = 409, {"ok": False, "error": "a refresh is already running"}
+            send(*res)
+            return res
         try:
-            steps = (("ingest", [sys.executable, "-I", "-B", os.path.join(HERE, "stats.py"), "ingest", "--db",
-                                 self.db] + (["--projects", self.projects] if self.projects else [])),
-                     ("rebuild", [sys.executable, "-I", "-B", os.path.join(HERE, "report.py"), "--db", self.db,
-                                  "--out", self.out]))
-            for name, cmd in steps:
-                try:
-                    r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                                       timeout=REFRESH_TIMEOUT)
-                except subprocess.TimeoutExpired:
-                    log("refresh: the %s took over %d s" % (name, REFRESH_TIMEOUT))
-                    return 500, {"ok": False, "error": "the %s took too long; see serve.log in the stats folder" % name}
-                except OSError as ex:
-                    log("refresh: the %s did not start: %s" % (name, ex))
-                    return 500, {"ok": False, "error": "the %s did not start; see serve.log in the stats folder" % name}
-                if r.returncode:
-                    log("refresh: the %s failed (exit %d):\n%s%s" % (name, r.returncode, r.stdout, r.stderr))
-                    return 500, {"ok": False, "error": "the %s failed (exit %d); see serve.log in the stats folder"
-                                 % (name, r.returncode)}
-            log("refresh: done")
-            return 200, {"ok": True, "message": "refreshed"}
+            res = self.run_refresh()
+            send(*res)
+            return res
         finally:
             self.touch()  # before the release: the idle watch never stops a server that just refreshed
             self.refreshing.release()
+
+    def run_refresh(self):
+        """(status, reply) of the ingest and the rebuild; the caller holds self.refreshing."""
+        steps = (("ingest", [sys.executable, "-I", "-B", os.path.join(HERE, "stats.py"), "ingest", "--db",
+                             self.db] + (["--projects", self.projects] if self.projects else [])),
+                 ("rebuild", [sys.executable, "-I", "-B", os.path.join(HERE, "report.py"), "--db", self.db,
+                              "--out", self.out]))
+        for name, cmd in steps:
+            try:
+                r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                   timeout=REFRESH_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                log("refresh: the %s took over %d s" % (name, REFRESH_TIMEOUT))
+                return 500, {"ok": False, "error": "the %s took too long; see serve.log in the stats folder" % name}
+            except OSError as ex:
+                log("refresh: the %s did not start: %s" % (name, ex))
+                return 500, {"ok": False, "error": "the %s did not start; see serve.log in the stats folder" % name}
+            if r.returncode:
+                log("refresh: the %s failed (exit %d):\n%s%s" % (name, r.returncode, r.stdout, r.stderr))
+                return 500, {"ok": False, "error": "the %s failed (exit %d); see serve.log in the stats folder"
+                             % (name, r.returncode)}
+        log("refresh: done")
+        return 200, {"ok": True, "message": "refreshed"}
 
     def watch_idle(self, stop):
         while not stop.wait(min(1.0, self.idle / 4)):
@@ -331,7 +344,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(200, {"ok": True})
         if u.path == "/ticket":
             return self.reply(200, {"ok": True, "ticket": srv.new_ticket()})
-        self.reply(*srv.refresh())
+        srv.refresh(self.reply)
 
 
 def run(a, db, out):

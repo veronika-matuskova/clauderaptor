@@ -2373,6 +2373,8 @@ bstore lg7 '{"epics": [{"name": "a", "repo": "app", "stories": [["1", "S1", "", 
 assert "tasks A7: two repos prefixed, two unthemed stories in one repo: that repo's no theme item once" test "$(blegend "$BP")" = 'app | app · Q | teal
 zed | zed · Q | red
 app | app · no theme | grey'
+bstore lg8 '{"epics": [{"name": "a", "repo": "app", "stories": [["1", "S1", "", "in progress", [], "Q"]]}, {"name": "b", "repo": "zed", "stories": [["1", "S2", "", "in progress", [], "Q"]]}], "colours": [["app", "Q", "teal"], ["zed", "Q", "red"]]}'
+assert "tasks A3: one theme name in two repos: each Now card is tinted by its own repo's colour" test "$(grep -o '<li class="now-card[^"]*" data-repo="[a-z]*"' "$BP" | tr '\n' ' ')" = '<li class="now-card nc-teal" data-repo="app" <li class="now-card nc-red" data-repo="zed" '
 # A8: the board is filterable by the served script
 assert "tasks A8: every card, item and legend item has a data-repo" test "$(grep -o '<li class="\(now-card\|next-item\|legend-item\)[^"]*"' "$TD/bd/tasks.html" | wc -l)" -eq "$(grep -o '<li class="\(now-card\|next-item\|legend-item\)[^"]*" data-repo="[^"]*"' "$TD/bd/tasks.html" | wc -l)"
 assert "tasks A8: the repo select: the same options as the Done page's" test "$(dopts "$TD/bd/tasks.html")" = "$(dopts "$TD/bd/done.html")"

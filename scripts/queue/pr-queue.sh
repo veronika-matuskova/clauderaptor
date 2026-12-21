@@ -117,7 +117,8 @@ CHECKS_WAIT="${PR_QUEUE_CHECKS_WAIT:-30}"
 REVIEWS="${REVIEW_DIR:-$STATE/reviews}"
 HERE="$(dirname "$(readlink -f "$0")")"
 CHECKS_TIMEOUT="${PR_QUEUE_CHECKS_TIMEOUT:-3600}"
-# Stats events (emit), for the local stats collector; without events.sh, emit does nothing.
+# Stats events (emit), for the local stats collector; without events.sh, emit does nothing. The state files and
+# events the stats app reads are listed in scripts/queue/stats-contract.md: update it with any new event.
 EV_REPO=""; EV_BRANCH=""; EV_JOB_ID=""; EV_SHA=""
 # shellcheck source=scripts/queue/events.sh
 source "$HERE/events.sh" 2>/dev/null || emit() { :; }

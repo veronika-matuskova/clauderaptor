@@ -1187,6 +1187,10 @@ assert_contains "A12: the dash's title" "$(cellh "$(qs "$TMP/o/cost-a7.html")" 5
 cp "$CF" "$TMP/out/cost13.db"; sql "$TMP/out/cost13.db" "DELETE FROM merged_lines WHERE job_id = 'k5';"
 assert "A12, A13: 5 merged, one without a line count: a value (3.5 / 800 * 100, rounded), left out in the n" \
   test "$(cost "$TMP/out/cost13.db" a13)" = "$COSTROW | \$0.20 n=5 | \$0.44 n=5, 1 left out"
+# A13: 0-line jobs (a3..a5) and one unknown (a1) in the same period: only the unknown one is left out
+cp "$CF" "$TMP/out/cost13b.db"; sql "$TMP/out/cost13b.db" "DELETE FROM merged_lines WHERE job_id = 'a1';"
+assert "A13: before the milestone: a1 unknown, a3..a5 with 0 lines: n=5, 1 left out (2 / 900 * 100)" \
+  test "$(cost "$TMP/out/cost13b.db" a13b)" = "$COSTROW | \$0.22 n=5, 1 left out | \$0.35 n=5"
 assert "A13: with none unknown, the base's n has no left-out text (a3..a5 have 0 lines)" \
   test "$(cost "$CF" base | grep -c left)" -eq 0
 # A14: no known lines: a dash, never an error

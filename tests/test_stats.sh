@@ -1229,17 +1229,34 @@ printf 'a\nb\nc\n' > "$G/s6.txt"; gco 2026-11-11T10:00:00+01:00 "feat: s6 (#2)";
 printf 'a\nb\nc\nd\n' > "$G/s7.txt"; gco 2026-11-12T10:00:00+01:00 "feat: s7 (#3)"; S7="$(sha)"
 # feat/bad: a merged event whose time can't be read, so the job has no end time: it takes its branch's commit
 printf 'a\n' > "$G/bad.txt"; gco 2026-11-13T10:00:00+01:00 "feat: bad (#4)"
+# feat/pair: a job with two free commits of its branch (2 and 5 lines): it takes the nearer one only
+printf 'a\nb\n' > "$G/p1.txt"; gco 2026-11-14T10:00:00+01:00 "feat: pair one (#5)"
+printf 'a\nb\nc\nd\ne\n' > "$G/p2.txt"; gco 2026-11-20T10:00:00+01:00 "feat: pair two (#6)"
+printf 'worktree=/w/me-p1\nbranch=feat/pair\ntype=feat\ndescription=pair one\n' > "$S13/repos/me/done/3-feat-pair.job"
+printf 'worktree=/w/me-p2\nbranch=feat/pair\ntype=feat\ndescription=pair two\n' > "$S13/repos/me/done/4-feat-pair.job"
+# feat/rank: one commit (3 lines), a job with an unreadable time (earlier id) and a job with a readable one
+printf 'a\nb\nc\n' > "$G/rk.txt"; gco 2026-11-15T10:00:00+01:00 "feat: rank (#7)"
+printf 'worktree=/w/me-rk\nbranch=feat/rank\ntype=feat\ndescription=rank\n' > "$S13/repos/me/done/5-feat-rank.job"
 printf 'worktree=/w/me-t\nbranch=feat/two\ntype=feat\ndescription=two\n' > "$S13/repos/me/done/1-feat-two.job"
 printf 'worktree=/w/me-b\nbranch=feat/bad\ntype=feat\ndescription=bad\n' > "$S13/repos/me/done/2-feat-bad.job"
 { mev a-far me feat/two 2026-11-30T10:00:00.000Z; mev b-near me feat/two 2026-11-10T11:00:00.000Z
   mev c-s6 me feat/s6 2026-11-11T11:00:00.000Z "${S6:0:6}"
   mev c-s7 me feat/s7 2026-11-12T11:00:00.000Z "  $(echo "${S7:0:7}" | tr a-f A-F)  "
   mev d-bad me feat/bad "not a time"
+  mev e-pair me feat/pair 2026-11-14T11:00:00.000Z
+  mev f-badrank me feat/rank "not a time"; mev g-okrank me feat/rank 2026-11-30T10:00:00.000Z
 } > "$S13/events.jsonl"
 out="$(PR_QUEUE_DIR="$S13" ingest "$DB13")"; rc=$?
 assert "A5: an unreadable merged time: ingest exits 0" test "$rc" -eq 0
-assert "A5, A4: the nearer job (b-near, the later id) has the commit, not a-far; 6 merge_sha characters: no row; 7 in upper case with spaces: the commit; an unreadable end time: the branch's commit" \
-  test "$(DB2="$DB13" q "SELECT group_concat(job_id || ':' || lines, ' ') FROM (SELECT * FROM merged_lines ORDER BY job_id)")" = "b-near:2 c-s7:4 d-bad:1"
+assert "A5, A4: the nearer job (b-near, the later id) has the commit, not a-far; 6 merge_sha characters: no row; 7 in upper case with spaces: the commit; an unreadable end time: the branch's commit (not before a job with a readable one); a job with two free commits: the nearer only" \
+  test "$(DB2="$DB13" q "SELECT group_concat(job_id || ':' || lines, ' ') FROM (SELECT * FROM merged_lines ORDER BY job_id)")" = "b-near:2 c-s7:4 d-bad:1 e-pair:2 g-okrank:3"
+# a commit only on origin/main, with the local main behind it: its lines are read from the same ref
+git -C "$G" checkout -q -b ahead; printf 'a\nb\nc\nd\ne\nf\ng\n' > "$G/ah.txt"; gco 2026-11-16T10:00:00+01:00 "feat: ahead (#8)"; AH="$(sha)"
+git -C "$G" checkout -q main; git -C "$G" update-ref refs/remotes/origin/main "$AH"
+mev h-ahead me feat/ahead 2026-11-16T11:00:00.000Z "$AH" >> "$S13/events.jsonl"
+PR_QUEUE_DIR="$S13" ingest "$DB13" >/dev/null
+assert "A1: a commit only on origin/main (local main behind): its lines (7), not 0" \
+  test "$(DB2="$DB13" q "SELECT lines FROM merged_lines WHERE job_id = 'h-ahead'")" = 7
 
 echo "-- flaky CI checks"
 S10="$TMP/state10"; mkdir -p "$S10/reviews"

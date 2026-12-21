@@ -1844,6 +1844,11 @@ out="$(env -u CLAUDERAPTOR_KB_DIR -u CLAUDERAPTOR_DIR HOME="$TMP/h2" GIT_CEILING
 assert "A7: no variables: exit 0" test "$rc" -eq 0
 assert_contains "A7: the default KB folder is named" "$(text "$KO/nohome/kb.html")" "No KB folder at $TMP/h2/code/clauderaptor/kb: give --kb-dir or set CLAUDERAPTOR_KB_DIR."
 assert_not_contains "A7: the old no-git line is gone" "$(cat "$KO/nohome/kb.html")" "Can't find the KB folder"
+helptxt="$(report --help | tr -s ' \n' '  ')"
+# shellcheck disable=SC2016
+assert_contains "A7: --kb-dir help names \$CLAUDERAPTOR_DIR/kb" "$helptxt" '$CLAUDERAPTOR_DIR/kb'
+# shellcheck disable=SC2088
+assert_contains "A7: --kb-dir help names the default folder" "$helptxt" '~/code/clauderaptor/kb'
 mkdir -p "$TMP/cdk/kb" "$KO/cdk"; printf -- '---\ntitle: From the checkout\ndate: 2026-11-03\nquestion: Where?\ntags: []\n---\nBody.\n' >"$TMP/cdk/kb/x.md"
 out="$(env -u CLAUDERAPTOR_KB_DIR CLAUDERAPTOR_DIR="$TMP/cdk" python3 -I -B "$RP" --db "$FX" --out "$KO/cdk/r.html" 2>&1)"
 assert_contains "A7: CLAUDERAPTOR_DIR/kb is used" "$(text "$KO/cdk/kb.html")" "From the checkout"

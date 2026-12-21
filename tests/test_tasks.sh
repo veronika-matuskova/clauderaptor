@@ -930,7 +930,7 @@ assert "rules/tasks.md names the new path" grep -q -F '~/code/clauderaptor/scrip
 assert "no old path in claude, scripts, README.md or CLAUDE.md" test -z "$(git -C "$ROOT" grep -n 'apps/stats/tasks.py' -- claude scripts README.md CLAUDE.md)"
 assert "apps/stats has no tasks.py" test ! -e "$ROOT/apps/stats/tasks.py" -a -z "$(git -C "$ROOT" ls-files apps/stats | grep '/tasks.py$')"
 assert "apps/stats README names CLAUDERAPTOR_DIR in the KB section" test "$(sed -n '/^## KB/,/^## Queue now/p' "$ROOT/apps/stats/README.md" | grep -c CLAUDERAPTOR_DIR)" -ge 1
-assert "apps/stats README names CLAUDERAPTOR_DIR in the Tasks section" test "$(sed -n '/^## Tasks/,/^## Done/p;/^The \*\*Tasks\*\* page/,$p' "$ROOT/apps/stats/README.md" | grep -c CLAUDERAPTOR_DIR)" -ge 1
+assert "apps/stats README names CLAUDERAPTOR_DIR in the Tasks section" test "$(sed -n '/^## Tasks/,/^## Data/p' "$ROOT/apps/stats/README.md" | grep -c CLAUDERAPTOR_DIR)" -ge 1
 for w in --repo 'tasks.py themes'; do assert "rules/tasks.md names $w" grep -q -F -e "$w" "$ROOT/claude/rules/tasks.md"; done
 assert "Data section names the task db" test "$(sed -n '/^## Data/,$p' "$ROOT/apps/stats/README.md" | grep -c 'clauderaptor-tasks/tasks.db')" -ge 1
 

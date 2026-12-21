@@ -37,11 +37,14 @@ Outside WSL it prints the report's path instead. $STATS_EDGE overrides msedge.ex
 $STATS_WINDOWS_USERS_DIR /mnt/c/Users (for tests).
 "Before and after" (s_milestones) shows the periods between the milestones (stats.py's milestones table, from
 apps/stats/milestones.json) as columns: Start, then one per milestone with a time, sorted by time, each running to
-the next milestone (or now); milestones with the same time share one column. Each column has five rows, each with
+the next milestone (or now); milestones with the same time share one column. Each column has six rows, each with
 its n in small text: mutation findings per test review; mutants the tests missed, of those the test reviews
 tried (over the test reviews that report counts, mut_tried not NULL; n is those reviews, and with none tried "no
 mutants tried"); the share of the judge's rulings it confirms for test-review and for code-review findings
-(findings.source); and first-pass yield. Below MIN_N a cell shows a dash, with "not enough data (n=...)" as its
+(findings.source); first-pass yield; and the estimated cost per merged branch (the transcript cost of the
+sessions that aren't reviews, by their start, plus the code, test and judge reviews' cost, the queue's and the
+agents', by their finished time, over the jobs merged in the period by their ended time; a dash with no transcript
+cost in the period; lower is better). Below MIN_N a cell shows a dash, with "not enough data (n=...)" as its
 tooltip. From the second column on, a cell gets an arrow, green (better) or red (worse than the previous period),
 when it and the previous column's cell are both numbers and differ as shown. First-pass yield counts each cycle
 whose round-1 job has finished (merged, ready, failed or escalated; one still queued or running isn't counted) and
@@ -61,7 +64,7 @@ test-review rows, and the Timeline's review cost per day and per week. An agent'
 branch (run_by agent) have their own table in
 Review value, "Agents' reviews before queueing": per kind, how many, their cost, the share that said ready, the
 mutants caught of those tried, and how many the queue reused (cached > 0: "already reviewed as ready"). Their cost
-still counts toward their branch's in Cost and tokens (v_cost_per_merged_branch).
+still counts toward their branch's in Cost and tokens (v_cost_per_merged_branch). It also counts in Before and after's cost row.
 The Queue now page's section isn't from the db: at render time it reads the queue's own files in $PR_QUEUE_DIR
 (default ${XDG_STATE_HOME:-~/.local/state}/pr-queue), so every Refresh shows the queue as it is. Per repo
 (repos/<repo>/): the running jobs (running/*.job) with their step, from the job's last event in events.jsonl (or
@@ -392,7 +395,16 @@ def milestone_numbers(db):
     rulings = [(when[rid], source, ruling == "confirmed") for rid, source, ruling in
                db.q("SELECT f.review_id, f.source, f.ruling FROM findings f JOIN reviews r ON r.id = f.review_id "
                     "WHERE r.kind = 'judge' AND f.ruling IS NOT NULL AND f.source IN ('tests', 'code')")]
-    return firsts, [(when[rid], *t) for rid, t in tests.items()], rulings
+    # The cost row: each item by its own time, not the branch's cycle start. Merged branches by the job's ended;
+    # a session's priced transcript cost by its start (a session without a price is left out), not counting the
+    # reviews' own sessions (role_eff, so their subagents too); a priced review by its finished, the queue's and
+    # the agents' (queue_only isn't used).
+    merged = [t for t, in db.q("SELECT ended FROM jobs WHERE outcome = 'merged'")]
+    sessions = db.q("SELECT s.start, SUM(u.cost_usd_est) FROM sessions s JOIN usage_daily u ON u.session_id = s.session_id "
+                    "WHERE COALESCE(s.role_eff, '') NOT IN ('code review', 'test review', 'judge', 'suite', 'review') "
+                    "GROUP BY s.session_id HAVING SUM(u.cost_usd_est) IS NOT NULL")
+    revs = db.q("SELECT finished, cost_usd FROM reviews WHERE kind IN %s AND cost_usd IS NOT NULL" % QUEUE_KINDS)
+    return firsts, [(when[rid], *t) for rid, t in tests.items()], rulings, (merged, sessions, revs)
 
 
 def in_period(t, lo, hi):
@@ -415,7 +427,7 @@ def period_cells(nums, lo, hi):
     """One (value, text, n_text) per MILESTONE_ROWS row for the period lo <= start < hi. value is the number as
     shown (a float; None: below MIN_N, or no mutants tried: no mark possible); text is the value as text, or DASH
     below MIN_N, or "no mutants tried"; n_text is "n=<n>"."""
-    firsts, tests, rulings = nums
+    firsts, tests, rulings, (merged, sessions, revs) = nums
     tr = [x[1:] for x in tests if in_period(x[0], lo, hi)]
     mut = sum(x[0] for x in tr)
     if len(tr) < MIN_N:
@@ -437,7 +449,17 @@ def period_cells(nums, lo, hi):
         rs = [ok for t, s, ok in rulings if s == src and in_period(t, lo, hi)]
         cells.append(cell_share(sum(rs), len(rs)))
     fp = [ok for t, ok in firsts if in_period(t, lo, hi)]
-    return cells + [cell_share(sum(fp), len(fp))]
+    cells.append(cell_share(sum(fp), len(fp)))
+    # Cost per merged branch: below MIN_N merged, or with no transcript cost in the period, a dash
+    n = sum(1 for t in merged if in_period(t, lo, hi))
+    spent = [c for t, c in sessions if in_period(t, lo, hi)]
+    if n < MIN_N or not spent:
+        cells.append((None, DASH, "n=%d" % n))
+    else:
+        total = sum(spent) + sum(c for t, c in revs if in_period(t, lo, hi))
+        v = round(total / n, 2)
+        cells.append((v, money(v), "n=%d" % n))
+    return cells
 
 
 # (name, better): "lower" or "higher" is better
@@ -446,7 +468,8 @@ MILESTONE_ROWS = (
     ("Mutants the tests missed", "lower"),
     ("Test-review findings the judge kept", "higher"),
     ("Code-review findings the judge kept", "higher"),
-    ("Branches through on the first try", "higher"))
+    ("Branches through on the first try", "higher"),
+    ("Cost per merged branch (estimate)", "lower"))
 
 MILESTONE_DEFS = (
     "Mutation findings per test review, over the test reviews counted in the period.",
@@ -455,7 +478,10 @@ MILESTONE_DEFS = (
     "Of the judge's rulings on test-review findings, the share it confirmed.",
     "Of the judge's rulings on code-review findings, the share it confirmed.",
     "Of the branches whose first round has finished, the share whose first round merged (or ended ready): a failed "
-    "first round is not first-pass even when a later round merges.")
+    "first round is not first-pass even when a later round merges.",
+    "An estimate: the transcript cost of every session except the reviews' own, by when the session started, plus the "
+    "cost of the code, test and judge reviews (the queue's and the agents'), by when they finished, divided by the "
+    "branches merged in the period.")
 
 
 class Html(str):

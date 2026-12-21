@@ -1109,6 +1109,154 @@ assert "a shared title: no branch; a feat/ branch's fix: subject: kind other; a 
 assert "escaped: not by a fix merged before the branch or at the same time, nor by a feat/ branch's fix: subject" \
   test "$(Q11 "SELECT group_concat(branch || ':' || ifnull(fixed_by, '-'), ' ') FROM (SELECT * FROM v_escaped_defects ORDER BY branch)")" \
   = "feat/fixy:- feat/p:-"
+assert "A6: merged lines: the shared-title branch has no row (its commit has no branch); the others have 1 line each" \
+  test "$(Q11 "SELECT group_concat(job_id || ':' || lines, ' ') FROM (SELECT * FROM merged_lines ORDER BY job_id)")" = "m-feat-fixy:1 m-feat-p:1"
+
+echo "-- git: merged jobs' changed lines"
+S12="$TMP/state12"; G="$TMP/g/ml"; GO="$TMP/g/other"; DB12="$TMP/out/twelve.db"
+mkdir -p "$S12/reviews" "$S12/repos/ml/done" "$S12/repos/other/done" "$G" "$GO"
+echo "$G" > "$S12/repos/ml/checkout"; echo "$GO" > "$S12/repos/other/checkout"
+# gco <date> <subject>: commits what the test changed in $G
+gco() { git -C "$G" add -A && GIT_AUTHOR_DATE="$1" GIT_COMMITTER_DATE="$1" git -C "$G" commit -qm "$2"; }
+# lines <file> <n>: n lines appended to the file in $G
+lines() { local i; for ((i = 1; i <= $2; i++)); do echo "line $i" >> "$G/$1"; done; }
+git -C "$G" init -q -b main
+printf 'a\nb\nc\n' > "$G/base.txt"; printf 'l0\n' > "$G/package-lock.json"; gco 2026-10-01T10:00:00+01:00 init
+# a squash commit that adds and deletes: base.txt loses b and gains X and Y (+2 -1), f1.txt gains 2: 5 lines
+printf 'a\nX\nY\nc\n' > "$G/base.txt"; lines f1.txt 2; gco 2026-11-02T10:00:00+01:00 "feat: both (#1)"
+# a merge: its diff to the first parent is side.txt (+4) and base.txt losing a (-1): 5 lines
+git -C "$G" checkout -q -b side
+printf 'X\nY\nc\n' > "$G/base.txt"; lines side.txt 4; gco 2026-11-04T10:00:00+01:00 "side work"
+git -C "$G" checkout -q main
+GIT_AUTHOR_DATE=2026-11-05T10:00:00+01:00 GIT_COMMITTER_DATE=2026-11-05T10:00:00+01:00 \
+  git -C "$G" merge -q --no-ff -m "Merge pull request #2 from o/feat/merge" side
+# a binary file (0), an npm lockfile (+10) and a text file (+3): 13; a binary file alone: 0
+printf '\000\001\002\003' > "$G/bin.dat"; lines package-lock.json 10; lines t.txt 3; gco 2026-11-06T10:00:00+01:00 "chore: mixed (#3)"
+printf '\000\001\002\003' > "$G/bin2.dat"; gco 2026-11-07T10:00:00+01:00 "chore: bin (#4)"
+# one branch name, two commits (3 and 7 lines), each named by its job's merge_sha
+lines n.txt 3; gco 2026-11-02T12:00:00+01:00 "feat: near one (#5)"; N1="$(sha)"
+lines n2.txt 7; gco 2026-11-07T12:00:00+01:00 "feat: near two (#6)"; N2="$(sha)"
+# a reused branch name without merge_sha: two commits (2 and 6 lines) of two jobs, named by the jobs' titles
+lines r.txt 2; gco 2026-11-03T10:00:00+01:00 "feat: reuse one (#7)"; RE1="$(sha)"
+lines r2.txt 6; gco 2026-11-12T10:00:00+01:00 "feat: reuse two (#8)"
+printf 'worktree=/w/ml-r1\nbranch=feat/re\ntype=feat\ndescription=reuse one\n' > "$S12/repos/ml/done/1-feat-re.job"
+printf 'worktree=/w/ml-r2\nbranch=feat/re\ntype=feat\ndescription=reuse two\n' > "$S12/repos/ml/done/2-feat-re.job"
+printf 'worktree=/w/ml-b\nbranch=feat/both\ntype=feat\ndescription=both\n' > "$S12/repos/ml/done/3-feat-both.job"
+printf 'worktree=/w/ml-m\nbranch=chore/mixed\ntype=chore\ndescription=mixed\n' > "$S12/repos/ml/done/4-chore-mixed.job"
+printf 'worktree=/w/ml-i\nbranch=chore/bin\ntype=chore\ndescription=bin\n' > "$S12/repos/ml/done/5-chore-bin.job"
+printf 'worktree=/w/ml-l\nbranch=feat/lonely\ntype=feat\ndescription=lonely\n' > "$S12/repos/other/done/1-feat-lonely.job"
+# feat/ms: a free commit M1 (2 lines) nearer to a job's end than the commit named by its merge_sha (M2, 5 lines)
+lines ms1.txt 2; gco 2026-11-01T12:00:00+01:00 "feat: ms one (#10)"
+lines ms2.txt 5; gco 2026-11-20T10:00:00+01:00 "feat: ms two (#11)"; M2="$(sha)"
+# feat/one: one commit (4 lines) for a job with a shortened merge_sha, and a job without one
+lines o1.txt 4; gco 2026-11-09T10:00:00+01:00 "feat: one (#12)"; O1="$(sha)"
+# feat/um: a commit (3 lines) for a merged job, with a job that isn't merged nearer to it
+lines um.txt 3; gco 2026-11-09T11:00:00+01:00 "feat: um (#13)"
+printf 'worktree=/w/ml-ms\nbranch=feat/ms\ntype=feat\ndescription=ms one\n' > "$S12/repos/ml/done/6-feat-ms.job"
+printf 'worktree=/w/ml-on\nbranch=feat/one\ntype=feat\ndescription=one\n' > "$S12/repos/ml/done/8-feat-one.job"
+printf 'worktree=/w/ml-um\nbranch=feat/um\ntype=feat\ndescription=um\n' > "$S12/repos/ml/done/7-feat-um.job"
+# a commit on a side branch, not on main yet: its job's merge_sha is not on main
+git -C "$G" checkout -q -b later
+lines l.txt 4; gco 2026-11-15T10:00:00+01:00 "feat: late (#9)"; LATE="$(sha)"
+git -C "$G" checkout -q main
+# the other repo has the commit of feat/lonely; the job of the same branch name in ml has none
+G_SAVE="$G"; G="$GO"; git -C "$G" init -q -b main; gc 2026-11-01T10:00:00+01:00 "init" a.txt; gc 2026-11-08T10:00:00+01:00 "feat: lonely (#1)" l.txt; G="$G_SAVE"
+# mev <job> <repo> <branch> <time> [merge_sha]
+mev() { printf '{"v":1,"ts":"%s","event":"merged","repo":"%s","branch":"%s","job_id":"%s"%s}\n' "$4" "$2" "$3" "$1" "${5:+,\"merge_sha\":\"$5\"}"; }
+{ mev m-both ml feat/both 2026-11-08T10:00:00.000Z; mev m-merge ml feat/merge 2026-11-08T10:00:00.000Z
+  mev m-mixed ml chore/mixed 2026-11-08T10:00:00.000Z; mev m-bin ml chore/bin 2026-11-08T10:00:00.000Z
+  mev m-near1 ml feat/near 2026-11-08T10:00:00.000Z "$N1"; mev m-near2 ml feat/near 2026-11-07T13:00:00.000Z "$N2"
+  mev m-re1 ml feat/re 2026-11-03T11:00:00.000Z; mev m-re2 ml feat/re 2026-11-12T11:00:00.000Z
+  mev m-ghost ml feat/near 2026-11-15T12:00:00.000Z "$LATE"; mev m-nocommit ml feat/nocommit 2026-11-08T10:00:00.000Z
+  mev m-lonely-ml ml feat/lonely 2026-11-08T10:00:00.000Z; mev m-lonely-other other feat/lonely 2026-11-08T10:00:00.000Z
+  printf '{"v":1,"ts":"2026-11-08T10:00:00.000Z","event":"job_ready","repo":"ml","branch":"feat/ready","job_id":"j-ready"}\n'
+  mev m-ms1 ml feat/ms 2026-11-02T10:00:00.000Z "$M2"
+  mev m-ghost2 ml feat/ms 2026-11-01T13:00:00.000Z ffffffffffffffffffffffffffffffffffffffff
+  mev m-o1 ml feat/one 2026-11-09T09:00:00.000Z "${O1:0:10}"; mev m-o2 ml feat/one 2026-11-09T10:00:00.000Z
+  printf '{"v":1,"ts":"2026-11-09T10:00:00.000Z","event":"job_ready","repo":"ml","branch":"feat/um","job_id":"j-um-ready"}\n'
+  mev m-um ml feat/um 2026-11-09T12:00:00.000Z
+} > "$S12/events.jsonl"
+out="$(PR_QUEUE_DIR="$S12" ingest "$DB12")"
+Q12() { DB2="$DB12" q "$1"; }
+ML() { Q12 "SELECT group_concat(job_id || ':' || repo || ':' || lines, ' ') FROM (SELECT * FROM merged_lines ORDER BY job_id)"; }
+assert "A1, A2, A3, A5, A6: each merged job's additions + deletions: a squash commit (5), a merge (5), binary + lockfile + text (13), binary only (0, a row), merge_sha beats a nearer commit (3 and 7), a reused branch name (2 and 6); merge_sha beats a free nearer commit (5), a shortened merge_sha (4), and a commit a merge_sha job has isn't used for another job (m-o2 has no row), an unmerged job nearer doesn't take it (3); none for a missing commit, a ghost sha or another repo's commit" \
+  test "$(ML)" = "m-bin:ml:0 m-both:ml:5 m-lonely-other:other:1 m-merge:ml:5 m-mixed:ml:13 m-ms1:ml:5 m-near1:ml:3 m-near2:ml:7 m-o1:ml:4 m-re1:ml:2 m-re2:ml:6 m-um:ml:3"
+assert "A6: a job that isn't merged has no row" test "$(Q12 "SELECT COUNT(*) FROM merged_lines WHERE job_id IN ('j-ready', 'j-um-ready', 'm-o2')")" -eq 0
+assert "A4: a merge_sha that isn't on main: no row, though a free older commit of its branch (feat/ms) is nearer" \
+  test "$(Q12 "SELECT COUNT(*) FROM merged_lines WHERE job_id IN ('m-ghost', 'm-ghost2')")" -eq 0
+BEFORE="$(ML)"
+PR_QUEUE_DIR="$S12" ingest "$DB12" >/dev/null
+assert "A7: ingesting again: the same rows" test "$(ML)" = "$BEFORE"
+mkdir -p "$TMP/numstub"
+# shellcheck disable=SC2016  # the stub's own $a and $@, not this script's
+printf '#!/usr/bin/env bash\nfor a; do [ "$a" = --numstat ] && exit 1; done\nexec %q "$@"\n' "$(command -v git)" > "$TMP/numstub/git"
+chmod +x "$TMP/numstub/git"
+MC="$(Q12 "SELECT COUNT(*) FROM main_commits")"
+git -C "$G" commit -q --allow-empty -m "only in git" && git -C "$G" update-ref refs/remotes/origin/main HEAD
+out="$(PATH="$TMP/numstub:$PATH" PR_QUEUE_DIR="$S12" ingest "$DB12")"; rc=$?
+assert "A7: git fails on --numstat: exit 0" test "$rc" -eq 0
+assert_contains "A7: no repo read" "$out" "git: 0 main commits and 0 rule changes from 0 repos"
+assert "A7: the repo keeps its merged_lines and main_commits rows" test "$(ML):$(Q12 "SELECT COUNT(*) FROM main_commits")" = "$BEFORE:$MC"
+git -C "$G" update-ref -d refs/remotes/origin/main; git -C "$G" reset -q --hard HEAD~1
+# A4: the ghost's commit gets on main: its row is there after the next ingest
+git -C "$G" merge -q --ff-only later
+PR_QUEUE_DIR="$S12" ingest "$DB12" >/dev/null
+assert "A4: once its merge_sha is on main, the job has its commit's lines" \
+  test "$(Q12 "SELECT lines FROM merged_lines WHERE job_id = 'm-ghost'")" = 4
+assert "A4: and the other rows are as before" test "$(Q12 "SELECT COUNT(*) FROM merged_lines")" -eq 13
+# A5: with only the first reused commit on main, only its nearer job has a row
+git -C "$G" update-ref refs/remotes/origin/main "$RE1"
+PR_QUEUE_DIR="$S12" ingest "$DB12" >/dev/null
+assert "A5: one of the two commits on main: the nearer job has it, the other none" \
+  test "$(Q12 "SELECT group_concat(job_id || ':' || lines, ' ') FROM merged_lines WHERE job_id LIKE 'm-re%' ORDER BY job_id")" = "m-re1:2"
+git -C "$G" update-ref -d refs/remotes/origin/main
+# A8: a version 8 db without the table: one ingest fills it, the version stays 8
+Q12 "DROP TABLE merged_lines" >/dev/null
+PR_QUEUE_DIR="$S12" ingest "$DB12" >/dev/null
+assert "A8: the table is back and filled (13 rows), the version is 8" \
+  test "$(Q12 "SELECT (SELECT COUNT(*) FROM merged_lines) || ':' || (SELECT group_concat(version) FROM schema_version)")" = "13:8"
+
+echo "-- git: merged jobs' lines, match edge cases"
+S13="$TMP/state13"; G="$TMP/g/me"; DB13="$TMP/out/thirteen.db"
+mkdir -p "$S13/reviews" "$S13/repos/me/done" "$G"
+echo "$G" > "$S13/repos/me/checkout"
+git -C "$G" init -q -b main
+gc 2026-10-01T10:00:00+01:00 "init" base.txt
+# feat/two: one commit (2 lines) between two jobs without merge_sha: a-far ended long after, b-near right after it
+printf 'a\nb\n' > "$G/two.txt"; gco 2026-11-10T10:00:00+01:00 "feat: two (#1)"
+# two commits named by a 6-character and a 7-character merge_sha (the 7-character one in upper case, with spaces)
+printf 'a\nb\nc\n' > "$G/s6.txt"; gco 2026-11-11T10:00:00+01:00 "feat: s6 (#2)"; S6="$(sha)"
+printf 'a\nb\nc\nd\n' > "$G/s7.txt"; gco 2026-11-12T10:00:00+01:00 "feat: s7 (#3)"; S7="$(sha)"
+# feat/bad: a merged event whose time can't be read, so the job has no end time: it takes its branch's commit
+printf 'a\n' > "$G/bad.txt"; gco 2026-11-13T10:00:00+01:00 "feat: bad (#4)"
+# feat/pair: a job with two free commits of its branch (2 and 5 lines): it takes the nearer one only
+printf 'a\nb\n' > "$G/p1.txt"; gco 2026-11-14T10:00:00+01:00 "feat: pair one (#5)"
+printf 'a\nb\nc\nd\ne\n' > "$G/p2.txt"; gco 2026-11-20T10:00:00+01:00 "feat: pair two (#6)"
+printf 'worktree=/w/me-p1\nbranch=feat/pair\ntype=feat\ndescription=pair one\n' > "$S13/repos/me/done/3-feat-pair.job"
+printf 'worktree=/w/me-p2\nbranch=feat/pair\ntype=feat\ndescription=pair two\n' > "$S13/repos/me/done/4-feat-pair.job"
+# feat/rank: one commit (3 lines), a job with an unreadable time (earlier id) and a job with a readable one
+printf 'a\nb\nc\n' > "$G/rk.txt"; gco 2026-11-15T10:00:00+01:00 "feat: rank (#7)"
+printf 'worktree=/w/me-rk\nbranch=feat/rank\ntype=feat\ndescription=rank\n' > "$S13/repos/me/done/5-feat-rank.job"
+printf 'worktree=/w/me-t\nbranch=feat/two\ntype=feat\ndescription=two\n' > "$S13/repos/me/done/1-feat-two.job"
+printf 'worktree=/w/me-b\nbranch=feat/bad\ntype=feat\ndescription=bad\n' > "$S13/repos/me/done/2-feat-bad.job"
+{ mev a-far me feat/two 2026-11-30T10:00:00.000Z; mev b-near me feat/two 2026-11-10T11:00:00.000Z
+  mev c-s6 me feat/s6 2026-11-11T11:00:00.000Z "${S6:0:6}"
+  mev c-s7 me feat/s7 2026-11-12T11:00:00.000Z "  $(echo "${S7:0:7}" | tr a-f A-F)  "
+  mev d-bad me feat/bad "not a time"
+  mev e-pair me feat/pair 2026-11-14T11:00:00.000Z
+  mev f-badrank me feat/rank "not a time"; mev g-okrank me feat/rank 2026-11-30T10:00:00.000Z
+} > "$S13/events.jsonl"
+out="$(PR_QUEUE_DIR="$S13" ingest "$DB13")"; rc=$?
+assert "A5: an unreadable merged time: ingest exits 0" test "$rc" -eq 0
+assert "A5, A4: the nearer job (b-near, the later id) has the commit, not a-far; 6 merge_sha characters: no row; 7 in upper case with spaces: the commit; an unreadable end time: the branch's commit (not before a job with a readable one); a job with two free commits: the nearer only" \
+  test "$(DB2="$DB13" q "SELECT group_concat(job_id || ':' || lines, ' ') FROM (SELECT * FROM merged_lines ORDER BY job_id)")" = "b-near:2 c-s7:4 d-bad:1 e-pair:2 g-okrank:3"
+# a commit only on origin/main, with the local main behind it: its lines are read from the same ref
+git -C "$G" checkout -q -b ahead; printf 'a\nb\nc\nd\ne\nf\ng\n' > "$G/ah.txt"; gco 2026-11-16T10:00:00+01:00 "feat: ahead (#8)"; AH="$(sha)"
+git -C "$G" checkout -q main; git -C "$G" update-ref refs/remotes/origin/main "$AH"
+mev h-ahead me feat/ahead 2026-11-16T11:00:00.000Z "$AH" >> "$S13/events.jsonl"
+PR_QUEUE_DIR="$S13" ingest "$DB13" >/dev/null
+assert "A1: a commit only on origin/main (local main behind): its lines (7), not 0" \
+  test "$(DB2="$DB13" q "SELECT lines FROM merged_lines WHERE job_id = 'h-ahead'")" = 7
 
 echo "-- flaky CI checks"
 S10="$TMP/state10"; mkdir -p "$S10/reviews"

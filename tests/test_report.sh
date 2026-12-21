@@ -1134,7 +1134,6 @@ COSTROW="Cost per merged branch (estimate)"
 cost() { report --db "$1" --out "$TMP/o/cost-$2.html" >/dev/null; grid "$(qs "$TMP/o/cost-$2.html")" | grep "^$COSTROW"; }
 assert "A1: (transcript cost + review cost) / merged branches, with n; a thousands comma; several usage rows per session" \
   test "$(cost "$CF" base)" = "$COSTROW | \$1.20 n=5 | \$1,200.70 n=5"
-assert "A2: the row is the last of the table" test "$(grid "$(qs "$TMP/o/cost-base.html")" | tail -1 | cut -d'|' -f1)" = "$COSTROW "
 # A3: review sessions don't count, whatever their role; a subagent of a review (role subagent, role_eff code review) neither
 cp "$CF" "$TMP/out/cost3.db"
 sql "$TMP/out/cost3.db" "

@@ -2,7 +2,8 @@
 
 `pr-queue.sh`, `review.sh` and `events.sh` write state files. The stats app (`apps/stats/stats.py`, which
 ingests them, and `apps/stats/report.py`) reads them. This page lists what it reads, so that a change to the
-queue's output can be checked against it. Anything not listed here is not read.
+queue's output can be checked against it. Anything not listed here is not read. (`report.py` also reads the
+events file, for the step a running job shows, and `results.log` and the job files, as below.)
 
 ## Changing the queue's output
 
@@ -35,15 +36,18 @@ Common fields, on every event:
   tests setting.
 - `type`: the job's type. Not read.
 - `sha` (common): the commit the job was queued at; compared with the commits that CI checked.
+- Read by the report, for the step a running job shows.
 
 ### `job_started`
 
 - No fields of its own. Read: the job's start time.
+- Read by the report, for the step a running job shows.
 
 ### `main_merged`
 
 - `result`: `conflict`, `merged` or `clean`. Not read.
 - `files`: the conflicting files, on a conflict. Not read.
+- Read by the report, for the step a running job shows.
 
 ### `review_started`
 
@@ -87,6 +91,7 @@ Common fields, on every event:
 - `result`: `pass`, `fail`, `none` or `timeout`. Read: `pass` and `fail` make a row in `checks`.
 - `failed`, `pending`: lists of check names. Not read.
 - `polls`: how often the checks were polled. Not read.
+- Read by the report, for the step a running job shows.
 
 ### `job_ready`
 
@@ -144,20 +149,27 @@ glob picks them up too (a row without a kind).
 
 ## `results.log`
 
-`results.log` in each `repos/<repo>/` folder, and the old single queue's in `PR_QUEUE_DIR`. For the time
-before a repo had events, these lines make the jobs:
+`results.log` in each `repos/<repo>/` folder, and the old single queue's in `PR_QUEUE_DIR`. Each line is
+`<time> FAILED <branch>: <text>`, `<time> MERGED <branch>: <text>` or `<time> READY <branch>: <text>`. Two readers:
 
-- `<time> FAILED <branch>: <text>`, `<time> MERGED <branch>: <text>` and `<time> READY <branch>: <text>`.
-- A failed line's text gives the reason, by the first of the `REASONS` patterns it contains (for example
-  "the judge confirmed", "merge conflict", "git push failed"). Changing such a message changes the reason.
-- "needs your decision" in a failed line makes it a judge failure; `report.py` shows it as a badge.
-- `(review: <file>)` parts name the review a job found changes in, to link it to the job.
+- `stats.py`: for the time before a repo had events, these lines make the jobs.
+  - A failed line's text gives the reason, by the first of the `REASONS` patterns it contains (for example
+    "the judge confirmed", "merge conflict", "git push failed"). Changing such a message changes the reason.
+  - "needs your decision" in a failed line makes it a judge failure.
+  - `(review: <file>)`, `(test review: <file>)` and `(judge: <file>)` parts name the review files a job found
+    changes in, to link them to the job.
+- `report.py`, live on every render, for "Needs attention": the last FAILED line of each branch, with its time
+  and text, unless a later MERGED or READY line of the branch follows it, the branch has a queued or running job,
+  or a done job was queued after the line. At most 5 lines per repo, newest first. A text with "needs your
+  decision" is shown as a badge. With no `results.log` the list is empty.
 
 ## Other state
 
 - Job files: `<job_id>.job` in the `queue`, `running`, `done` and `failed` folders of `repos/<repo>/`, and in
   the old single queue's folders (`legacy/` and the same folders in `PR_QUEUE_DIR`). The job id is the file's
-  name, which starts with the queue time in nanoseconds. Lines read: `worktree`, `branch`, `type`, `description`.
+  name, which starts with the queue time in nanoseconds. Lines read by `stats.py`: `worktree`, `branch`, `type`,
+  `description`. `report.py` reads the `queue`, `running` and `done` folders (not `failed`) and only `branch`: a
+  running job's row, and which branches have a job queued or running or done.
 - `repos/<repo>/checkout`, the file `checkout`: it holds the path of the repo's main checkout, whose git history is read.
 - Job logs: `repos/<repo>/logs/**/*.log` and the old queue's `logs/`. Read: the `== <time> <branch>` line that
   starts each round, and the `(saved to <file>)` line of a review, for the time of a review without a sidecar.

@@ -48,7 +48,7 @@ The app is a set of pages in a shadcn-like look. Each has the same top bar and t
 shows a breadcrumb, "PR queue / <page>", and on the right the last ingest, the **Theme** picker and **Refresh**. The
 sidebar (248px, on the left) starts with the logo and the name "clauderaptor stats", then lists the categories and
 their pages, so far "PR queue" with **Queue now** (`report.html`) and **Queue stats** (`queue-stats.html`, next to
-it), "Work" with **Tasks** (`tasks.html`, next to it, see Tasks below, and one link per epic) and **Done** (`done.html`, next to it, see Done below), and "Knowledge" with **KB** (`kb.html`, next to it, see KB below), and under each page the links to its sections (Queue now has only one, so none). Categories and pages can be
+it), "Work" with **Tasks** (`tasks.html`, next to it, see Tasks below) and **Done** (`done.html`, next to it, see Done below), and "Knowledge" with **KB** (`kb.html`, next to it, see KB below), and under each page the links to its sections (Queue now has only one, so none). Categories and pages can be
 folded (a page with sections by its chevron); the served pages remember what is folded while the window is open.
 Each section is a card that can be collapsed by clicking its heading, and the served page remembers collapsed
 sections across Refresh (the plain file starts with all open).
@@ -189,17 +189,20 @@ which git ignores. A db with no epics never overwrites a `tasks.json` that holds
 db with `tasks.load(db)`. A version-1 db is brought up to version 2 in place by the first change (`load()`, `list`
 and `themes` only read it, and give the new fields as empty).
 
-The **Tasks** page (category Work, `tasks.html`) shows the epics and stories, open work first: one wide section per
-epic, in stored order, then one for each folder of the tasks folder that is not a store epic (a folder only: "no story
-list yet"; hidden folders and files are skipped). An epic's heading shows "N open · M done" (its top-level stories,
-counted as `tasks.py list` does), or a "done" badge and a folded section when all of them are done. A story row has its
-number, title, description and status; a parent also "k/n done" and a fold-out with its sub-stories, at any depth. In
-every list the "in progress" stories come first, then the other open ones (stored order), and the done ones last in a
-closed "Show done (n)". The page reads the same db and tasks folder as `tasks.py` (no option of its own:
-`$CLAUDERAPTOR_TASKS_STATE_DIR` and `$CLAUDERAPTOR_TASKS_DIR`, which Refresh's rebuild inherits). It never fails: a
-first section "Task store" notes what is missing, `no task store yet at <db>: ...`, `no epics yet: ...`,
-`can't read the task store <db>: <reason>`, or `no tasks folder at <path>` (then only the store's epics show). Like the
-db, `tasks.html` is in `.gitignore` and the pre-commit hook refuses it.
+The **Tasks** page (category Work, `tasks.html`) is a board of the top-level stories of every epic, in three wide
+sections. "Overview" has the theme legend (one dot and name per theme of the stories on the board, sorted by theme name;
+"repo · theme" once the themes come from two or more repos; a grey "no theme" item last) and the repo filter that the Done
+page has. "Now" has one card per story that is in progress, in stored order (epics, then stories): its "repo · theme"
+label, number and title, tinted by the theme's colour (neutral with no theme, no colour or an unknown colour name), and,
+when it has parts that are not dropped, a bar and "a/b parts · next: <number> <title>" (a counts the parts with status
+`done`; "next" is the first part that isn't), or "b/b parts · all done". "Next" is one line per idea, with "a/b parts"
+when it has parts. The epic's name shows on cards and lines only when two or more epics have stories. With nothing in
+progress Now reads "Nothing in progress."; with no ideas Next reads "No ideas yet."; with neither there is no Overview.
+Done, dropped and part stories get no card. The page reads the same db as `tasks.py` (no option of its own:
+`$CLAUDERAPTOR_TASKS_STATE_DIR`, which Refresh's rebuild inherits). It never fails: a missing, empty or unreadable store
+gives only a "Task store" section, `no task store yet at <db>: ...`, `no epics yet: ...` or
+`can't read the task store <db>: <reason>`. Like the db, `tasks.html` is in `.gitignore` and the pre-commit hook
+refuses it.
 
 The **Done** page (category Work, `done.html`) lists the done and dropped stories of every epic with their details, so
 they can be reviewed: one wide section, "Done and dropped". Only top-level stories whose own status is `done` or

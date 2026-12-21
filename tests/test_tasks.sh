@@ -182,6 +182,19 @@ assert "alone: a state dir in a work tree exits 2" test "$RC" -eq 2
 assert_contains "alone: the refusal names the work tree" "$OUT" "refusing to write $TMP/alonerepo/state/tasks.db: it is inside the git work tree $TMP/alonerepo"
 assert "alone: nothing written there" test ! -e "$TMP/alonerepo/state"
 
+echo "-- work_tree_of follows links and sees a worktree's .git file (A2)"
+fresh; git init -q "$TMP/lrepo"; ln -s "$TMP/lrepo" "$TMP/lnk"
+OUT="$(CLAUDERAPTOR_TASKS_DIR="$TMP/tdir" CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/lnk/state" python3 -I -B "$TMP/copy/tasks.py" add-epic e1 2>&1)"; RC=$?
+assert "link into a repo: exit 2" test "$RC" -eq 2
+assert_contains "link into a repo: the refusal names the real work tree" "$OUT" "it is inside the git work tree $TMP/lrepo"
+assert "link into a repo: nothing written" test ! -e "$TMP/lrepo/state"
+M2="$TMP/m2"; mkdir -p "$M2"; git init -q "$M2"; git -C "$M2" -c user.name=t -c user.email=t@t commit -q --allow-empty -m i; git -C "$M2" worktree add -q "$TMP/wt2" 2>/dev/null
+assert "the worktree's .git is a file" test -f "$TMP/wt2/.git"
+OUT="$(CLAUDERAPTOR_TASKS_DIR="$TMP/tdir" CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/wt2/state" python3 -I -B "$TMP/copy/tasks.py" add-epic e1 2>&1)"; RC=$?
+assert "inside a worktree: exit 2" test "$RC" -eq 2
+assert_contains "inside a worktree: the refusal names it" "$OUT" "it is inside the git work tree $TMP/wt2"
+assert "inside a worktree: nothing written" test ! -e "$TMP/wt2/state"
+
 echo "-- worktree uses the main checkout's tasks/ (A14)"
 fresh; M="$TMP/main"; mkdir -p "$M/scripts" "$M/tasks"
 cp "$TS" "$M/scripts/"; touch "$M/tasks/.gitkeep"

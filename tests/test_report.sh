@@ -2506,8 +2506,14 @@ out="$(CLAUDERAPTOR_DIR="$TK/bad" python3 -I -B "$RP" --db "$FX" --out "$TK/og/r
 assert "A6: a tasks.py that exits: exit 0" test "$rc" -eq 0
 assert_contains "A6: and the same note" "$(sect "$TK/og/tasks.html" task-store)" "can't load tasks.py at $TK/bad/scripts/tasks.py"
 
-mkdir -p "$TK/oh"
-out="$(CLAUDERAPTOR_DIR="$ROOT" report --db "$FX" --out "$TK/oh/r.html")"
+mkdir -p "$TK/oh" "$TK/oi"
+printf 'raise KeyboardInterrupt\n' >"$TK/bad/scripts/tasks.py"
+out="$(CLAUDERAPTOR_DIR="$TK/bad" python3 -I -B "$RP" --db "$FX" --out "$TK/oi/r.html" 2>&1)"; rc=$?
+assert "A6: a Ctrl-C while loading is not swallowed: non-zero exit" test "$rc" -ne 0
+assert_not_contains "A6: and shows no note" "$out$(cat "$TK/oi/tasks.html" 2>/dev/null)" "can't load tasks.py"
+# no -B here: -B would hide a missing sys.dont_write_bytecode
+out="$(CLAUDERAPTOR_DIR="$ROOT" python3 -I "$RP" --db "$FX" --out "$TK/oh/r.html" 2>&1)"
+assert "A9: the run wrote its Tasks page" test -f "$TK/oh/tasks.html"
 assert "A9: loading scripts/tasks.py leaves no bytecode" test -z "$(find "$ROOT/scripts" -name __pycache__)"
 
 finish

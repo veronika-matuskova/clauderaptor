@@ -10,9 +10,9 @@ Stdlib only, no CLI, nothing from the network. Other code imports it with import
                            the HTML of a Markdown text (the subset below). With a kb_dir, an SVG image is inlined
                            (see below); scope is the prefix of the figure ids (`<scope>_<n>`), and problems, when it
                            is a list, gets the image problems appended.
-  find_kb_dir(option=None) the KB folder: the option, else $CLAUDERAPTOR_KB_DIR, else `<main checkout>/kb` (through
-                           git's common dir, like tasks.find_tasks_dir); None when git fails. It never raises and
-                           does not check that the folder exists.
+  find_kb_dir(option=None) the KB folder: the option, else $CLAUDERAPTOR_KB_DIR, else `<clauderaptor dir>/kb`, where
+                           the clauderaptor dir is $CLAUDERAPTOR_DIR (empty counts as unset), else
+                           ~/code/clauderaptor. It never raises and does not check that the folder exists.
   article_id(slug)         the HTML id of an article's reading pane entry: `kb-a-<slug>` for a slug of only
                            A-Za-z0-9-, else `kb-ax-<hex of the slug's UTF-8>`; the slug is the Article's (escaped) field.
   inline_svg(path, scope)  the cleaned `<svg>...</svg>` of an SVG file; raises OSError when the file cannot be
@@ -56,7 +56,6 @@ import datetime
 import html
 import os
 import re
-import subprocess
 import xml.etree.ElementTree as ET
 from collections import namedtuple
 
@@ -237,19 +236,13 @@ def load_articles(kb_dir):
     return articles
 
 
+def clauderaptor_dir():
+    """The clauderaptor checkout: $CLAUDERAPTOR_DIR (empty counts as unset), else ~/code/clauderaptor."""
+    return os.environ.get("CLAUDERAPTOR_DIR") or os.path.join(os.path.expanduser("~"), "code", "clauderaptor")
+
+
 def find_kb_dir(option=None):
-    path = option or os.environ.get("CLAUDERAPTOR_KB_DIR")
-    if path:
-        return path
-    here = os.path.dirname(os.path.realpath(__file__))
-    try:
-        r = subprocess.run(["git", "-C", here, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                           capture_output=True, text=True)
-    except OSError:
-        return None
-    if r.returncode != 0 or not r.stdout.strip():
-        return None
-    return os.path.join(os.path.dirname(r.stdout.strip()), "kb")
+    return option or os.environ.get("CLAUDERAPTOR_KB_DIR") or os.path.join(clauderaptor_dir(), "kb")
 
 
 def article_id(slug):

@@ -4,7 +4,7 @@ This rule is for the main session: the one that talks to the user, writes reques
 worktrees and the queue's `claude -p` sessions (plan, code and test reviews, judge, sniff) never change the store,
 and a review raises no finding about it.
 
-The store is `~/code/clauderaptor/apps/stats/tasks.py` (below, `tasks.py` means that path; run it with `python3`).
+The store is `~/code/clauderaptor/scripts/tasks.py` (below, `tasks.py` means that path; run it with `python3`).
 A ref is `<epic>/<number>` or `@<id>`, as `tasks.py list` prints them. The epic is the request's top-level folder in
 `tasks/`; a file is written relative to the epic folder (`requests/7b-x.md`, not `tasks/...` and not absolute).
 

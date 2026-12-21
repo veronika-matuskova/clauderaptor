@@ -102,17 +102,22 @@ table of their own, "Agents' reviews before queueing" (a suite audit, which the 
 too), with how many the queue reused as "already reviewed as ready": a reused review keeps the agent's mark. Their
 cost still counts toward their branch's in Cost and tokens. When the queue reviews a commit again whose agent
 review said "needs changes" (main hasn't moved), the queue's review replaces the agent's file and sidecar: that
-agent review leaves the stats, and its session's cost moves to the agent estimate from the transcripts.
+agent review leaves the stats, and its session's cost moves to the agent estimate from the transcripts. Their cost also counts in the cost row of Before and after.
 
 ## Milestones
 
 A milestone is a commit on a repo's main that splits the stats into periods, such as the merge of a rule change.
 The report's "Before and after" section is one table with a column per period, oldest to newest: "Start", then
-one column per milestone, headed by its name and date, running to the next milestone (or now). Its five rows, each with
+one column per milestone, headed by its name and date, running to the next milestone (or now). Its six rows, each with
 its n in small text: weak tests found per test review (mutation findings); the mutants the tests missed, the share
 of the mutants the test reviews tried that survived (over the test reviews that report counts, which are its n;
 "no mutants tried" when they tried none); the share of test-review and of code-review findings the judge kept;
-and last, the branches through on the first try.
+the branches through on the first try; and last, "Cost per merged branch (estimate)": the transcript cost of
+every session except the reviews' own (by `role_eff`, so a review's subagents are left out too), by when the
+session started, plus the cost of the code, test and judge reviews (the queue's and the agents'), by when they
+finished, divided by the jobs merged in the period, by when they ended. These three times are each item's own, not
+the branch's first-round start. A period with fewer than 5 merged branches, or with no transcript cost at all,
+shows a dash. A long session counts wholly in the period it started in, so short periods can move a lot.
 
 A branch is through on the first try when its first round has finished (merged, ready, failed or escalated; a
 first round still queued or running doesn't count yet) and merged (or ended ready, with the PR left open). A
@@ -126,8 +131,8 @@ How to read it:
   branch started before a milestone stays in the earlier column even when it merges after it; its reviews count
   with it, and a review without a job by its own time. A start exactly at a milestone's time is in the column it opens.
 - An arrow (green for better, red for worse than the previous period; hover for the words) shows from the second
-  column on, when both values are numbers and differ as shown. Lower is better for the first two rows, higher for
-  the next three.
+  column on, when both values are numbers and differ as shown. Lower is better for the first two rows and the last, higher for
+  the three between.
 - The small n is how many branches, reviews or rulings the value is over. Below 5 the cell shows a dash, and
   hovering it says "not enough data" (or "no mutants tried").
 - The table counts all repos, including the reviews and rulings that have no repo.

@@ -798,11 +798,12 @@ assert_contains "A10: the list escapes a milestone's repo name" "$MLIST" "&lt;b&
 assert_not_contains "A10: the raw tag of a milestone's repo name is not in the list" "$MLIST" "<b>m</b>"
 assert_contains "A10: the milestone, its repo, short commit and time, then its note" "$MT" \
   "<script>alert(9)</script> app abcdef1, 2026-11-10 12:00 Note what <i>x</i> changed"
-assert "A6: the five rows have the plain names, in order" test "$(echo "$MG" | tail -n +2 | awk -F' [|] ' '{print $1}')" = "Weak tests found per test review (mutation findings)
+assert "A2: the six rows have the plain names, in order" test "$(echo "$MG" | tail -n +2 | awk -F' [|] ' '{print $1}')" = "Weak tests found per test review (mutation findings)
 Mutants the tests missed
 Test-review findings the judge kept
 Code-review findings the judge kept
-Branches through on the first try"
+Branches through on the first try
+Cost per merged branch (estimate)"
 assert "A6: no per-repo table: no repos, no folded details" test -z "$(repos "$MF")"
 assert_not_contains "A6: no folded app table" "$MH" "<details><summary>app</summary>"
 # All repos: before 6 test reviews (17 mutation findings), first-pass b1, b4, b5, b6 of 6 (b3, b7 not);
@@ -817,7 +818,7 @@ assert "A9: no text between the section's title and its first table" \
   test "$(echo "$MT" | cut -c1-30)" = "Before and after All repos Sta"
 # A9: the definitions come under the last table, short, and before the milestone list
 assert_contains "A6: the definitions: how the periods are cut, then a line per row" "$MT" \
-  "Each column is a period between two milestones (a commit on a repo's main, from apps/stats/milestones.json): it runs from the milestone in its heading to the next one, or to now. A branch counts in the period its first round started in, a review in its branch's, or by its own time without a branch; a start at a milestone's time is in the period it opens. Weak tests found per test review (mutation findings): Mutation findings per test review, over the test reviews counted in the period. Mutants the tests missed: Of the mutants the test reviews tried, the share that survived (over the test reviews that report counts; \"no mutants tried\" when they tried none). Test-review findings the judge kept: Of the judge's rulings on test-review findings, the share it confirmed. Code-review findings the judge kept: Of the judge's rulings on code-review findings, the share it confirmed. Branches through on the first try: Of the branches whose first round has finished, the share whose first round merged (or ended ready): a failed first round is not first-pass even when a later round merges. Milestones"
+  "Each column is a period between two milestones (a commit on a repo's main, from apps/stats/milestones.json): it runs from the milestone in its heading to the next one, or to now. A branch counts in the period its first round started in, a review in its branch's, or by its own time without a branch; a start at a milestone's time is in the period it opens. Weak tests found per test review (mutation findings): Mutation findings per test review, over the test reviews counted in the period. Mutants the tests missed: Of the mutants the test reviews tried, the share that survived (over the test reviews that report counts; \"no mutants tried\" when they tried none). Test-review findings the judge kept: Of the judge's rulings on test-review findings, the share it confirmed. Code-review findings the judge kept: Of the judge's rulings on code-review findings, the share it confirmed. Branches through on the first try: Of the branches whose first round has finished, the share whose first round merged (or ended ready): a failed first round is not first-pass even when a later round merges. Cost per merged branch (estimate): An estimate: the transcript cost of every session except the reviews' own, by when the session started, plus the cost of the code, test and judge reviews (the queue's and the agents'), by when they finished, divided by the branches merged in the period. Milestones"
 assert "A9: the definitions come after the last table and before the milestone list" test "$(python3 -I -B -c 'import sys
 s = open(sys.argv[1]).read(); a = s.index("<section id=\"milestones\""); s = s[a:s.index("</section>", a)]
 print(s.rindex("</table>") < s.index("Each column is a period") < s.index("<h3>Milestones</h3>"))' "$MF")" = True
@@ -1108,6 +1109,156 @@ assert_contains "A2: 1 mutant tried, none survived: a share" "$(surv "$TMP/out/m
 sql "$TMP/out/mut0.db" "UPDATE reviews SET mut_tried = 0 WHERE id = 'm1'; DELETE FROM reviews WHERE id = 'm5';"
 assert_contains "A6: 4 reviews, none tried: not enough data comes first" "$(surv "$TMP/out/mut0.db")" "Mutants the tests missed | – n=4 | – n=0"
 assert_contains "A6: as the title" "$(cat "$(qs "$TMP/o/surv.html")")" 'title="not enough data (n=4)"'
+echo "-- before and after: cost per merged branch"
+# A milestone at 2026-11-10 12:00. Before it, 5 merged jobs, sessions s1 (main; usage rows 1.25 and 0.75) and s2
+# (planner, 3.00), a queue code review ($1.00): (2 + 3 + 1) / 5 = $1.20. After it, 5 merged jobs, sessions s3 (main;
+# 3,000 and 2,500) and s4 (agent, 500), a queue tests review ($2.50) and an agent judge review ($1.00):
+# (5,500 + 500 + 2.5 + 1) / 5 = $1,200.70.
+CF="$TMP/out/cost.db"; cp "$EMPTY" "$CF"
+sql "$CF" "
+INSERT INTO milestones (name, repo, sha, ts) VALUES ('m', 'app', 'abcdef1', '2026-11-10T12:00:00.000Z');
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO jobs (job_id, repo, branch, round, started, ended, outcome)
+ SELECT 'a' || n, 'app', 'feat/a' || n, 1, '2026-11-09T10:00:00.000Z', '2026-11-09T11:00:00.000Z', 'merged' FROM i;
+WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM i WHERE n < 5)
+INSERT INTO jobs (job_id, repo, branch, round, started, ended, outcome)
+ SELECT 'k' || n, 'app', 'feat/k' || n, 1, '2026-11-11T10:00:00.000Z', '2026-11-11T11:00:00.000Z', 'merged' FROM i;
+INSERT INTO sessions (session_id, role, role_eff, start) VALUES ('s1', 'main', 'main', '2026-11-09T09:00:00.000Z'),
+ ('s2', 'planner', 'planner', '2026-11-09T09:30:00.000Z'), ('s3', 'main', 'main', '2026-11-11T09:00:00.000Z'),
+ ('s4', 'agent', 'agent', '2026-11-11T09:30:00.000Z');
+INSERT INTO usage_daily (session_id, model, day, cost_usd_est) VALUES ('s1', 'm1', '2026-11-09', 1.25),
+ ('s1', 'm2', '2026-11-09', 0.75), ('s2', 'm1', '2026-11-09', 3.00), ('s3', 'm1', '2026-11-11', 3000),
+ ('s3', 'm1', '2026-11-12', 2500), ('s4', 'm1', '2026-11-11', 500);
+INSERT INTO reviews (id, kind, cost_usd, finished, run_by) VALUES ('r1', 'code', 1.00, '2026-11-09T12:00:00.000Z', 'queue'),
+ ('r2', 'tests', 2.50, '2026-11-11T12:00:00.000Z', 'queue'), ('r3', 'judge', 1.00, '2026-11-11T12:30:00.000Z', 'agent');"
+COSTROW="Cost per merged branch (estimate)"
+# cost <db> [old]: the cost row of the All repos table, as a grid line; the page is written to $TMP/o/cost-<name>.html
+cost() { report --db "$1" --out "$TMP/o/cost-$2.html" >/dev/null; grid "$(qs "$TMP/o/cost-$2.html")" | grep "^$COSTROW"; }
+assert "A1: (transcript cost + review cost) / merged branches, with n; a thousands comma; several usage rows per session" \
+  test "$(cost "$CF" base)" = "$COSTROW | \$1.20 n=5 | \$1,200.70 n=5"
+# A3: review sessions don't count, whatever their role; a subagent of a review (role subagent, role_eff code review) neither
+cp "$CF" "$TMP/out/cost3.db"
+sql "$TMP/out/cost3.db" "
+INSERT INTO sessions (session_id, role, role_eff, start) VALUES ('x1', 'code review', 'code review', '2026-11-11T09:00:00.000Z'),
+ ('x2', 'test review', 'test review', '2026-11-11T09:00:00.000Z'), ('x3', 'judge', 'judge', '2026-11-11T09:00:00.000Z'),
+ ('x4', 'suite', 'suite', '2026-11-11T09:00:00.000Z'), ('x5', 'review', 'review', '2026-11-11T09:00:00.000Z'),
+ ('x6', 'subagent', 'code review', '2026-11-11T09:00:00.000Z');
+INSERT INTO usage_daily (session_id, model, day, cost_usd_est) SELECT session_id, 'm1', '2026-11-11', 100 FROM sessions
+ WHERE session_id LIKE 'x%';"
+assert "A3: a session per review role, and a review's subagent: the row doesn't change" \
+  test "$(cost "$TMP/out/cost3.db" a3)" = "$COSTROW | \$1.20 n=5 | \$1,200.70 n=5"
+sql "$TMP/out/cost3.db" "
+INSERT INTO sessions (session_id, role, role_eff, start) VALUES ('y1', 'main', 'main', '2026-11-11T09:00:00.000Z'),
+ ('y2', 'planner', 'planner', '2026-11-11T09:00:00.000Z'), ('y3', 'other', 'other', '2026-11-11T09:00:00.000Z'),
+ ('y4', 'agent', 'agent', '2026-11-11T09:00:00.000Z');
+INSERT INTO usage_daily (session_id, model, day, cost_usd_est) SELECT session_id, 'm1', '2026-11-11', 10 FROM sessions
+ WHERE session_id LIKE 'y%';"
+assert "A3: main, planner, other and agent sessions add their cost: (6,002.5 + 1 + 40) / 5" \
+  test "$(cost "$TMP/out/cost3.db" a3b)" = "$COSTROW | \$1.20 n=5 | \$1,208.70 n=5"
+# A4: the queue's and the agents' reviews of the three kinds count (the base has code and tests by the queue, judge
+# by an agent); a suite audit doesn't; a db without run_by counts the same
+cp "$CF" "$TMP/out/cost4.db"
+sql "$TMP/out/cost4.db" "INSERT INTO reviews (id, kind, cost_usd, finished, run_by) VALUES
+ ('r4', 'suite', 50, '2026-11-11T13:00:00.000Z', 'queue'), ('r5', 'suite', 50, '2026-11-11T13:00:00.000Z', 'agent');"
+assert "A4: a suite review (the queue's or an agent's) doesn't change the row" \
+  test "$(cost "$TMP/out/cost4.db" a4)" = "$COSTROW | \$1.20 n=5 | \$1,200.70 n=5"
+sql "$TMP/out/cost4.db" "INSERT INTO reviews (id, kind, cost_usd, finished, run_by) VALUES
+ ('r6', 'code', 5, '2026-11-11T13:00:00.000Z', 'agent'), ('r7', 'tests', 5, '2026-11-11T13:00:00.000Z', 'agent');"
+assert "A4: an agent's code and tests reviews count: + 10 / 5 = 2.00" \
+  test "$(cost "$TMP/out/cost4.db" a4b)" = "$COSTROW | \$1.20 n=5 | \$1,202.70 n=5"
+cp "$CF" "$TMP/out/cost4n.db"; sql "$TMP/out/cost4n.db" "DROP VIEW v_findings_by_severity; DROP VIEW v_cost_by_kind_level; ALTER TABLE reviews DROP COLUMN run_by;"
+assert "A4: a db without the run_by column: the same row" \
+  test "$(cost "$TMP/out/cost4n.db" a4n)" = "$COSTROW | \$1.20 n=5 | \$1,200.70 n=5"
+# A5: each item by its own time; a time at the milestone is in the column it opens (before: n=5 / after: n=5)
+for t in 2026-11-10T11:59:59.999Z 2026-11-10T12:00:00.000Z; do
+  cp "$CF" "$TMP/out/cost5.db"
+  sql "$TMP/out/cost5.db" "INSERT INTO sessions (session_id, role, role_eff, start) VALUES ('t1', 'main', 'main', '$t');
+   INSERT INTO usage_daily (session_id, model, day, cost_usd_est) VALUES ('t1', 'm1', '2026-11-10', 10);"
+  echo "$t session: $(cost "$TMP/out/cost5.db" a5s)"
+done > "$TMP/out/cost5.txt"
+assert "A5: a session 1 ms before the milestone is in the earlier column (+ 10 / 5); exactly at it, in the later" \
+  test "$(cat "$TMP/out/cost5.txt")" = "2026-11-10T11:59:59.999Z session: $COSTROW | \$3.20 n=5 | \$1,200.70 n=5
+2026-11-10T12:00:00.000Z session: $COSTROW | \$1.20 n=5 | \$1,202.70 n=5"
+for t in 2026-11-10T11:59:59.999Z 2026-11-10T12:00:00.000Z; do
+  cp "$CF" "$TMP/out/cost5.db"
+  sql "$TMP/out/cost5.db" "INSERT INTO reviews (id, kind, cost_usd, finished, run_by) VALUES ('t2', 'code', 10, '$t', 'queue');"
+  echo "$t review: $(cost "$TMP/out/cost5.db" a5r)"
+done > "$TMP/out/cost5.txt"
+assert "A5: a review 1 ms before the milestone is in the earlier column; exactly at it, in the later" \
+  test "$(cat "$TMP/out/cost5.txt")" = "2026-11-10T11:59:59.999Z review: $COSTROW | \$3.20 n=5 | \$1,200.70 n=5
+2026-11-10T12:00:00.000Z review: $COSTROW | \$1.20 n=5 | \$1,202.70 n=5"
+for t in 2026-11-10T11:59:59.999Z 2026-11-10T12:00:00.000Z; do
+  cp "$CF" "$TMP/out/cost5.db"
+  sql "$TMP/out/cost5.db" "INSERT INTO jobs (job_id, repo, branch, round, ended, outcome) VALUES ('t3', 'app', 'feat/t3', 1, '$t', 'merged');"
+  echo "$t job: $(cost "$TMP/out/cost5.db" a5j)"
+done > "$TMP/out/cost5.txt"
+assert "A5: a merged job 1 ms before the milestone is in the earlier column (6 / 6 = 1.00); exactly at it, in the later (6,003.5 / 6)" \
+  test "$(cat "$TMP/out/cost5.txt")" = "2026-11-10T11:59:59.999Z job: $COSTROW | \$1.00 n=6 | \$1,200.70 n=5
+2026-11-10T12:00:00.000Z job: $COSTROW | \$1.20 n=5 | \$1,000.58 n=6"
+# A6: a branch whose round 1 started before the milestone, and whose review finished and merge ended after it, counts
+# later; a session started before it with a usage day after it counts wholly in the earlier column
+cp "$CF" "$TMP/out/cost6.db"
+sql "$TMP/out/cost6.db" "
+INSERT INTO jobs (job_id, repo, branch, round, started, ended, outcome) VALUES
+ ('z1', 'app', 'feat/z', 1, '2026-11-10T11:00:00.000Z', '2026-11-10T11:20:00.000Z', 'failed'),
+ ('z2', 'app', 'feat/z', 2, '2026-11-10T12:10:00.000Z', '2026-11-10T13:00:00.000Z', 'merged');
+INSERT INTO reviews (id, job_id, kind, cost_usd, finished, run_by) VALUES ('rz', 'z1', 'code', 10, '2026-11-10T12:30:00.000Z', 'queue');"
+assert "A6: the review (finished after) and the merge (ended after) both count later: (6,003.5 + 10) / 6" \
+  test "$(cost "$TMP/out/cost6.db" a6)" = "$COSTROW | \$1.20 n=5 | \$1,002.25 n=6"
+cp "$CF" "$TMP/out/cost6.db"
+sql "$TMP/out/cost6.db" "INSERT INTO sessions (session_id, role, role_eff, start) VALUES ('z3', 'main', 'main', '2026-11-10T11:00:00.000Z');
+ INSERT INTO usage_daily (session_id, model, day, cost_usd_est) VALUES ('z3', 'm1', '2026-11-09', 10), ('z3', 'm1', '2026-11-12', 10);"
+assert "A6: a session started before, with a usage day after: wholly earlier (+ 20 / 5)" \
+  test "$(cost "$TMP/out/cost6.db" a6s)" = "$COSTROW | \$5.20 n=5 | \$1,200.70 n=5"
+# A7: only merged jobs are the divisor, MIN_N applies to them
+cp "$CF" "$TMP/out/cost7.db"
+sql "$TMP/out/cost7.db" "DELETE FROM jobs WHERE job_id = 'k5';
+ INSERT INTO jobs (job_id, repo, branch, round, ended, outcome) VALUES ('f1', 'app', 'feat/f1', 1, '2026-11-11T11:00:00.000Z', 'failed'),
+ ('f2', 'app', 'feat/f2', 1, '2026-11-11T11:00:00.000Z', 'ready');"
+assert "A7: 4 merged plus a failed and a ready job: a dash with n=4" \
+  test "$(cost "$TMP/out/cost7.db" a7)" = "$COSTROW | \$1.20 n=5 | – n=4"
+assert_contains "A7: the dash's title" "$(cellh "$(qs "$TMP/o/cost-a7.html")" 5 1)" 'title="not enough data (n=4)"'
+# A8: lower is better, compared as shown
+cost "$CF" base >/dev/null
+assert_contains "A8: the cost rising is worse, with its arrow" "$(cellh "$(qs "$TMP/o/cost-base.html")" 5 1)" \
+  '<span class="chg worse" title="worse than the previous period">↑</span>'
+cp "$CF" "$TMP/out/cost8.db"
+sql "$TMP/out/cost8.db" "UPDATE usage_daily SET cost_usd_est = 0.5 WHERE session_id IN ('s3', 's4');"
+assert "A8: the cost falling: 1.20 to (1.5 + 3.5) / 5 = 1.00" \
+  test "$(cost "$TMP/out/cost8.db" a8)" = "$COSTROW | \$1.20 n=5 | \$1.00 n=5"
+assert_contains "A8: is better, with its arrow" "$(cellh "$(qs "$TMP/o/cost-a8.html")" 5 1)" \
+  '<span class="chg better" title="better than the previous period">↓</span>'
+sql "$TMP/out/cost8.db" "DELETE FROM usage_daily WHERE session_id IN ('s3', 's4'); DELETE FROM reviews WHERE finished > '2026-11-10';
+ INSERT INTO usage_daily (session_id, model, day, cost_usd_est) VALUES ('s3', 'm1', '2026-11-11', 6.02);"
+assert "A8: 1.20 and 1.204 both show \$1.20" test "$(cost "$TMP/out/cost8.db" a8e)" = "$COSTROW | \$1.20 n=5 | \$1.20 n=5"
+assert_not_contains "A8: and get no mark" "$(cellh "$(qs "$TMP/o/cost-a8e.html")" 5 1)" 'class="chg'
+# A9: no transcript cost in the period: a dash, never the reviews' cost alone
+cp "$CF" "$TMP/out/cost9a.db"; sql "$TMP/out/cost9a.db" "DELETE FROM sessions; DELETE FROM usage_daily;"
+cp "$CF" "$TMP/out/cost9b.db"; sql "$TMP/out/cost9b.db" "UPDATE usage_daily SET cost_usd_est = NULL;"
+cp "$CF" "$TMP/out/cost9c.db"; sql "$TMP/out/cost9c.db" "DROP TABLE sessions; DROP TABLE usage_daily;"
+# 9d: unpriced usage plus a zero-cost row (e.g. a synthetic model) in the same sessions: the transcript cost sums to 0
+cp "$CF" "$TMP/out/cost9d.db"; sql "$TMP/out/cost9d.db" "UPDATE usage_daily SET cost_usd_est = NULL;
+ INSERT INTO usage_daily (session_id, model, day, cost_usd_est) SELECT DISTINCT session_id, 'synthetic', day, 0.0 FROM usage_daily;"
+for c in 9a 9b 9c 9d; do
+  out="$(report --db "$TMP/out/cost$c.db" --out "$TMP/o/cost-$c.html")"; rc=$?
+  assert "A9 ($c): exits 0" test "$rc" -eq 0
+  assert "A9 ($c): both periods a dash with n=5, though the reviews are priced" \
+    test "$(grid "$(qs "$TMP/o/cost-$c.html")" | grep "^$COSTROW")" = "$COSTROW | – n=5 | – n=5"
+  assert_contains "A9 ($c): the title" "$(cellh "$(qs "$TMP/o/cost-$c.html")" 5 1)" 'title="not enough data (n=5)"'
+  assert_not_contains "A9 ($c): no mark" "$(cellh "$(qs "$TMP/o/cost-$c.html")" 5 1)" 'class="chg'
+done
+# A10: no reviews, then an unpriced usage row and a review without a cost
+cp "$CF" "$TMP/out/cost10.db"; sql "$TMP/out/cost10.db" "DELETE FROM reviews;"
+assert "A10: priced sessions and no reviews: transcript cost / merged" \
+  test "$(cost "$TMP/out/cost10.db" a10)" = "$COSTROW | \$1.00 n=5 | \$1,200.00 n=5"
+sql "$TMP/out/cost10.db" "INSERT INTO usage_daily (session_id, model, day, cost_usd_est) VALUES ('s1', 'unpriced', '2026-11-09', NULL),
+ ('s3', 'unpriced', '2026-11-11', NULL);
+ INSERT INTO reviews (id, kind, cost_usd, finished, run_by) VALUES ('rn1', 'code', NULL, '2026-11-09T12:00:00.000Z', 'queue'),
+ ('rn2', 'judge', NULL, '2026-11-11T12:00:00.000Z', 'queue');"
+out="$(report --db "$TMP/out/cost10.db" --out "$TMP/o/cost-a10b.html")"; rc=$?
+assert "A10: an unpriced usage row and a review without a cost: exits 0" test "$rc" -eq 0
+assert "A10: and the value is the same" test "$(grid "$(qs "$TMP/o/cost-a10b.html")" | grep "^$COSTROW")" = "$COSTROW | \$1.00 n=5 | \$1,200.00 n=5"
+
 echo "-- before and after: no milestones, an old db"
 out="$(report --db "$EMPTY" --out "$TMP/o/nomil.html")"; rc=$?
 assert "A11: no milestones: exits 0" test "$rc" -eq 0

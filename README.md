@@ -76,7 +76,7 @@ Optional. `scripts/tasks-sync.sh` commits everything changed in the private repo
 
 ## Apps
 Optional apps that live in `apps/`, each with its own install (`clauderaptor`'s setup doesn't install them):
-- [stats](apps/stats/README.md): how effective the PR queue is (rounds to merge, review cost and precision, tokens), as a local report in its own Edge window. `apps/stats/install.sh` adds the `raptor-stats` command.
+- [stats](apps/stats/README.md): how effective the PR queue is (why rounds failed, review cost, tokens), as a local report in its own Edge window. `apps/stats/install.sh` adds the `raptor-stats` command.
 
 ## Tests
     tests/run.sh

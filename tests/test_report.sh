@@ -1191,7 +1191,8 @@ assert "A13: with none unknown, the base's n has no left-out text (a3..a5 have 0
   test "$(cost "$CF" base | grep -c left)" -eq 0
 # A14: no known lines: a dash, never an error
 cp "$CF" "$TMP/out/cost14a.db"; sql "$TMP/out/cost14a.db" "DELETE FROM merged_lines;"
-cp "$CF" "$TMP/out/cost14b.db"; sql "$TMP/out/cost14b.db" "DROP TABLE merged_lines;"
+cp "$CF" "$TMP/out/cost14b.db"; sql "$TMP/out/cost14b.db" "DROP TABLE merged_lines;
+ INSERT INTO jobs (job_id, repo, branch, round, ended, outcome) VALUES ('f9', 'app', 'feat/f9', 1, '2026-11-11T11:00:00.000Z', 'failed');"
 cp "$CF" "$TMP/out/cost14c.db"; sql "$TMP/out/cost14c.db" "UPDATE merged_lines SET lines = 0;"
 for c in 14a 14b; do
   out="$(report --db "$TMP/out/cost$c.db" --out "$TMP/o/cost-$c.html")"; rc=$?

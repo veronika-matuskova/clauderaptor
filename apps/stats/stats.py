@@ -34,7 +34,9 @@ Sources, all in $PR_QUEUE_DIR (default ${XDG_STATE_HOME:-~/.local/state}/pr-queu
   Streamed chunks repeat a message's usage: each message.id counts once.
 - git, in each repo's main checkout (repos/<repo>/checkout): main's first-parent commits (sha, time, subject,
   the files changed, and the queue branch it merged, if known), and the commits that touched the rules
-  (claude/rules/**, CLAUDE.md, scripts/queue/review.sh, claude/agents/**). Read again on every run.
+  (claude/rules/**, CLAUDE.md, scripts/queue/review.sh, claude/agents/**). Read again on every run. Also each
+  merged job's changed lines (merged_lines: additions + deletions of its squash commit on main, a binary file 0),
+  by the merged event's merge_sha, else by the job's branch and the commit time nearest to its end.
 - milestones.json, next to this script (or $STATS_MILESTONES_FILE, for tests): the milestones, moments that split
   the stats into before and after (report.py's "Before and after"). A JSON list of {"name": ..., "repo": ...,
   "commit": ...}, each with an optional "note" (a sentence on what changed there); to add one, append an entry
@@ -124,6 +126,7 @@ CREATE TABLE IF NOT EXISTS main_commit_files (repo TEXT NOT NULL, sha TEXT NOT N
   PRIMARY KEY (repo, sha, path));
 CREATE TABLE IF NOT EXISTS rule_changes (
   repo TEXT NOT NULL, sha TEXT NOT NULL, ts TEXT, subject TEXT, PRIMARY KEY (repo, sha));
+CREATE TABLE IF NOT EXISTS merged_lines (job_id TEXT PRIMARY KEY, repo TEXT, lines INTEGER);
 CREATE TABLE IF NOT EXISTS milestones (name TEXT NOT NULL, repo TEXT NOT NULL, sha TEXT NOT NULL, ts TEXT,
   note TEXT);
 """
@@ -1226,23 +1229,81 @@ def git_log(path, *args):
     return commits
 
 
+def numstat_lines(rows):
+    """Added + deleted lines of git log --numstat's "<added>\t<deleted>\t<path>" lines; a binary file ("-") counts 0."""
+    total = 0
+    for r in rows:
+        a, _, rest = r.partition("\t")
+        d, _, _ = rest.partition("\t")
+        total += int(a) if a.isdigit() else 0
+        total += int(d) if d.isdigit() else 0
+    return total
+
+
+def match_merged(db, repo, job_sha, commits):
+    """[(job_id, commit sha)] of the repo's merged jobs and the main commit of each (commits: git_log's, main_commits
+    already filled). A job whose merged event has a merge_sha gets that commit, or none if it isn't on main (no other
+    is tried). Another job gets, from the commits of its branch (main_commits.branch) that no job has, the one
+    nearest to its ended time; a commit serves one job."""
+    full = [c[0] for c in commits]
+    taken, out = set(), []
+    jobs = db.execute("SELECT job_id, branch, ended FROM jobs WHERE outcome = 'merged' AND repo = ? ORDER BY job_id",
+                      (repo,)).fetchall()
+    rest = []
+    for jid, branch, ended in jobs:
+        ms = job_sha.get(jid)
+        if not ms:
+            rest.append((jid, branch, ended))
+            continue
+        hit = [f for f in full if f == ms or (len(ms) >= 7 and f.startswith(ms))]
+        if len(hit) == 1:
+            out.append((jid, hit[0]))
+            taken.add(hit[0])
+    cands = {}
+    for sha, ts, branch in db.execute("SELECT sha, ts, branch FROM main_commits WHERE repo = ? AND branch IS NOT NULL",
+                                      (repo,)):
+        if sha not in taken:
+            cands.setdefault(branch, []).append((sha, ts))
+    pairs = []
+    for jid, branch, ended in rest:
+        for sha, ts in cands.get(branch, ()):
+            try:
+                gap = abs(datetime.datetime.fromisoformat((ts or "").replace("Z", "+00:00")).timestamp()
+                          - datetime.datetime.fromisoformat((ended or "").replace("Z", "+00:00")).timestamp())
+            except ValueError:
+                gap = float("inf")
+            pairs.append((gap, jid, sha))
+    done_jobs = set()
+    for gap, jid, sha in sorted(pairs):
+        if jid not in done_jobs and sha not in taken:
+            out.append((jid, sha))
+            done_jobs.add(jid)
+            taken.add(sha)
+    return out
+
+
 def ingest_git(db, state):
     """main_commits, main_commit_files and rule_changes, again, from each known repo's main checkout (origin/main,
     else its HEAD): main's first-parent commits with the files each changed, and the commits that touched the
     rules (RULE_PATHS). A commit's branch: the merged event's merge_sha, else a "Merge pull request ... from
     <owner>/<branch>" subject, else a squash merge's "<type>: <description> (#N)" that one branch's job files
     have. Its kind: revert, fix (a fix/ branch, or a "fix:" commit of no queue branch) or other. A repo whose
-    git fails keeps its rows. Returns (repos read, main commits, rule changes)."""
+    git fails keeps its rows. Also merged_lines: each merged job's changed lines (additions + deletions of
+    `git log --first-parent --numstat`, a binary file 0) of its commit on main (match_merged). Returns (repos read,
+    main commits, rule changes)."""
     by_title = {}
     for j in job_files(state):
         if j["repo"] and j["branch"] and j["type"] and j["description"]:
             by_title.setdefault((j["repo"], "%s: %s" % (j["type"], j["description"])), set()).add(j["branch"])
     by_sha = {}
+    job_sha = {}  # job_id -> the merge_sha of its merged event
     for (js,) in db.execute("SELECT json FROM events_raw WHERE event = 'merged'"):
         try:
             d = json.loads(js)
         except ValueError:
             continue
+        if isinstance(d.get("merge_sha"), str) and d["merge_sha"] and isinstance(d.get("job_id"), str):
+            job_sha[d["job_id"]] = d["merge_sha"].strip().lower()
         if isinstance(d.get("merge_sha"), str) and d["merge_sha"] and d.get("branch"):
             by_sha[d["merge_sha"]] = d["branch"]
     done = n_commits = n_rules = 0
@@ -1251,8 +1312,10 @@ def ingest_git(db, state):
                    None)
         commits = git_log(path, "--first-parent", "--name-only", ref) if ref else None
         rules = git_log(path, "--first-parent", ref, "--", *RULE_PATHS) if ref else None
-        if commits is None or rules is None:
+        numstat = git_log(path, "--first-parent", "--numstat", ref) if ref else None
+        if commits is None or rules is None or numstat is None:
             continue
+        lines_of = {c[0]: numstat_lines(c[4]) for c in numstat}
         db.execute("DELETE FROM main_commits WHERE repo = ?", (repo,))
         db.execute("DELETE FROM main_commit_files WHERE repo = ?", (repo,))
         db.execute("DELETE FROM rule_changes WHERE repo = ?", (repo,))
@@ -1274,6 +1337,9 @@ def ingest_git(db, state):
             db.executemany("INSERT OR IGNORE INTO main_commit_files VALUES (?, ?, ?)", [(repo, sha, f) for f in files])
         db.executemany("INSERT OR REPLACE INTO rule_changes VALUES (?, ?, ?, ?)",
                        [(repo, short, ts, subject) for _, short, ts, subject, _ in rules])
+        db.execute("DELETE FROM merged_lines WHERE repo = ?", (repo,))
+        db.executemany("INSERT OR REPLACE INTO merged_lines VALUES (?, ?, ?)",
+                       [(jid, repo, lines_of.get(sha, 0)) for jid, sha in match_merged(db, repo, job_sha, commits)])
         done += 1
         n_commits += len(commits)
         n_rules += len(rules)

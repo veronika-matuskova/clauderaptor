@@ -102,7 +102,7 @@ table of their own, "Agents' reviews before queueing" (a suite audit, which the 
 too), with how many the queue reused as "already reviewed as ready": a reused review keeps the agent's mark. Their
 cost still counts toward their branch's in Cost and tokens. When the queue reviews a commit again whose agent
 review said "needs changes" (main hasn't moved), the queue's review replaces the agent's file and sidecar: that
-agent review leaves the stats, and its session's cost moves to the agent estimate from the transcripts. Their cost also counts in the cost row of Before and after.
+agent review leaves the stats, and its session's cost moves to the agent estimate from the transcripts. Their cost also counts in the last row of Before and after (the review cost per 100 changed lines).
 
 ## Milestones
 
@@ -112,12 +112,17 @@ one column per milestone, headed by its name and date, running to the next miles
 its n in small text: weak tests found per test review (mutation findings); the mutants the tests missed, the share
 of the mutants the test reviews tried that survived (over the test reviews that report counts, which are its n;
 "no mutants tried" when they tried none); the share of test-review and of code-review findings the judge kept;
-the branches through on the first try; and last, "Cost per merged branch (estimate)": the transcript cost of
-every session except the reviews' own (by `role_eff`, so a review's subagents are left out too), by when the
-session started, plus the cost of the code, test and judge reviews (the queue's and the agents'), by when they
-finished, divided by the jobs merged in the period, by when they ended. These three times are each item's own, not
-the branch's first-round start. A period with fewer than 5 merged branches, or with no transcript cost at all,
-shows a dash. A long session counts wholly in the period it started in, so short periods can move a lot.
+the branches through on the first try; and last, "Review cost per 100 changed lines (estimate)": the cost of the
+code, test and judge reviews (the queue's and the agents'), by when they finished, over the changed lines of the
+jobs merged in the period, by when they ended, divided by 100: total cost over total lines, not a mean of
+per-branch ratios. A branch's changed lines are the additions plus deletions of its squash commit on main, read from
+the repo's local git on every ingest (`merged_lines`; a binary file counts 0). The job's `merged` event's `merge_sha`
+picks the commit, else the commit of the job's branch nearest to its end; a commit serves one job. Changed lines are
+a rough measure of size: tests, docs and lockfiles count too. A branch with no known line count (its commit isn't
+on the local main yet, or none is found) is left out of the lines while its reviews' cost still counts, so the value
+is then a little high; the cell says "n=<merged>, <k> left out". These times are each item's own, not the branch's
+first-round start. A period with fewer than 5 merged branches (left out ones included), with no known lines, or
+with no review cost shows a dash.
 
 A branch is through on the first try when its first round has finished (merged, ready, failed or escalated; a
 first round still queued or running doesn't count yet) and merged (or ended ready, with the PR left open). A

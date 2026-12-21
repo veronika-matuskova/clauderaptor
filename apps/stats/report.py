@@ -450,10 +450,10 @@ def period_cells(nums, lo, hi):
         cells.append(cell_share(sum(rs), len(rs)))
     fp = [ok for t, ok in firsts if in_period(t, lo, hi)]
     cells.append(cell_share(sum(fp), len(fp)))
-    # Cost per merged branch: below MIN_N merged, or with no transcript cost in the period, a dash
+    # Cost per merged branch: below MIN_N merged, or with no transcript cost (none, or $0) in the period, a dash
     n = sum(1 for t in merged if in_period(t, lo, hi))
     spent = [c for t, c in sessions if in_period(t, lo, hi)]
-    if n < MIN_N or not spent:
+    if n < MIN_N or not sum(spent):
         cells.append((None, DASH, "n=%d" % n))
     else:
         total = sum(spent) + sum(c for t, c in revs if in_period(t, lo, hi))

@@ -1234,7 +1234,10 @@ assert_not_contains "A8: and get no mark" "$(cellh "$(qs "$TMP/o/cost-a8e.html")
 cp "$CF" "$TMP/out/cost9a.db"; sql "$TMP/out/cost9a.db" "DELETE FROM sessions; DELETE FROM usage_daily;"
 cp "$CF" "$TMP/out/cost9b.db"; sql "$TMP/out/cost9b.db" "UPDATE usage_daily SET cost_usd_est = NULL;"
 cp "$CF" "$TMP/out/cost9c.db"; sql "$TMP/out/cost9c.db" "DROP TABLE sessions; DROP TABLE usage_daily;"
-for c in 9a 9b 9c; do
+# 9d: unpriced usage plus a zero-cost row (e.g. a synthetic model) in the same sessions: the transcript cost sums to 0
+cp "$CF" "$TMP/out/cost9d.db"; sql "$TMP/out/cost9d.db" "UPDATE usage_daily SET cost_usd_est = NULL;
+ INSERT INTO usage_daily (session_id, model, day, cost_usd_est) SELECT DISTINCT session_id, 'synthetic', day, 0.0 FROM usage_daily;"
+for c in 9a 9b 9c 9d; do
   out="$(report --db "$TMP/out/cost$c.db" --out "$TMP/o/cost-$c.html")"; rc=$?
   assert "A9 ($c): exits 0" test "$rc" -eq 0
   assert "A9 ($c): both periods a dash with n=5, though the reviews are priced" \

@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+# shellcheck disable=SC2016  # the backticks in the contract fixtures are meant literally
 # Tests for events.sh: emit's JSON lines, its typed values, and that it never fails or blocks its caller.
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/lib.sh"
@@ -105,5 +106,55 @@ assert "STATS_EVENTS=0: nothing written"     test ! -e "$EV"
 STATS_EVENTS_FILE="$TMP/other.jsonl" emit job_started
 assert "STATS_EVENTS_FILE: written there"    test -s "$TMP/other.jsonl"
 assert "STATS_EVENTS_FILE: not to the default" test ! -e "$EV"
+
+# --- the stats data contract: every event the queue scripts emit has its heading in the doc ---
+# emitted_events <script>...: the name after each `emit` call, one per line (a name that isn't a plain word as it is).
+# Comment lines and the definition `emit() {` give none. A call may follow `;`, `(`, `&`, `|`, or EV_X=... assignments.
+emitted_events() {
+  grep -hvE '^[[:space:]]*#' "$@" | grep -oE '(^|[[:space:];(&|])emit[[:space:]]+[^[:space:];)]+' \
+    | sed -E 's/^.*emit[[:space:]]+//' || true
+}
+# undocumented_events <doc> <script>...: one message per emitted event with no heading "### `<event>`" in the doc,
+# and per call whose name isn't a plain word. Prints nothing when all are documented.
+undocumented_events() {
+  local doc="$1" name; shift
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    if [[ ! "$name" =~ ^[a-z][a-z0-9_]*$ ]]; then
+      echo "emit is called with a name that isn't a plain word: $name. Call it with the event's name written out, so that it can be checked against scripts/queue/stats-contract.md"
+    elif ! grep -qxF "### \`$name\`" "$doc"; then
+      echo "the event $name is emitted but has no heading \"### \`$name\`\" in scripts/queue/stats-contract.md: add it there (its fields, and which the stats app reads)"
+    fi
+  done < <(emitted_events "$@" | sort -u)
+}
+QS=("$ROOT"/scripts/queue/*.sh)
+assert "contract: every emitted event has its heading" test -z "$(undocumented_events "$ROOT/scripts/queue/stats-contract.md" "${QS[@]}")"
+found="$(emitted_events "${QS[@]}")"
+assert_contains "contract: finds an event at the start of a line"   "$found" $'\njob_queued'
+assert_contains "contract: finds an event after EV_ assignments"    "$found" $'\njob_failed'
+assert_contains "contract: finds an event inside a subshell line"   "$found" $'\ne2e_started'
+FX="$TMP/fx"; mkdir -p "$FX"
+printf '### `job_queued`\n' > "$FX/doc.md"
+printf 'emit job_queued a=1\nemit brand_new x=1\n' > "$FX/new.sh"
+got="$(undocumented_events "$FX/doc.md" "$FX/new.sh")"
+assert_contains "new event: names it"                    "$got" "brand_new"
+assert_contains "new event: names the doc"               "$got" "scripts/queue/stats-contract.md"
+assert_not_contains "new event: a documented one is fine" "$got" "job_queued"
+printf '### `job_queued`\n### `brand_new`\n' > "$FX/doc.md"
+assert "new event: with its heading, nothing"            test -z "$(undocumented_events "$FX/doc.md" "$FX/new.sh")"
+printf '### `main_merged`\n\nThe word merged is in the text, and `merged` too.\n' > "$FX/doc.md"
+printf 'emit merged pr:int=1\n' > "$FX/merged.sh"
+assert_contains "exact heading: merged is reported when only main_merged has one" "$(undocumented_events "$FX/doc.md" "$FX/merged.sh")" "the event merged is emitted"
+printf '# emit commented_out x=1\n  # emit also_commented\nemit() {\n  :\n}\nemit job_queued\n' > "$FX/skip.sh"
+printf '### `job_queued`\n' > "$FX/doc.md"
+assert "comments and the definition: no names"           test "$(emitted_events "$FX/skip.sh")" = job_queued
+assert "comments and the definition: nothing reported"   test -z "$(undocumented_events "$FX/doc.md" "$FX/skip.sh")"
+# shellcheck disable=SC2016  # meant literally
+printf 'name=x\nemit "$name" a=1\n' > "$FX/dyn.sh"
+got="$(undocumented_events "$FX/doc.md" "$FX/dyn.sh")"
+assert_contains "a name that isn't a plain word: reported"  "$got" "isn't a plain word"
+# shellcheck disable=SC2016
+assert_contains "a name that isn't a plain word: shows it"  "$got" '"$name"'
+assert_contains "a name that isn't a plain word: names the doc" "$got" "scripts/queue/stats-contract.md"
 
 finish

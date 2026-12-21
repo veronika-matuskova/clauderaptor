@@ -1,0 +1,170 @@
+# The queue's data contract with the stats app
+
+`pr-queue.sh`, `review.sh` and `events.sh` write state files. The stats app (`apps/stats/stats.py`, which
+ingests them, and `apps/stats/report.py`) reads them. This page lists what it reads, so that a change to the
+queue's output can be checked against it. Anything not listed here is not read.
+
+## Changing the queue's output
+
+- A new event, or a new field, is safe to add once it is listed here. The stats app skips an event whose name
+  it doesn't know (it stays in `events_raw`) and ignores a field it doesn't read.
+- Renaming, removing or changing the meaning of an event, a field, a file or a message that is read here needs
+  the stats app changed first (and its tests), then the queue.
+- `tests/test_events.sh` fails when a queue script emits an event that has no `### ` heading below.
+
+## Events
+
+The events file is `events.jsonl` in `PR_QUEUE_DIR`, or the file `STATS_EVENTS_FILE` names. Each line is one
+JSON object, written by `emit` in `events.sh`. `stats.py` keeps every line in `events_raw`, and
+`rebuild_jobs()` uses only the events below (`KNOWN_EVENTS`). An event with another name is skipped, and so
+is a field that isn't listed.
+
+Common fields, on every event:
+
+- `v`: the format version (1). Not read.
+- `ts`: the time (UTC, with ms). Orders the events and gives every time the app shows.
+- `event`: the name, as a heading below.
+- `repo`, `branch`, `job_id`, `sha`: null when unknown. An event without a `job_id` makes no job. `job_id` ties
+  an event to its job (its job file's name); `repo` and `branch` fill in the job.
+- `pid`: the writing process. Not read.
+- `truncated`: true on a line that was shortened to stay under 4 KB. Not read.
+
+### `job_queued`
+
+- `review`, `tests`: the flags the job was queued with, null when not given. Read: the job's review level and
+  tests setting.
+- `type`: the job's type. Not read.
+- `sha` (common): the commit the job was queued at; compared with the commits that CI checked.
+
+### `job_started`
+
+- No fields of its own. Read: the job's start time.
+
+### `main_merged`
+
+- `result`: `conflict`, `merged` or `clean`. Not read.
+- `files`: the conflicting files, on a conflict. Not read.
+
+### `review_started`
+
+- `kind`: `code`, `tests` or `judge`. Read by the report, for the step a running job shows.
+- `level`: the review level, null for tests and judge. Not read.
+
+### `review_finished`
+
+- `kind`: which review. Not read.
+- `level`: the review level. Not read.
+- `exit`: review.sh's exit code. Not read.
+- `verdict`: `ready`, `needs changes`, `escalate` or `error`. Not read.
+- `review_file`: the review file's name. Read: it links the review to its job.
+- `cached`: true when the review was reused. Not read.
+
+### `escalated`
+
+- `reason`: why the user must decide. Read: the job's failure reason.
+- `review_file`: the judge's file. Not read.
+
+### `e2e_waiting`
+
+- No fields of its own. Read by the report, for the step a running job shows.
+
+### `e2e_started`
+
+- No fields of its own. Read by the report, for the step.
+
+### `e2e_finished`
+
+- `rc`: the e2e run's exit code. Not read.
+
+### `pr_opened`
+
+- `pr`: the PR number. Not read.
+- `new`: true when the PR was opened by this job. Not read.
+- Read by the report, for the step.
+
+### `checks_finished`
+
+- `result`: `pass`, `fail`, `none` or `timeout`. Read: `pass` and `fail` make a row in `checks`.
+- `failed`, `pending`: lists of check names. Not read.
+- `polls`: how often the checks were polled. Not read.
+
+### `job_ready`
+
+- `pr`: the PR number. Not read.
+- Read: the job ended with its PR left open.
+
+### `merged`
+
+- `pr`: the PR number. Not read.
+- `merge_sha`: the commit on main. Read: it links a merged branch to its commit.
+- Read: the job ended merged.
+
+### `job_failed`
+
+- `step`: where the job stopped. Not read.
+- `reason`: the failure reason (`replaced` means the job never ran). Read.
+- `found`: the reviews that found changes to make, a list of `code` and `tests`. Read.
+- Read: the job ended failed, or escalated if an `escalated` event came before.
+
+## Review sidecars
+
+`review.sh` writes `<review>.json` next to each review file, in `REVIEW_DIR` (default `reviews/` in
+`PR_QUEUE_DIR`). `review_row()` reads these fields, and nothing else:
+
+- `kind`, `branch`, `sha`, `level`, `verdict`, `session_id`: strings, used when not empty.
+- `cost_usd`, `duration_ms`, `num_turns`: numbers.
+- `tests_skipped`: true or false.
+- `usage`: an object, of which `input_tokens`, `output_tokens`, `cache_creation_input_tokens` and
+  `cache_read_input_tokens` are read.
+- `finished`: the time the review ended.
+- `by`: `agent` for an agent's own review, anything else is the queue's.
+- `file`: the review file's name, used when there is no `.md` file.
+
+Written but not read: `v`, `duration_api_ms`, `exit`, `model_usage`. A field that isn't listed is ignored.
+
+## Brief sidecars
+
+`review.sh --plan` writes a sidecar next to each brief, in `BRIEF_DIR` (default `briefs/` in `PR_QUEUE_DIR`).
+`plan_sessions()` reads `kind`, which must be `plan`, and `session_id`: that session is a planner. The other
+fields are ignored.
+
+## Review files
+
+The `*.md` files in `REVIEW_DIR`, parsed by `stats.py`. The `*-sniff.md` files sit in the same folder, and the
+glob picks them up too (a row without a kind).
+
+- The file name: `FILE_RE` (`<branch>-<sha>-<level|tests|judge>[-notests][-agent].md`) and `SUITE_RE`
+  (`<repo>-suite-<sha>.md`) give the sha, the kind and the level.
+- The first line: `HEADER_RE`, `# Review|Test review|Judgement|Test suite audit of <branch> at <sha> (<numbers>)`,
+  with the cost, the time and the level.
+- The findings: numbered lines, read by `finding_from()` for their severity, category, file and line, and a
+  judge's `[CONFIRMED]`, `[DOWNGRADED]` and `[REJECTED]` rulings with the review each rules on.
+- The mutations line: `Mutations: <n> tried, <n> caught, <n> survived`.
+- The verdict: the last line `Verdict: ready|needs changes|escalate`.
+
+## `results.log`
+
+`results.log` in each `repos/<repo>/` folder, and the old single queue's in `PR_QUEUE_DIR`. For the time
+before a repo had events, these lines make the jobs:
+
+- `<time> FAILED <branch>: <text>`, `<time> MERGED <branch>: <text>` and `<time> READY <branch>: <text>`.
+- A failed line's text gives the reason, by the first of the `REASONS` patterns it contains (for example
+  "the judge confirmed", "merge conflict", "git push failed"). Changing such a message changes the reason.
+- "needs your decision" in a failed line makes it a judge failure; `report.py` shows it as a badge.
+- `(review: <file>)` parts name the review a job found changes in, to link it to the job.
+
+## Other state
+
+- Job files: `<job_id>.job` in the `queue`, `running`, `done` and `failed` folders of `repos/<repo>/`, and in
+  the old single queue's folders (`legacy/` and the same folders in `PR_QUEUE_DIR`). The job id is the file's
+  name, which starts with the queue time in nanoseconds. Lines read: `worktree`, `branch`, `type`, `description`.
+- `repos/<repo>/checkout`, the file `checkout`: it holds the path of the repo's main checkout, whose git history is read.
+- Job logs: `repos/<repo>/logs/**/*.log` and the old queue's `logs/`. Read: the `== <time> <branch>` line that
+  starts each round, and the `(saved to <file>)` line of a review, for the time of a review without a sidecar.
+
+## Environment variables
+
+These move the files above: `PR_QUEUE_DIR` (the queue's state; default `pr-queue` in `XDG_STATE_HOME`, else
+`~/.local/state`), `STATS_EVENTS_FILE` (the events file), `REVIEW_DIR` (the review files and sidecars),
+`BRIEF_DIR` (the brief sidecars) and `XDG_STATE_HOME`. The stats app reads the same variables, so setting one for
+the queue and not for it points them at different places.

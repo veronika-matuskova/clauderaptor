@@ -1238,6 +1238,86 @@ assert "a .md read again keeps its log time" test "$(QL "$FT = 'feat-t-ddddddddd
 assert "ingesting again changes no time" test "$(QL "SELECT group_concat(finished, ' ') FROM (SELECT finished FROM reviews ORDER BY id)")" \
   = "2026-05-04T15:04:20.000Z 2026-05-04T14:01:00.000Z 2026-05-04T13:00:30.000Z 2026-05-04T14:01:00.000Z 2026-05-03T08:00:00.000Z 2026-05-01T12:01:10.000Z 2026-05-01T10:01:00.000Z 2026-05-01T11:00:30.000Z 2026-05-02T09:02:00.000Z 2026-05-02T09:02:00.000Z 2026-05-02T15:02:10.000Z 2026-05-02T09:02:00.000Z 2026-12-07T22:31:46.000Z 2026-12-07T22:31:46.000Z"
 
+echo "-- the queue contract: unknown events and unknown fields are ignored (scripts/queue/stats-contract.md)"
+# cstate <name>: a fresh queue state folder, printed. cdump <state>: ingests it into its own db and prints the rows of
+# jobs, checks, reviews and findings, sorted (no event table, no times that come from the files' mtimes).
+cstate() { local d="$TMP/c-$1"; rm -rf "$d"; mkdir -p "$d/reviews" "$d/repos/app"; echo "$d"; }
+cdump() {
+  PR_QUEUE_DIR="$1" ingest "$1/c.db" >/dev/null
+  python3 -I -B -c 'import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+for t in ("jobs", "checks", "reviews", "findings"):
+    for r in sorted(repr(r) for r in c.execute("SELECT * FROM " + t)):
+        print(t, r)' "$1/c.db"
+}
+# cbuild <state> <extra event fields> <extra sidecar fields> <unknown events: 1 or 0>: one merged job with a review.
+# The extras are JSON text after a comma, or empty.
+# shellcheck disable=SC2016  # the review text is literal
+cbuild() {
+  local d="$1" x="$2" sx="$3"
+  printf '# Review of feat/a at 111111111111 (/code-review medium, cost $0.56, 87 s)\n\n1. **important**, `src/a.js:10`\n   - **Summary:** synthetic.\n\nVerdict: ready\n' \
+    > "$d/reviews/feat-a-111111111111-medium.md"
+  printf '{"v":1,"kind":"code","branch":"feat/a","sha":"111111111111","level":"medium","tests_skipped":false,"file":"feat-a-111111111111-medium.md","session_id":"s1","cost_usd":0.5,"duration_ms":1000,"num_turns":3,"verdict":"ready","by":"queue","usage":{"input_tokens":1,"output_tokens":2},"finished":"2026-02-01T10:05:00.000Z"%s}\n' "$sx" \
+    > "$d/reviews/feat-a-111111111111-medium.json"
+  { ev 2026-02-01T10:00:00.000Z job_queued 100-feat-a '"review":"medium","tests":"on"'"$x"
+    ev 2026-02-01T10:05:00.000Z review_finished 100-feat-a '"kind":"code","review_file":"feat-a-111111111111-medium.md"'"$x"
+    ev 2026-02-01T10:10:00.000Z checks_finished 100-feat-a '"result":"pass"'
+    ev 2026-02-01T10:20:00.000Z merged 100-feat-a '"pr":5,"merge_sha":"abc"'"$x"
+  } > "$d/events.jsonl"
+}
+EXTRA=',"x_str":"s","x_list":[1,"a",{"k":2}],"x_obj":{"k":{"n":[1,2]}}'
+S="$(cstate base)"; cbuild "$S" "" ""; BASE="$(cdump "$S")"
+assert_contains "contract baseline: a job, a check, a review and its finding" "$BASE" "reviews"
+assert_contains "contract baseline: the job merged" "$BASE" "'merged'"
+
+# A9: an unknown event of a queued job (with fields) changes no row, and is kept.
+S="$(cstate unk)"; cbuild "$S" "" ""
+ev 2026-02-01T10:07:00.000Z brand_new 100-feat-a '"result":"pass","review_file":"feat-a-111111111111-medium.md","reason":"x"' >> "$S/events.jsonl"
+assert "unknown event of a job: the jobs, checks, reviews and findings rows are the same" test "$(cdump "$S")" = "$BASE"
+assert "unknown event of a job: kept in events_raw" test "$(DB2="$S/c.db" q "SELECT count(*) FROM events_raw WHERE event = 'brand_new'")" = 1
+
+# A10: an unknown event with a job_id of its own, before the first job_queued: no job, no round.
+S="$(cstate unkjob)"; cbuild "$S" "" ""
+{ ev 2026-02-01T09:00:00.000Z brand_new zz-own; cat "$S/events.jsonl"; } > "$S/e2" && mv "$S/e2" "$S/events.jsonl"
+PR_QUEUE_DIR="$S" ingest "$S/c.db" >/dev/null
+assert "unknown event with its own job_id: no jobs row" test "$(DB2="$S/c.db" q "SELECT count(*) FROM jobs WHERE job_id = 'zz-own'")" = 0
+assert "unknown event with its own job_id: the real job is round 1" test "$(DB2="$S/c.db" q "SELECT round FROM jobs WHERE job_id = '100-feat-a'")" = 1
+assert "unknown event with its own job_id: one job" test "$(DB2="$S/c.db" q "SELECT count(*) FROM jobs")" = 1
+
+# A11: an unknown event older than a results.log line doesn't cut the line off.
+S="$(cstate unklog)"
+ev 2026-01-01T10:00:00.000Z brand_new zz-old > "$S/events.jsonl"
+ev 2026-02-01T10:00:00.000Z job_queued 100-feat-a >> "$S/events.jsonl"
+echo "2026-01-01 12:00:00 MERGED feat/a: #5 as abc1234" > "$S/repos/app/results.log"
+PR_QUEUE_DIR="$S" ingest "$S/c.db" >/dev/null
+assert "unknown event before a results.log line: the line still makes a job" \
+  test "$(DB2="$S/c.db" q "SELECT count(*) FROM jobs WHERE source = 'results' AND outcome = 'merged'")" = 1
+
+# A12: each of the 14 events alone makes its job's row (names written out here, not taken from KNOWN_EVENTS).
+S="$(cstate known)"; : > "$S/events.jsonl"; n=0
+for e in job_queued job_started main_merged review_started review_finished escalated e2e_waiting e2e_started e2e_finished \
+         pr_opened checks_finished job_ready merged job_failed; do
+  n=$((n + 1)); ev 2026-03-01T10:00:00.000Z "$e" "j$n-$e" >> "$S/events.jsonl"
+done
+PR_QUEUE_DIR="$S" ingest "$S/c.db" >/dev/null
+assert "14 known events: 14 jobs" test "$(DB2="$S/c.db" q "SELECT count(*) FROM jobs")" = 14
+for e in job_queued job_started main_merged review_started review_finished escalated e2e_waiting e2e_started e2e_finished \
+         pr_opened checks_finished job_ready merged job_failed; do
+  assert "known event $e makes a jobs row" test "$(DB2="$S/c.db" q "SELECT count(*) FROM jobs WHERE job_id LIKE 'j%-$e'")" = 1
+done
+
+# A13: unknown fields in events (a string, a list, an object) change no row.
+S="$(cstate xfield)"; cbuild "$S" "$EXTRA" ""
+assert "unknown event fields: the same rows" test "$(cdump "$S")" = "$BASE"
+
+# A14: unknown fields in a review sidecar change no row; a brief sidecar's session id is still found.
+S="$(cstate xside)"; cbuild "$S" "" "$EXTRA"
+assert "unknown sidecar fields: the same rows" test "$(cdump "$S")" = "$BASE"
+mkdir -p "$S/briefs"
+printf '{"v":1,"kind":"plan","session_id":"s-plan"%s}\n' "$EXTRA" > "$S/briefs/app-abc-1.json"
+assert "unknown brief sidecar fields: plan_sessions still finds the session" \
+  test "$(unset BRIEF_DIR; py "print(sorted(s.plan_sessions('$S')))" 2>&1)" = "['s-plan']"
+
 echo "-- no bytecode in the checkout"
 # Run as a script and imported (the py helper), stats.py leaves no __pycache__ next to it.
 assert "no __pycache__ in scripts/" test -z "$(find "$ROOT/scripts" -name __pycache__)"

@@ -761,7 +761,7 @@ grid() { python3 -I -B -c 'import html, re, sys
 s = re.search(r"<section id=\"milestones\".*?</section>", open(sys.argv[1]).read(), flags=re.S).group(0)
 repo = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] != "-" else None
 if repo:
-    m = re.search(r"<details><summary>" + re.escape(html.escape(repo)) + r"</summary>(<table>.*?</table>)", s, flags=re.S)
+    m = re.search(r"<details><summary>" + re.escape(html.escape(repo)) + r"</summary><div class=\"tbl wide\">(<table>.*?</table>)", s, flags=re.S)
 else:
     m = re.search(r"<table>.*?</table>", s, flags=re.S)
 t = m.group(m.lastindex or 0)
@@ -780,7 +780,7 @@ print(re.findall(r"<td[^>]*>(.*?)</td>", row, flags=re.S)[int(sys.argv[3]) + 1])
 # repos <html file>: the names of the folded repo tables of the section, in order
 repos() { python3 -I -B -c 'import html, re, sys
 s = re.search(r"<section id=\"milestones\".*?</section>", open(sys.argv[1]).read(), flags=re.S).group(0)
-print(" ".join(html.unescape(r) for r in re.findall(r"<details><summary>([^<]*)</summary><table>", s)))' "$1"; }
+print(" ".join(html.unescape(r) for r in re.findall(r"<details><summary>([^<]*)</summary><div class=\"tbl wide\"><table>", s)))' "$1"; }
 # notes <html file>: how many milestones in the list have a note
 notes() { grep -o '<summary>Note</summary>' "$1" | wc -l; }
 out="$(report --db "$MS" --out "$TMP/o/ms.html")"; rc=$?
@@ -816,6 +816,17 @@ Code-review findings the judge kept | 20% n=5 | – n=1
 Branches through on the first try | 67% n=6 | – n=1"
 assert "A9: no text between the section's title and its first table" \
   test "$(echo "$MT" | cut -c1-30)" = "Before and after All repos Sta"
+# Narrow window: the table sits in its own scrolling box; the row names keep a readable width and wrap between words.
+assert "narrow: the All repos table is in a scrolling .tbl.wide box" python3 -I -B -c 'import re, sys
+s = re.search(r"<section id=\"milestones\".*?</section>", open(sys.argv[1]).read(), flags=re.S).group(0)
+sys.exit(0 if re.search(r"<div class=\"tbl wide\"><table>.*?</table></div>", s, flags=re.S) else 1)' "$MF"
+assert_contains "narrow: the box scrolls sideways and never grows past its card" "$(cat "$MF")" '.tbl{max-width:100%;overflow-x:auto}'
+assert_contains "narrow: the first column keeps a min-width and wraps between words only" "$(cat "$MF")" \
+  '.tbl.wide th:first-child,.tbl.wide td:first-child{min-width:14em;overflow-wrap:normal}'
+assert_contains "narrow: number cells keep nowrap" "$(cat "$MF")" 'td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;overflow-wrap:normal}'
+assert "narrow: the other tables get the scrolling box too" python3 -I -B -c 'import re, sys
+s = open(sys.argv[1]).read()
+sys.exit(0 if re.search(r"<div class=\"tbl\"><table>", s) else 1)' "$(grep -l '<div class="tbl"><table>' "$TMP"/o/*.html | head -1)"
 # A9: the definitions come under the last table, short, and before the milestone list
 assert_contains "A6: the definitions: how the periods are cut, then a line per row" "$MT" \
   "Each column is a period between two milestones (a commit on a repo's main, from apps/stats/milestones.json): it runs from the milestone in its heading to the next one, or to now. A branch counts in the period its first round started in, a review in its branch's, or by its own time without a branch; a start at a milestone's time is in the period it opens. Weak tests found per test review (mutation findings): Mutation findings per test review, over the test reviews counted in the period. Mutants the tests missed: Of the mutants the test reviews tried, the share that survived (over the test reviews that report counts; \"no mutants tried\" when they tried none). Test-review findings the judge kept: Of the judge's rulings on test-review findings, the share it confirmed. Code-review findings the judge kept: Of the judge's rulings on code-review findings, the share it confirmed. Branches through on the first try: Of the branches whose first round has finished, the share whose first round merged (or ended ready): a failed first round is not first-pass even when a later round merges. Review cost per 100 changed lines (estimate): An estimate: the cost of the code, test and judge reviews (the queue's and the agents'), by when they finished, per 100 changed lines of the branches merged in the period, by when they ended: total cost over total lines, the lines being the additions and deletions of each branch's squash commit on main. Changed lines are a rough measure of size (tests, docs and lockfiles count too). A branch with no known line count is left out of the lines while its reviews' cost still counts, so the value is then a little high. A dash with fewer than 5 merged branches, no known lines or no review cost. Milestones"

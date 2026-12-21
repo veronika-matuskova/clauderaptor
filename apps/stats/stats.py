@@ -8,7 +8,9 @@ stays on this machine: stats.py refuses (exit 2) to write it into a git work tre
 the db 0600.
 Sources, all in $PR_QUEUE_DIR (default ${XDG_STATE_HOME:-~/.local/state}/pr-queue):
 - events.jsonl (or $STATS_EVENTS_FILE), written by pr-queue.sh: read incrementally, from where the last run
-  stopped. A last line without its newline is left for the next run; a new file (another inode) or a shorter
+  stopped. Every event is kept in events_raw, but only those named in KNOWN_EVENTS make jobs, rounds and
+  checks: an event of another name is skipped, so a later version can read it. Unknown fields are ignored.
+  scripts/queue/stats-contract.md lists everything of the queue's output that this script reads. A last line without its newline is left for the next run; a new file (another inode) or a shorter
   one is read again from the start.
 - the review files in $REVIEW_DIR (default reviews/): the numbers in each .md's header, its findings (number,
   severity, category, file and line, and a judge's ruling: confirmed, downgraded or rejected, with the review
@@ -1041,15 +1043,24 @@ def results_logs(state):
     return out
 
 
+# The events the queue emits (scripts/queue/stats-contract.md). rebuild_jobs() skips any other name.
+KNOWN_EVENTS = frozenset((
+    "job_queued", "job_started", "main_merged", "review_started", "review_finished", "escalated", "e2e_waiting",
+    "e2e_started", "e2e_finished", "pr_opened", "checks_finished", "job_ready", "merged", "job_failed"))
+
+
 def rebuild_jobs(db, state):
     """jobs, again from scratch: from the events, then the results.log rounds from before any event of the repo.
-    Returns {review file basename: job_id} of the reviews that results.log lines name."""
+    Returns {review file basename: job_id} of the reviews that results.log lines name.
+    An event whose name isn't in KNOWN_EVENTS is skipped whole: it makes no job and moves no time."""
     jobs = {}
     first_event = {}  # repo -> the time of its first event
     review_events = {}  # review basename -> (ts, job_id, repo) of each of its review_finished events
     checks = []  # (job_id, repo, branch, sha, ts, result) of each checks_finished that passed or failed
     queued_sha = {}  # job_id -> the commit it was queued at
     for ts, ev, js in db.execute("SELECT ts, event, json FROM events_raw ORDER BY ts, hash"):
+        if ev not in KNOWN_EVENTS:
+            continue
         try:
             d = json.loads(js)
         except ValueError:

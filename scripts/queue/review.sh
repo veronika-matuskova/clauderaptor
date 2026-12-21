@@ -46,6 +46,7 @@
 # Each review saved gets a sidecar <review>.json next to it, for stats: the session's ids, cost, time and tokens,
 # its verdict and exit code, never its text (a cached review gets none, so a reused one keeps its own), and who ran
 # it: "by": "queue" when REVIEW_BY is exactly queue (pr-queue.sh sets it), else "agent" (an agent's own review).
+# The sidecar fields the stats app reads are listed in scripts/queue/stats-contract.md.
 # A judge gets the review files (the ones that need changes) and the branch's earlier judgements, decides for
 # each blocking finding whether it is real and worth fixing, and lists what the agent must fix. It is saved
 # as <branch>-<sha>-judge.md, with the paths of the reviews it judged; a commit already judged ready on the same

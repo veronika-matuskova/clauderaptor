@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # Stats events: sourced by pr-queue.sh. Each event is one JSON object on one line of the events file, for the
 # local stats collector. It holds ids, names and numbers only, never review text or prompts.
+# The events and fields the stats app reads are listed in scripts/queue/stats-contract.md: read it before a change.
 #
 #   emit <event> [key=value | key:int=value | key:list=value | key:opt=value | key:bool=value ...]
 #

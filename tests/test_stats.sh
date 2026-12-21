@@ -1216,6 +1216,31 @@ PR_QUEUE_DIR="$S12" ingest "$DB12" >/dev/null
 assert "A8: the table is back and filled (13 rows), the version is 8" \
   test "$(Q12 "SELECT (SELECT COUNT(*) FROM merged_lines) || ':' || (SELECT group_concat(version) FROM schema_version)")" = "13:8"
 
+echo "-- git: merged jobs' lines, match edge cases"
+S13="$TMP/state13"; G="$TMP/g/me"; DB13="$TMP/out/thirteen.db"
+mkdir -p "$S13/reviews" "$S13/repos/me/done" "$G"
+echo "$G" > "$S13/repos/me/checkout"
+git -C "$G" init -q -b main
+gc 2026-10-01T10:00:00+01:00 "init" base.txt
+# feat/two: one commit (2 lines) between two jobs without merge_sha: a-far ended long after, b-near right after it
+printf 'a\nb\n' > "$G/two.txt"; gco 2026-11-10T10:00:00+01:00 "feat: two (#1)"
+# two commits named by a 6-character and a 7-character merge_sha (the 7-character one in upper case, with spaces)
+printf 'a\nb\nc\n' > "$G/s6.txt"; gco 2026-11-11T10:00:00+01:00 "feat: s6 (#2)"; S6="$(sha)"
+printf 'a\nb\nc\nd\n' > "$G/s7.txt"; gco 2026-11-12T10:00:00+01:00 "feat: s7 (#3)"; S7="$(sha)"
+# feat/bad: a merged event whose time can't be read, so the job has no end time: it takes its branch's commit
+printf 'a\n' > "$G/bad.txt"; gco 2026-11-13T10:00:00+01:00 "feat: bad (#4)"
+printf 'worktree=/w/me-t\nbranch=feat/two\ntype=feat\ndescription=two\n' > "$S13/repos/me/done/1-feat-two.job"
+printf 'worktree=/w/me-b\nbranch=feat/bad\ntype=feat\ndescription=bad\n' > "$S13/repos/me/done/2-feat-bad.job"
+{ mev a-far me feat/two 2026-11-30T10:00:00.000Z; mev b-near me feat/two 2026-11-10T11:00:00.000Z
+  mev c-s6 me feat/s6 2026-11-11T11:00:00.000Z "${S6:0:6}"
+  mev c-s7 me feat/s7 2026-11-12T11:00:00.000Z "  $(echo "${S7:0:7}" | tr a-f A-F)  "
+  mev d-bad me feat/bad "not a time"
+} > "$S13/events.jsonl"
+out="$(PR_QUEUE_DIR="$S13" ingest "$DB13")"; rc=$?
+assert "A5: an unreadable merged time: ingest exits 0" test "$rc" -eq 0
+assert "A5, A4: the nearer job (b-near, the later id) has the commit, not a-far; 6 merge_sha characters: no row; 7 in upper case with spaces: the commit; an unreadable end time: the branch's commit" \
+  test "$(DB2="$DB13" q "SELECT group_concat(job_id || ':' || lines, ' ') FROM (SELECT * FROM merged_lines ORDER BY job_id)")" = "b-near:2 c-s7:4 d-bad:1"
+
 echo "-- flaky CI checks"
 S10="$TMP/state10"; mkdir -p "$S10/reviews"
 # ck <ts> <event> <job> <branch> <sha> [<result>]

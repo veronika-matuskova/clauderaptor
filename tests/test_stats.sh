@@ -1267,7 +1267,9 @@ cbuild() {
 }
 EXTRA=',"x_str":"s","x_list":[1,"a",{"k":2}],"x_obj":{"k":{"n":[1,2]}}'
 S="$(cstate base)"; cbuild "$S" "" ""; BASE="$(cdump "$S")"
-assert_contains "contract baseline: a job, a check, a review and its finding" "$BASE" "reviews"
+for t in jobs checks reviews findings; do
+  assert "contract baseline: has a $t row" grep -q "^$t (" <<<"$BASE"
+done
 assert_contains "contract baseline: the job merged" "$BASE" "'merged'"
 
 # A9: an unknown event of a queued job (with fields) changes no row, and is kept.

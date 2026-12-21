@@ -132,6 +132,8 @@ assert "contract: every emitted event has its heading" test -z "$(undocumented_e
 found="$(emitted_events "${QS[@]}")"
 assert_contains "contract: finds an event at the start of a line"   "$found" $'\njob_queued'
 assert_contains "contract: finds an event after EV_ assignments"    "$found" $'\njob_failed'
+printf 'f() {\n  EV_SHA="$(x)" EV_REPO=r emit only_after_assign a=1\n}\n' > "$TMP/assign.sh"
+assert "contract: finds a call that only follows EV_ assignments" test "$(emitted_events "$TMP/assign.sh")" = only_after_assign
 assert_contains "contract: finds an event inside a subshell line"   "$found" $'\ne2e_started'
 FX="$TMP/fx"; mkdir -p "$FX"
 printf '### `job_queued`\n' > "$FX/doc.md"

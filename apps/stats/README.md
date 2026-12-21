@@ -74,11 +74,10 @@ the same page. The first article shows at first; clicking another in the list sh
   problems found (no header, no date, ...).
 - Diagrams: an image line `![caption](name.svg)` whose file sits next to the article is inlined as a cleaned SVG
   (no script, no links); a missing or invalid file shows the caption and is listed as a problem.
-- How the folder is found: `report.py --kb-dir PATH`, else `$CLAUDERAPTOR_KB_DIR`, else `kb/` of the main checkout
-  (git's common dir, so also from a worktree). `serve.py` runs `report.py` without `--kb-dir`, so the served app
+- How the folder is found: `report.py --kb-dir PATH`, else `$CLAUDERAPTOR_KB_DIR`, else `kb/` of the clauderaptor
+  checkout (`$CLAUDERAPTOR_DIR`, default `~/code/clauderaptor`; an empty value counts as unset). `serve.py` runs `report.py` without `--kb-dir`, so the served app
   uses the variable or the default.
-- Empty page: never an error and every other page is still written. The section then holds one line: `Can't find
-  the KB folder: give --kb-dir or set CLAUDERAPTOR_KB_DIR.` (no git), `No KB folder at <path>: ...` (missing),
+- Empty page: never an error and every other page is still written. The section then holds one line: `No KB folder at <path>: ...` (missing),
   `No articles in <path> yet.` (empty) or `Can't read the KB folder <path>: <reason>.` (an unreadable file).
 
 ## Queue now
@@ -151,48 +150,12 @@ Its time is that commit's time on the repo's main; until the commit is there, th
 yet".
 
 ## Tasks
-`tasks.py` is a small task store for the sessions of this machine: epics, and stories that can nest. The db is
-`$CLAUDERAPTOR_TASKS_STATE_DIR/tasks.db`, else `${XDG_STATE_HOME:-~/.local/state}/clauderaptor-tasks/tasks.db`. Like
-the stats db it is never written inside a git checkout (exit 2).
-
-    apps/stats/tasks.py add-epic <name> [--repo R]
-    apps/stats/tasks.py edit-epic <name> --repo R
-    apps/stats/tasks.py add <epic> <title> [--number N] [--desc D] [--status S] [--parent REF] [--theme T] [--file F]...
-    apps/stats/tasks.py status <ref> <status>
-    apps/stats/tasks.py list [<epic>]
-    apps/stats/tasks.py move <ref> (--before REF | --after REF | --first | --last)
-    apps/stats/tasks.py import [FILE] [--replace]
-    apps/stats/tasks.py edit <ref> [--title T] [--desc D] [--number N] [--theme T] [--add-file F]... [--remove-file F]...
-    apps/stats/tasks.py themes [<repo>]
-
-A story is `<epic>/<number>` or `@<id>`; `list` prints both. A bare number is refused. Statuses are `idea`, `in
-progress` (or `in-progress`), `done` and `dropped`. A story with sub-stories counts as done only when all of them do.
-`add-epic` also makes the folder `<tasks dir>/<name>/` when it is missing.
-`move` reorders a story among its siblings (same epic and parent). `edit` changes a story's title, description,
-number, theme and files; removes run before adds.
-
-An epic has a `repo` (letters, digits, `.`, `-` and `_`; set with `--repo` on `add-epic`, or later with
-`tasks.py edit-epic`). A story has a `theme` (free text, one line, stored stripped; `edit --theme ""` clears it) and
-`status_changed`, the UTC time (`YYYY-MM-DDTHH:MM:SSZ`) of its last status change: `add` sets it, `status` sets it
-only when the status changes, and stories from before version 2 keep it empty. The first time a (repo, theme) pair is
-used (by `add`, `edit`, `edit-epic` or `import`), it takes a colour name from `tasks.THEME_COLOURS` (`blue, teal,
-green, amber, orange, red, pink, violet`): the first that the repo's themes don't use yet, and once all 8 are used, the
-one the fewest use (the first on a tie). The command then prints `new theme <T> in <R>: <colour>`. A theme keeps its
-colour, also when no story uses it any more. The themes of epics with no repo are a group of their own, `(no repo)`.
-`tasks.py themes [<repo>]` lists each theme with its colour and how many stories use it, so a new story can reuse one.
-`tasks.load_theme_colours(db)` returns `{(repo, theme): colour}`.
-
-`tasks.py import` restores the db from `tasks.json` (or the FILE given) and keeps the story ids. It checks the
-whole file first and changes nothing when anything is wrong, such as stories nested deeper than 100 levels. A db
-that has epics needs `--replace`, which deletes all of them and their stories in the same transaction. It reads
-version 1 (the new fields empty, no `theme_colours`) and version 2; a theme with no `theme_colours` entry gets a colour.
-
-Every change also writes the readable backup `tasks.json` (version 2: epics with `repo`, stories with `theme` and
-`status_changed`, and a top-level `theme_colours` list of `{"repo", "theme", "colour"}`) in the tasks folder: `--tasks-dir` (after any
-subcommand), else `$CLAUDERAPTOR_TASKS_DIR`, else the `tasks/` folder of the main checkout (also from a worktree),
-which git ignores. A db with no epics never overwrites a `tasks.json` that holds a backup. The Tasks page reads the
-db with `tasks.load(db)`. A version-1 db is brought up to version 2 in place by the first change (`load()`, `list`
-and `themes` only read it, and give the new fields as empty).
+The task store itself, `scripts/tasks.py` in clauderaptor, is described in the clauderaptor README ("Task store").
+`report.py` loads it from `$CLAUDERAPTOR_DIR/scripts/tasks.py` (`CLAUDERAPTOR_DIR` is the clauderaptor checkout,
+default `~/code/clauderaptor`; an empty value counts as unset) the first time a task page needs it, not from where
+the app's own code sits. When the file is missing or fails to load, the Tasks and Done pages show one "Task store"
+note, `can't load tasks.py at <path>: set CLAUDERAPTOR_DIR to the clauderaptor checkout`, and every other page is
+written as before. Refresh's rebuild inherits `CLAUDERAPTOR_DIR`.
 
 The **Tasks** page (category Work, `tasks.html`) is a board of the top-level stories of every epic, in three wide
 sections. "Overview" has the theme legend (one dot and name per theme of the stories on the board, sorted by theme name;

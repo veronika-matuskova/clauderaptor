@@ -10,6 +10,8 @@ export TZ=UTC PR_QUEUE_DIR="$TMP/state" XDG_STATE_HOME="$TMP/xdg"
 unset REVIEW_DIR STATS_EVENTS_FILE CLAUDERAPTOR_STATS_DIR CLAUDERAPTOR_WINDOWS_USER
 # Never the real ~/.claude: stats.py ingest reads transcripts from $HOME/.claude/projects by default.
 export HOME="$TMP/home"; unset CLAUDE_CONFIG_DIR
+# report.py loads tasks.py (and finds kb/) through this checkout; here the one under test, never ~/code/clauderaptor.
+export CLAUDERAPTOR_DIR="$ROOT"
 # The Tasks page reads these (a made-up folder, no store), never the real tasks/ or ~/.local/state/clauderaptor-tasks.
 export CLAUDERAPTOR_TASKS_DIR="$TMP/tasksfx" CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/tstate"; mkdir -p "$CLAUDERAPTOR_TASKS_DIR"
 export STATS_EDGE="$TMP/no-edge/msedge.exe" STATS_WINDOWS_USERS_DIR="$TMP/users"  # never the real Edge
@@ -54,7 +56,7 @@ f = os.path.join(state + ".src", "tasks.json"); os.makedirs(os.path.dirname(f), 
 json.dump(data, open(f, "w"))
 env = dict(os.environ, CLAUDERAPTOR_TASKS_STATE_DIR=state, CLAUDERAPTOR_TASKS_DIR=tdir)
 r = subprocess.run([sys.argv[4], "import", f], env=env, capture_output=True, text=True)
-sys.exit(r.returncode or 0) if r.returncode else None' "$1" "$2" "$3" "$ROOT/apps/stats/tasks.py"; }
+sys.exit(r.returncode or 0) if r.returncode else None' "$1" "$2" "$3" "$ROOT/scripts/tasks.py"; }
 # The main fixture: store epics beta (three stories) and alpha (none); folders alpha, beta, gamma, .hidden, a file.
 TX="$TMP/tasksfx"; TS="$TMP/tstate"
 mkstore "$TS" "$TX" '{"epics": {"beta": [["1", "Build B", "builds b", "in progress", []], [null, "Idea B", "", "idea", []], ["3", "Done B", "", "done", []]], "alpha": []}}' || echo "mkstore failed"
@@ -1987,11 +1989,20 @@ assert "A10: an empty folder: exit 0" test "$rc" -eq 0
 assert "A10: and all five pages" test "$(find "$KO/empty" -type f | wc -l)" -eq 5
 assert_contains "A10: the one line" "$(text "$KO/empty/kb.html")" "No articles in $EMP yet."
 assert_not_contains "A10: no count, list or pane when empty" "$(cat "$KO/empty/kb.html")" 'id="kb-count"'
-# no git: a copy of the scripts in a folder outside any repo, no option, no env: the folder can't be found
-mkdir -p "$TMP/nogit/o"; cp "$ROOT/apps/stats/"{report.py,kb.py,stats.py,serve.py,tasks.py,icon.png,logo.png,milestones.json} "$TMP/nogit/" 2>/dev/null
-out="$(env -u CLAUDERAPTOR_KB_DIR GIT_CEILING_DIRECTORIES="$TMP" python3 -I -B "$TMP/nogit/report.py" --db "$FX" --out "$TMP/nogit/o/r.html" 2>&1)"; rc=$?
-assert "A10: no git: exit 0" test "$rc" -eq 0
-assert_contains "A10: no git: the one line" "$(text "$TMP/nogit/o/kb.html")" "Can't find the KB folder: give --kb-dir or set CLAUDERAPTOR_KB_DIR."
+# no option, no variables: kb/ of ~/code/clauderaptor under HOME (no git lookup, so also outside any repo)
+mkdir -p "$TMP/h2" "$KO/nohome"
+out="$(env -u CLAUDERAPTOR_KB_DIR -u CLAUDERAPTOR_DIR HOME="$TMP/h2" GIT_CEILING_DIRECTORIES="$TMP" python3 -I -B "$RP" --db "$FX" --out "$KO/nohome/r.html" 2>&1)"; rc=$?
+assert "A7: no variables: exit 0" test "$rc" -eq 0
+assert_contains "A7: the default KB folder is named" "$(text "$KO/nohome/kb.html")" "No KB folder at $TMP/h2/code/clauderaptor/kb: give --kb-dir or set CLAUDERAPTOR_KB_DIR."
+assert_not_contains "A7: the old no-git line is gone" "$(cat "$KO/nohome/kb.html")" "Can't find the KB folder"
+helptxt="$(report --help | tr -s ' \n' '  ')"
+# shellcheck disable=SC2016
+assert_contains "A7: --kb-dir help names \$CLAUDERAPTOR_DIR/kb" "$helptxt" '$CLAUDERAPTOR_DIR/kb'
+# shellcheck disable=SC2088
+assert_contains "A7: --kb-dir help names the default folder" "$helptxt" '~/code/clauderaptor/kb'
+mkdir -p "$TMP/cdk/kb" "$KO/cdk"; printf -- '---\ntitle: From the checkout\ndate: 2026-11-03\nquestion: Where?\ntags: []\n---\nBody.\n' >"$TMP/cdk/kb/x.md"
+out="$(env -u CLAUDERAPTOR_KB_DIR CLAUDERAPTOR_DIR="$TMP/cdk" python3 -I -B "$RP" --db "$FX" --out "$KO/cdk/r.html" 2>&1)"
+assert_contains "A7: CLAUDERAPTOR_DIR/kb is used" "$(text "$KO/cdk/kb.html")" "From the checkout"
 out="$(report --db "$FX" --out "$KO/none/r.html" --kb-dir "$TMP/<b>x&y")"
 assert_contains "A12: the folder in the message is escaped" "$(cat "$KO/none/kb.html")" "No KB folder at $TMP/&lt;b&gt;x&amp;y:"
 EMP2="$TMP/<e>&mpty"; mkdir -p "$EMP2" "$KO/empty2"
@@ -2193,7 +2204,7 @@ f = os.path.join(state + ".src", "tasks.json"); os.makedirs(os.path.dirname(f), 
 json.dump(data, open(f, "w"))
 env = dict(os.environ, CLAUDERAPTOR_TASKS_STATE_DIR=state, CLAUDERAPTOR_TASKS_DIR=tdir)
 r = subprocess.run([sys.argv[4], "import", f], env=env, capture_output=True, text=True)
-if r.returncode: print(r.stdout, r.stderr); sys.exit(r.returncode)' "$1" "$2" "$3" "$ROOT/apps/stats/tasks.py"; }
+if r.returncode: print(r.stdout, r.stderr); sys.exit(r.returncode)' "$1" "$2" "$3" "$ROOT/scripts/tasks.py"; }
 # dtitles <done.html>: the entries' titles, in order, "|"-separated
 dtitles() { python3 -I -B -c 'import re, sys
 print("|".join(re.findall(r"<li class=\"task done-entry[^>]*>.*?<span class=\"task-title\">([^<]*)</span>", open(sys.argv[1]).read())))' "$1"; }
@@ -2588,11 +2599,11 @@ assert_contains "tasks A11: the original text shows as text" "$(text "$BP")" '<b
 assert "tasks A12: the .nc-<colour> rules come after .now-card, so their background wins at equal specificity" test "$(py 'import re
 c = r.CSS
 n = c.index("\n.now-card{")
-print(all(c.index("\n.nc-%s{" % k) > n for k in r.tasks.THEME_COLOURS))')" = True
+print(all(c.index("\n.nc-%s{" % k) > n for k in r.load_tasks().THEME_COLOURS))')" = True
 assert_contains "tasks A12: the legend item lays its dot and label out inline, centred" "$CSSX" '.legend-item{display:inline-flex;align-items:center;'
 assert_contains "tasks A12: the legend dot has a size, a round shape and a grey background" "$CSSX" '.legend-dot{width:10px;height:10px;border-radius:50%;background:var(--muted)}'
 assert "tasks A12: each .nc-<colour> mixes its own --theme-<colour>" test "$(py 'import re
-print(all(re.search(r"\n\.nc-%s\{background:color-mix\(in srgb,var\(--theme-%s\) " % (k, k), r.CSS) for k in r.tasks.THEME_COLOURS))')" = True
+print(all(re.search(r"\n\.nc-%s\{background:color-mix\(in srgb,var\(--theme-%s\) " % (k, k), r.CSS) for k in r.load_tasks().THEME_COLOURS))')" = True
 # A12: card tints keep the contrast of the text
 assert_contains "tasks A12: the eight .nc-<colour> rules have only a background" "$(py 'import re
 print(" ".join(re.findall(r"^\.nc-[a-z]+\{background:color-mix\(in srgb,var\(--theme-[a-z]+\) \d+%,var\(--surface-1\)\)\}$", r.CSS, re.M)).count("nc-"))')" 8
@@ -2609,5 +2620,56 @@ assert_contains "tasks A14: the docstring has the Tasks board line" "$(py 'print
 
 echo "-- no bytecode in the checkout"
 assert "no __pycache__ in scripts/" test -z "$(find "$ROOT/scripts" -name __pycache__)"
+
+echo "-- tasks.py is loaded from the clauderaptor checkout (request 37, part 1)"
+TK="$TMP/tk"; mkdir -p "$TK"
+# mkcd <dir>: a clauderaptor checkout stand-in holding only scripts/tasks.py
+mkcd() { mkdir -p "$1/scripts"; cp "$ROOT/scripts/tasks.py" "$1/scripts/tasks.py"; }
+mkstore "$TK/state" "$TK/tdir" '{"epics": {"zeta": [["1", "Zed story", "", "in progress", []]]}}' || echo "mkstore failed"
+mkcd "$TK/cd"; mkcd "$TK/h/code/clauderaptor"
+mkdir -p "$TK/oa" "$TK/ob" "$TK/oc"
+export CLAUDERAPTOR_TASKS_STATE_DIR="$TK/state" CLAUDERAPTOR_TASKS_DIR="$TK/tdir"
+out="$(CLAUDERAPTOR_DIR="$TK/cd" report --db "$FX" --out "$TK/oa/r.html")"
+assert_contains "A4a: CLAUDERAPTOR_DIR: the store's story shows" "$(text "$TK/oa/tasks.html")" "Zed story"
+out="$(env -u CLAUDERAPTOR_DIR HOME="$TK/h" python3 -I -B "$RP" --db "$FX" --out "$TK/ob/r.html" 2>&1)"
+assert_contains "A4b: unset: ~/code/clauderaptor/scripts/tasks.py" "$(text "$TK/ob/tasks.html")" "Zed story"
+out="$(CLAUDERAPTOR_DIR="" HOME="$TK/h" report --db "$FX" --out "$TK/oc/r.html")"
+assert_contains "A4c: empty counts as unset" "$(text "$TK/oc/tasks.html")" "Zed story"
+assert_not_contains "A4: no note when it loads" "$(text "$TK/oc/tasks.html")" "can't load tasks.py"
+
+mkdir -p "$TK/empty" "$TK/oe"
+out="$(CLAUDERAPTOR_DIR="$TK/empty" report --db "$FX" --out "$TK/oe/r.html")"; rc=$?
+assert "A5: a missing tasks.py: exit 0" test "$rc" -eq 0
+assert "A5: all five pages are written" test "$(find "$TK/oe" -type f | wc -l)" -eq 5
+NOTE="can't load tasks.py at $TK/empty/scripts/tasks.py: set CLAUDERAPTOR_DIR to the clauderaptor checkout"
+assert_contains "A5: the Tasks page says so" "$(sect "$TK/oe/tasks.html" task-store)" "$NOTE"
+assert_contains "A5: the Done page says so" "$(sect "$TK/oe/done.html" task-store)" "$NOTE"
+assert_contains "A5: the other pages are written (KB shows its articles)" "$(text "$TK/oe/kb.html")" "Older one"
+BAD="$TK/<b>&x"; mkdir -p "$BAD" "$TK/oesc"
+out="$(CLAUDERAPTOR_DIR="$BAD" report --db "$FX" --out "$TK/oesc/r.html")"
+assert_contains "A5: the path is escaped" "$(cat "$TK/oesc/tasks.html")" "can't load tasks.py at $TK/&lt;b&gt;&amp;x/scripts/tasks.py: set CLAUDERAPTOR_DIR"
+assert_not_contains "A5: and not raw" "$(cat "$TK/oesc/tasks.html")" "<b>&x"
+
+mkdir -p "$TK/bad/scripts" "$TK/of" "$TK/og"
+printf 'raise RuntimeError("boom")\n' >"$TK/bad/scripts/tasks.py"
+out="$(CLAUDERAPTOR_DIR="$TK/bad" python3 -I -B "$RP" --db "$FX" --out "$TK/of/r.html" 2>"$TK/of/err")"; rc=$?
+assert "A6: a tasks.py that raises: exit 0" test "$rc" -eq 0
+assert "A6: all five pages are written" test "$(find "$TK/of" -type f -name '*.html' | wc -l)" -eq 5
+assert_contains "A6: the note is in the Tasks page" "$(sect "$TK/of/tasks.html" task-store)" "can't load tasks.py at $TK/bad/scripts/tasks.py: set CLAUDERAPTOR_DIR to the clauderaptor checkout"
+assert "A6: no traceback on stderr" test -z "$(grep -c Traceback "$TK/of/err" | grep -v '^0$')"
+printf 'import sys\nsys.exit(3)\n' >"$TK/bad/scripts/tasks.py"
+out="$(CLAUDERAPTOR_DIR="$TK/bad" python3 -I -B "$RP" --db "$FX" --out "$TK/og/r.html" 2>&1)"; rc=$?
+assert "A6: a tasks.py that exits: exit 0" test "$rc" -eq 0
+assert_contains "A6: and the same note" "$(sect "$TK/og/tasks.html" task-store)" "can't load tasks.py at $TK/bad/scripts/tasks.py"
+
+mkdir -p "$TK/oh" "$TK/oi"
+printf 'raise KeyboardInterrupt\n' >"$TK/bad/scripts/tasks.py"
+out="$(CLAUDERAPTOR_DIR="$TK/bad" python3 -I -B "$RP" --db "$FX" --out "$TK/oi/r.html" 2>&1)"; rc=$?
+assert "A6: a Ctrl-C while loading is not swallowed: non-zero exit" test "$rc" -ne 0
+assert_not_contains "A6: and shows no note" "$out$(cat "$TK/oi/tasks.html" 2>/dev/null)" "can't load tasks.py"
+# no -B here: -B would hide a missing sys.dont_write_bytecode
+out="$(CLAUDERAPTOR_DIR="$ROOT" python3 -I "$RP" --db "$FX" --out "$TK/oh/r.html" 2>&1)"
+assert "A9: the run wrote its Tasks page" test -f "$TK/oh/tasks.html"
+assert "A9: loading scripts/tasks.py leaves no bytecode" test -z "$(find "$ROOT/scripts" -name __pycache__)"
 
 finish

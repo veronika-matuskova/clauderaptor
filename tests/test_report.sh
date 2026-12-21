@@ -2438,6 +2438,7 @@ assert "tasks A12: the .nc-<colour> rules come after .now-card, so their backgro
 c = r.CSS
 n = c.index("\n.now-card{")
 print(all(c.index("\n.nc-%s{" % k) > n for k in r.tasks.THEME_COLOURS))')" = True
+assert_contains "tasks A12: the legend item lays its dot and label out inline, centred" "$CSSX" '.legend-item{display:inline-flex;align-items:center;'
 assert_contains "tasks A12: the legend dot has a size, a round shape and a grey background" "$CSSX" '.legend-dot{width:10px;height:10px;border-radius:50%;background:var(--muted)}'
 assert "tasks A12: each .nc-<colour> mixes its own --theme-<colour>" test "$(py 'import re
 print(all(re.search(r"\n\.nc-%s\{background:color-mix\(in srgb,var\(--theme-%s\) " % (k, k), r.CSS) for k in r.tasks.THEME_COLOURS))')" = True

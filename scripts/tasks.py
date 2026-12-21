@@ -29,7 +29,6 @@ the themes of epics with no repo form one group of their own. `themes` lists the
 Each change prints one line. An error prints `tasks: <reason>` on stderr and exits 2.
 """
 import argparse
-import importlib.util
 import json
 import os
 import re
@@ -40,11 +39,7 @@ import tempfile
 import time
 import urllib.parse
 
-sys.dont_write_bytecode = True  # importing stats.py leaves no __pycache__ in the checkout
-_spec = importlib.util.spec_from_file_location("clauderaptor_stats", os.path.join(os.path.dirname(
-    os.path.realpath(__file__)), "stats.py"))
-stats = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(stats)
+sys.dont_write_bytecode = True  # importing this file (report.py does) leaves no __pycache__ in the checkout
 
 STATUSES = ("idea", "in progress", "done", "dropped")
 THEME_COLOURS = ("blue", "teal", "green", "amber", "orange", "red", "pink", "violet")
@@ -85,6 +80,18 @@ def die(msg):
     raise Die(msg)
 
 
+def work_tree_of(path):
+    """The git work tree the path is (or would be) in, or None: the nearest folder up with a .git."""
+    p = os.path.dirname(os.path.realpath(path))
+    while True:
+        if os.path.exists(os.path.join(p, ".git")):
+            return p
+        up = os.path.dirname(p)
+        if up == p:
+            return None
+        p = up
+
+
 def default_db():
     d = os.environ.get("CLAUDERAPTOR_TASKS_STATE_DIR") or os.path.join(
         os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"),
@@ -108,7 +115,7 @@ def find_tasks_dir(option=None):
 
 def open_db(path):
     """The db for a change: made (folder 0700, file 0600) when missing, never inside a git work tree."""
-    tree = stats.work_tree_of(path)
+    tree = work_tree_of(path)
     if tree:
         die("refusing to write %s: it is inside the git work tree %s, and the tasks never go into a repo. "
             "Use a path outside any checkout (CLAUDERAPTOR_TASKS_STATE_DIR)." % (path, tree))

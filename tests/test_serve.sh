@@ -12,6 +12,8 @@ export TZ=UTC PR_QUEUE_DIR="$TMP/state" XDG_STATE_HOME="$TMP/xdg"
 unset REVIEW_DIR STATS_EVENTS_FILE CLAUDERAPTOR_STATS_DIR CLAUDERAPTOR_WINDOWS_USER
 # Never the real ~/.claude: the ingest reads transcripts from --projects, and $HOME is in the temp dir.
 export HOME="$TMP/home"; unset CLAUDE_CONFIG_DIR
+# Refresh's rebuild finds tasks.py (and kb/) through this checkout: the one under test, never ~/code/clauderaptor.
+export CLAUDERAPTOR_DIR="$ROOT"
 # The KB page reads this folder (made-up articles), never the user's private kb/ that git finds through the checkout.
 export CLAUDERAPTOR_KB_DIR="$TMP/kbfx"; mkdir -p "$CLAUDERAPTOR_KB_DIR"
 printf -- '---\ntitle: Served one\ndate: 2026-11-01\nquestion: Is it served?\ntags: [s]\n---\nBody.\n' >"$CLAUDERAPTOR_KB_DIR/served.md"
@@ -161,7 +163,7 @@ assert "tasks A15: one script, with that nonce" test "$(grep -c "<script nonce=\
 assert_contains "tasks A15: it is the Tasks page" "$R" '<title>Tasks · clauderaptor stats</title>'
 assert "tasks A15: /tasks.html without a token: 403" test "$(code "$PORT" GET /tasks.html)" = 403
 assert "tasks A15: /Tasks.html: 404" test "$(code "$PORT" GET "/Tasks.html?t=$TOKEN")" = 404
-python3 -I -B "$ROOT/apps/stats/tasks.py" add-epic delta >/dev/null && python3 -I -B "$ROOT/apps/stats/tasks.py" add delta "Delta going" --status in-progress >/dev/null || echo "tasks.py failed"
+python3 -I -B "$ROOT/scripts/tasks.py" add-epic delta >/dev/null && python3 -I -B "$ROOT/scripts/tasks.py" add delta "Delta going" --status in-progress >/dev/null || echo "tasks.py failed"
 assert_not_contains "tasks A15: before the refresh the new story is not there" "$(body "$PORT" GET "/tasks.html?t=$TOKEN")" 'Delta going'
 echo "-- the Done page (request 36, part 2)"
 R="$(req "$PORT" GET "/done.html?t=$TOKEN")"
@@ -371,6 +373,18 @@ assert_contains "pages A11: Cost per merged branch" "$R" "<h3>Cost per merged br
 assert_contains "pages A11: / is x.html" "$(body "$PORT" GET "/?t=$TOKEN")" '<title>Queue now · clauderaptor stats</title>'
 mv "$TMP/xo/queue-stats.html" "$TMP/xo/moved.html"
 assert "pages A11: and it is that file: gone, 503" test "$(code "$PORT" GET "/queue-stats.html?t=$TOKEN")" = 503
+kill "$PID"; gone "$PID"
+
+echo "-- Refresh's rebuild gets CLAUDERAPTOR_DIR (request 37, part 1)"
+CD8="$TMP/cd8"; mkdir -p "$CD8/scripts" "$CD8/kb" "$TMP/tfx8"; cp "$ROOT/scripts/tasks.py" "$CD8/scripts/"
+printf -- '---\ntitle: From the checkout kb\ndate: 2026-11-05\nquestion: Found?\ntags: []\n---\nBody.\n' >"$CD8/kb/a.md"
+CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/tstate8" CLAUDERAPTOR_TASKS_DIR="$TMP/tfx8" python3 -I -B "$CD8/scripts/tasks.py" add-epic eta >/dev/null \
+  && CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/tstate8" CLAUDERAPTOR_TASKS_DIR="$TMP/tfx8" python3 -I -B "$CD8/scripts/tasks.py" add eta "Eta going" --status in-progress >/dev/null || echo "tasks.py failed"
+SD8="$TMP/xdg8/clauderaptor-stats"; mkdir -p "$SD8"; cp "$DB" "$SD8/"
+CLAUDERAPTOR_DIR="$CD8" CLAUDERAPTOR_KB_DIR="" CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/tstate8" CLAUDERAPTOR_TASKS_DIR="$TMP/tfx8" start_server "$SD8" --idle 120
+assert "A8: a refresh with CLAUDERAPTOR_DIR: 200" test "$(code "$PORT" POST /refresh "X-Raptor-Token: $TOKEN")" = 200
+assert_contains "A8: the Tasks page shows that store's story" "$(body "$PORT" GET "/tasks.html?t=$TOKEN")" '<span class="task-title">Eta going</span>'
+assert_contains "A8: the KB page shows that checkout's article" "$(body "$PORT" GET "/kb.html?t=$TOKEN")" 'data-kb-title="From the checkout kb"'
 kill "$PID"; gone "$PID"
 
 echo "-- idle timeout"

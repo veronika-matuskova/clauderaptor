@@ -7,7 +7,7 @@
 ${XDG_STATE_HOME:-~/.local/state}/clauderaptor-stats/stats.db), --out to report.html next to it. PAGES lists the
 pages: the first, Queue now, goes to --out; every other one to its file next to --out (Queue stats:
 queue-stats.html, Tasks: tasks.html, Done: done.html, KB: kb.html; an --out of such a name is refused, exit 2). The Knowledge / KB page lists the articles
-of kb.py's folder (--kb-dir, else $CLAUDERAPTOR_KB_DIR, else the main checkout's kb/) with a reading pane; with no
+of kb.py's folder (--kb-dir, else $CLAUDERAPTOR_KB_DIR, else $CLAUDERAPTOR_DIR/kb, default ~/code/clauderaptor/kb) with a reading pane; with no
 usable folder it shows one line, never an error. Each page is self-contained (inline CSS and SVG, the
 logo and icon inlined as data: PNGs, no script, no fonts; the only links go to the pages and their sections), so
 opening it makes no network requests. Every page has the same top bar (a breadcrumb "PR queue / <page>", and on the
@@ -96,10 +96,34 @@ _kb_spec = importlib.util.spec_from_file_location("clauderaptor_kb", os.path.joi
     os.path.realpath(__file__)), "kb.py"))
 kb = importlib.util.module_from_spec(_kb_spec)
 _kb_spec.loader.exec_module(kb)
-_tasks_spec = importlib.util.spec_from_file_location("clauderaptor_tasks", os.path.join(os.path.dirname(
-    os.path.realpath(__file__)), "tasks.py"))
-tasks = importlib.util.module_from_spec(_tasks_spec)
-_tasks_spec.loader.exec_module(tasks)
+_tasks = None
+
+
+class TasksUnavailable(Exception):
+    pass
+
+
+def load_tasks():
+    """The tasks.py module of the clauderaptor checkout ($CLAUDERAPTOR_DIR, else ~/code/clauderaptor), loaded the first
+    time a task page needs it. Raises TasksUnavailable (with the note to show) when the file is missing or fails to load."""
+    global _tasks
+    if _tasks is None:
+        path = os.path.join(kb.clauderaptor_dir(), "scripts", "tasks.py")
+        try:
+            spec = importlib.util.spec_from_file_location("clauderaptor_tasks", path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        except BaseException as ex:  # a missing file, or any failure (even SystemExit) while loading
+            if isinstance(ex, KeyboardInterrupt):
+                raise
+            raise TasksUnavailable("can't load tasks.py at %s: set CLAUDERAPTOR_DIR to the clauderaptor checkout"
+                                   % html.escape(path)) from None
+        _tasks = mod
+    return _tasks
+
+
+def tasks_note(err):
+    return [section("Task store", '<p class="empty">%s</p>' % err, "task-store")]
 
 MIN_N = 5  # below this many, a share is "not enough data"
 WEEKS_FOR_TRENDS = 4
@@ -1090,9 +1114,7 @@ def kb_article(a):
 def p_kb(db, dbpath, kb_dir=None):
     folder = kb.find_kb_dir(kb_dir)
     articles = None
-    if folder is None:
-        msg = "Can't find the KB folder: give --kb-dir or set CLAUDERAPTOR_KB_DIR."
-    elif not os.path.isdir(folder):
+    if not os.path.isdir(folder):
         msg = "No KB folder at %s: give --kb-dir or set CLAUDERAPTOR_KB_DIR." % e(folder)
     else:
         try:
@@ -1141,7 +1163,7 @@ def now_card(st, repo, colours, epic=None):
                 % (a, b, "%d/%d parts · all done" % (a, b) if nxt is None else
                    "%d/%d parts · next: %s" % (a, b, " ".join(x for x in (e(nxt.get("number") or ""), e(nxt["title"])) if x))))
     return ('<li class="now-card%s" data-repo="%s"><div class="task-row">%s</div>%s</li>'
-            % (" nc-" + c if c in tasks.THEME_COLOURS else "", e(NO_REPO if repo is None else repo),
+            % (" nc-" + c if c in load_tasks().THEME_COLOURS else "", e(NO_REPO if repo is None else repo),
                board_head(st, repo, colours, epic), prog))
 
 
@@ -1168,7 +1190,7 @@ def theme_legend(board, colours):
             text = "%s · %s" % ("no repo" if repo is None else e(repo), text)
         items.append('<li class="legend-item" data-repo="%s"><span class="legend-dot"%s></span>%s</li>'
                      % (e(NO_REPO if repo is None else repo),
-                        ' style="background:var(--theme-%s)"' % c if c in tasks.THEME_COLOURS else "", text))
+                        ' style="background:var(--theme-%s)"' % c if c in load_tasks().THEME_COLOURS else "", text))
     return '<ul class="theme-legend">%s</ul>' % "".join(items)
 
 
@@ -1176,6 +1198,10 @@ def p_tasks(db, dbpath):
     """The Tasks board: the in-progress top-level stories as cards (Now) and the ideas as lines (Next), by theme.
     Never fails: a missing or unreadable store, or one with no epics, gives only the Task store note."""
     notes, epics, colours = [], [], {}
+    try:
+        tasks = load_tasks()
+    except TasksUnavailable as err:
+        return tasks_note(err)
     store = tasks.default_db()
     if not os.path.exists(store):
         notes.append("no task store yet at %s: start one with tasks.py add-epic &lt;name&gt;, or restore tasks.json "
@@ -1211,7 +1237,7 @@ def theme_label(repo, theme, colours):
     grey with no theme, no entry or a name that isn't a palette colour. No repo reads "no repo", no theme "no theme"."""
     c = colours.get((repo, theme)) if theme is not None else None
     return '<span class="theme-label%s">%s · %s</span>' % (
-        " tc-" + c if c in tasks.THEME_COLOURS else "", "no repo" if repo is None else e(repo),
+        " tc-" + c if c in load_tasks().THEME_COLOURS else "", "no repo" if repo is None else e(repo),
         "no theme" if theme is None else e(theme))
 
 
@@ -1229,7 +1255,7 @@ def repo_filter(epics):
 def local_day(raw):
     """The local date (YYYY-MM-DD) of a UTC timestamp, or None when it doesn't match tasks.DATE_RE, doesn't exist on the
     calendar (2026-02-30), or can't be shown in the local time zone (year 0001, or 9999-12-31 east of UTC)."""
-    if not isinstance(raw, str) or not tasks.DATE_RE.fullmatch(raw):
+    if not isinstance(raw, str) or not load_tasks().DATE_RE.fullmatch(raw):
         return None
     try:
         return datetime.datetime.fromtimestamp(stats.epoch(raw)).strftime("%Y-%m-%d")
@@ -1276,6 +1302,10 @@ def done_entry(st, repo, colours):
 def p_done(db, dbpath):
     """The done and dropped top-level stories of every epic, newest status change first, then the undated ones in stored
     order. Never fails: no store or nothing done shows one line, an unreadable store says why."""
+    try:
+        tasks = load_tasks()
+    except TasksUnavailable as err:
+        return tasks_note(err)
     store, epics, colours = tasks.default_db(), [], {}
     if os.path.exists(store):
         try:
@@ -1642,8 +1672,8 @@ def main(argv):
     ap.add_argument("--db", default=None, help="the stats db (default: %s)" % stats.default_db())
     ap.add_argument("--out", default=None, help="the first page's HTML file (default: report.html next to the "
                     "default db); the other pages go next to it")
-    ap.add_argument("--kb-dir", default=None, help="the KB articles' folder (default: $CLAUDERAPTOR_KB_DIR, else the "
-                    "main checkout's kb/)")
+    ap.add_argument("--kb-dir", default=None, help="the KB articles' folder (default: $CLAUDERAPTOR_KB_DIR, else "
+                    "$CLAUDERAPTOR_DIR/kb, default ~/code/clauderaptor/kb)")
     ap.add_argument("--open", action="store_true", help="then open it in an Edge app window (WSL)")
     ap.add_argument("--windows-user", default=os.environ.get("CLAUDERAPTOR_WINDOWS_USER") or None,
                     help="the Windows user whose Edge profile folder to use, when several have one")

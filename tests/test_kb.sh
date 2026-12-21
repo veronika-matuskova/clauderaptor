@@ -551,12 +551,12 @@ PYEND
 fd() { python3 -I -B "$TMP/drv3.py" "$KB" dir "$1"; }
 eq "A1: the option beats the env" "$(CLAUDERAPTOR_KB_DIR=/env/kb fd /opt/kb)" "/opt/kb"
 eq "A1: the env, with no option" "$(CLAUDERAPTOR_KB_DIR=/env/kb fd "")" "/env/kb"
-eq "A1: with neither, <main checkout>/kb" "$(env -u CLAUDERAPTOR_KB_DIR python3 -I -B "$TMP/drv3.py" "$KB" dir "")" \
-  "$(dirname "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)")/kb"
-mkdir -p "$TMP/nogit"; cp "$KB" "$TMP/nogit/kb.py"
-eq "A1: git fails (no repo): None" "$(env -u CLAUDERAPTOR_KB_DIR GIT_CEILING_DIRECTORIES="$TMP" python3 -I -B "$TMP/drv3.py" "$TMP/nogit/kb.py" dir "")" "None"
-mkdir -p "$TMP/nopath"
-eq "A1: git can't be run (no git on PATH): None, no exception" "$(env -u CLAUDERAPTOR_KB_DIR PATH="$TMP/nopath" "$(command -v python3)" -I -B "$TMP/drv3.py" "$KB" dir "")" "None"
+eq "A7: the env beats CLAUDERAPTOR_DIR" "$(CLAUDERAPTOR_KB_DIR=/env/kb CLAUDERAPTOR_DIR=/cd HOME=/h fd "")" "/env/kb"
+eq "A7: CLAUDERAPTOR_DIR/kb, with no option and no KB env" "$(env -u CLAUDERAPTOR_KB_DIR CLAUDERAPTOR_DIR=/cd HOME=/h python3 -I -B "$TMP/drv3.py" "$KB" dir "")" "/cd/kb"
+eq "A7: ~/code/clauderaptor/kb with no variables" "$(env -u CLAUDERAPTOR_KB_DIR -u CLAUDERAPTOR_DIR HOME=/h python3 -I -B "$TMP/drv3.py" "$KB" dir "")" "/h/code/clauderaptor/kb"
+eq "A7: an empty CLAUDERAPTOR_DIR counts as unset" "$(env -u CLAUDERAPTOR_KB_DIR CLAUDERAPTOR_DIR= HOME=/h python3 -I -B "$TMP/drv3.py" "$KB" dir "")" "/h/code/clauderaptor/kb"
+eq "A7: the option beats everything" "$(CLAUDERAPTOR_KB_DIR=/env/kb CLAUDERAPTOR_DIR=/cd fd /opt/kb)" "/opt/kb"
+eq "A7: no git lookup: a copy outside any repo gives the same path" "$(mkdir -p "$TMP/nogit"; cp "$KB" "$TMP/nogit/kb.py"; env -u CLAUDERAPTOR_KB_DIR -u CLAUDERAPTOR_DIR HOME=/h GIT_CEILING_DIRECTORIES="$TMP" PATH="$TMP/nopath" "$(command -v python3)" -I -B "$TMP/drv3.py" "$TMP/nogit/kb.py" dir "")" "/h/code/clauderaptor/kb"
 eq "A1: it does not check that the folder exists" "$(fd "$TMP/does/not/exist")" "$TMP/does/not/exist"
 ai() { python3 -I -B "$TMP/drv3.py" "$KB" id "$1"; }
 eq "A2: a plain slug" "$(ai newer)" "kb-a-newer"
@@ -572,9 +572,8 @@ for t in find_kb_dir article_id kb-ax- inline_svg kb-figure "image <name> not fo
 echo "-- repo rules (A11)"
 assert "no real article names in tests or apps" test -z "$(grep -rIil "lang""graph" "$ROOT/tests" "$ROOT/apps")"
 
-echo "-- find_kb_dir: an empty env falls back to the main checkout's kb/"
-MAINKB="$(dirname "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)")/kb"
-eq "an empty CLAUDERAPTOR_KB_DIR: <main checkout>/kb" "$(CLAUDERAPTOR_KB_DIR="" python3 -I -B "$TMP/drv.py" "$KB" finddir)" "$MAINKB"
+echo "-- find_kb_dir: an empty env falls back to CLAUDERAPTOR_DIR/kb"
+eq "an empty CLAUDERAPTOR_KB_DIR: CLAUDERAPTOR_DIR/kb" "$(CLAUDERAPTOR_KB_DIR="" CLAUDERAPTOR_DIR=/cd python3 -I -B "$TMP/drv.py" "$KB" finddir)" "/cd/kb"
 eq "a set CLAUDERAPTOR_KB_DIR wins" "$(CLAUDERAPTOR_KB_DIR=/some/dir python3 -I -B "$TMP/drv.py" "$KB" finddir)" "/some/dir"
 
 finish

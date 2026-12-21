@@ -1,9 +1,9 @@
 # shellcheck shell=bash
-# Tests for apps/stats/tasks.py: the task store, its CLI and the tasks.json backup. Every path is in the temp dir.
+# Tests for scripts/tasks.py: the task store, its CLI and the tasks.json backup. Every path is in the temp dir.
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/lib.sh"
 
-TS="$ROOT/apps/stats/tasks.py"
+TS="$ROOT/scripts/tasks.py"
 export HOME="$TMP/home" XDG_STATE_HOME="$TMP/xdg"
 export CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/state" CLAUDERAPTOR_TASKS_DIR="$TMP/tasks"
 mkdir -p "$HOME" "$CLAUDERAPTOR_TASKS_DIR"
@@ -156,7 +156,7 @@ import importlib.util, json
 s = importlib.util.spec_from_file_location('tasks', '$TS'); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 print(m.load('$DB') == json.load(open('$TJ'))['epics'], m.load('$TMP/missing.db'))")" = "True []"
 assert "load of a missing db made nothing" test ! -e "$TMP/missing.db"
-assert "load left no bytecode" test -z "$(find "$ROOT/apps/stats" -name __pycache__)"
+assert "load left no bytecode" test -z "$(find "$ROOT/scripts" "$ROOT/apps/stats" -name __pycache__)"
 
 echo "-- tasks folder (A13)"
 fresh; mkdir -p "$TMP/A" "$TMP/B"
@@ -166,21 +166,45 @@ fresh; CLAUDERAPTOR_TASKS_DIR="$TMP/B" t add-epic x
 assert "env var used" test -f "$TMP/B/tasks.json"
 fresh; t add-epic y --tasks-dir "$TMP/none"; fails "missing folder" "tasks: no tasks folder at $TMP/none"
 assert "nothing written" test ! -e "$TMP/none" -a ! -e "$DB"
-mkdir "$TMP/copy"; cp "$ROOT/apps/stats/tasks.py" "$ROOT/apps/stats/stats.py" "$TMP/copy/"
+mkdir "$TMP/copy"; cp "$TS" "$TMP/copy/"
 OUT="$(env -u CLAUDERAPTOR_TASKS_DIR python3 -I -B "$TMP/copy/tasks.py" add-epic z 2>&1)"; RC=$?
 fails "no git, no option" "tasks: can't find the tasks folder: give --tasks-dir or set CLAUDERAPTOR_TASKS_DIR"
 assert "no db made" test ! -e "$DB"
 
+echo "-- tasks.py alone, with no stats.py next to it (A2)"
+fresh; mkdir -p "$TMP/tdir"
+OUT="$(CLAUDERAPTOR_TASKS_DIR="$TMP/tdir" python3 -I -B "$TMP/copy/tasks.py" add-epic e1 2>&1)"; RC=$?
+assert "alone: add-epic exits 0" test "$RC" -eq 0
+assert "alone: tasks.json written" test -f "$TMP/tdir/tasks.json"
+fresh; git init -q "$TMP/alonerepo"
+OUT="$(CLAUDERAPTOR_TASKS_DIR="$TMP/tdir" CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/alonerepo/state" python3 -I -B "$TMP/copy/tasks.py" add-epic e1 2>&1)"; RC=$?
+assert "alone: a state dir in a work tree exits 2" test "$RC" -eq 2
+assert_contains "alone: the refusal names the work tree" "$OUT" "refusing to write $TMP/alonerepo/state/tasks.db: it is inside the git work tree $TMP/alonerepo"
+assert "alone: nothing written there" test ! -e "$TMP/alonerepo/state"
+
+echo "-- work_tree_of follows links and sees a worktree's .git file (A2)"
+fresh; git init -q "$TMP/lrepo"; ln -s "$TMP/lrepo" "$TMP/lnk"
+OUT="$(CLAUDERAPTOR_TASKS_DIR="$TMP/tdir" CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/lnk/state" python3 -I -B "$TMP/copy/tasks.py" add-epic e1 2>&1)"; RC=$?
+assert "link into a repo: exit 2" test "$RC" -eq 2
+assert_contains "link into a repo: the refusal names the real work tree" "$OUT" "it is inside the git work tree $TMP/lrepo"
+assert "link into a repo: nothing written" test ! -e "$TMP/lrepo/state"
+M2="$TMP/m2"; mkdir -p "$M2"; git init -q "$M2"; git -C "$M2" -c user.name=t -c user.email=t@t commit -q --allow-empty -m i; git -C "$M2" worktree add -q "$TMP/wt2" 2>/dev/null
+assert "the worktree's .git is a file" test -f "$TMP/wt2/.git"
+OUT="$(CLAUDERAPTOR_TASKS_DIR="$TMP/tdir" CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/wt2/state" python3 -I -B "$TMP/copy/tasks.py" add-epic e1 2>&1)"; RC=$?
+assert "inside a worktree: exit 2" test "$RC" -eq 2
+assert_contains "inside a worktree: the refusal names it" "$OUT" "it is inside the git work tree $TMP/wt2"
+assert "inside a worktree: nothing written" test ! -e "$TMP/wt2/state"
+
 echo "-- worktree uses the main checkout's tasks/ (A14)"
-fresh; M="$TMP/main"; mkdir -p "$M/apps/stats" "$M/tasks"
-cp "$ROOT/apps/stats/tasks.py" "$ROOT/apps/stats/stats.py" "$M/apps/stats/"; touch "$M/tasks/.gitkeep"
+fresh; M="$TMP/main"; mkdir -p "$M/scripts" "$M/tasks"
+cp "$TS" "$M/scripts/"; touch "$M/tasks/.gitkeep"
 git init -q "$M"; git -C "$M" add -A; git -C "$M" commit -q -m i; git -C "$M" worktree add -q "$TMP/wt" 2>/dev/null
-OUT="$(env -u CLAUDERAPTOR_TASKS_DIR python3 -I -B "$TMP/wt/apps/stats/tasks.py" add-epic w 2>&1)"; RC=$?
+OUT="$(env -u CLAUDERAPTOR_TASKS_DIR python3 -I -B "$TMP/wt/scripts/tasks.py" add-epic w 2>&1)"; RC=$?
 assert "worktree run ok" test "$RC" -eq 0
 assert "main's tasks.json written" test -f "$M/tasks/tasks.json"
 assert "worktree has none" test ! -e "$TMP/wt/tasks/tasks.json"
 rm "$M/tasks/tasks.json"; rm -rf "$CLAUDERAPTOR_TASKS_STATE_DIR"
-OUT="$(env -u CLAUDERAPTOR_TASKS_DIR python3 -I -B "$M/apps/stats/tasks.py" add-epic w 2>&1)"; RC=$?
+OUT="$(env -u CLAUDERAPTOR_TASKS_DIR python3 -I -B "$M/scripts/tasks.py" add-epic w 2>&1)"; RC=$?
 assert "main's own copy writes the same file" test -f "$M/tasks/tasks.json"
 # tasks itself, not tasks/tasks.json: git refuses a path beyond a link, and tasks may be a link into private/
 assert "the repo's tasks folder (and its tasks.json) is gitignored" git -C "$ROOT" check-ignore -q tasks
@@ -276,7 +300,7 @@ if [ "$(id -u)" -ne 0 ]; then
   fails "state dir under a read-only folder" "tasks: $TMP/ro/s: Permission denied"
   chmod 755 "$TMP/ro"
 fi
-fresh; mkdir "$TMP/nogit"; cp "$ROOT/apps/stats/tasks.py" "$ROOT/apps/stats/stats.py" "$TMP/nogit/"
+fresh; mkdir "$TMP/nogit"; cp "$TS" "$TMP/nogit/"
 OUT="$(env -u CLAUDERAPTOR_TASKS_DIR PATH="$TMP/nobin" /usr/bin/python3 -I -B "$TMP/nogit/tasks.py" add-epic e1 2>&1)"; RC=$?
 fails "git missing" "tasks: git: No such file or directory"
 fresh; t add-epic e1 >/dev/null; t add-epic e2 >/dev/null
@@ -894,11 +918,19 @@ for c in add-epic add status list move import edit edit-epic themes; do assert_c
 assert "tasks.py is executable" test -x "$TS"
 for w in CLAUDERAPTOR_TASKS_STATE_DIR CLAUDERAPTOR_TASKS_DIR -- tasks.json '@<id>' 'tasks.py move' 'tasks.py import' 'tasks.py edit' --replace; do
   [ "$w" = -- ] && w=--tasks-dir
-  assert "README names $w" grep -q -F -e "$w" "$ROOT/apps/stats/README.md"
+  assert "README names $w" grep -q -F -e "$w" "$ROOT/README.md"
 done
 for w in --repo --theme 'tasks.py themes' 'tasks.py edit-epic' status_changed; do
-  assert "README names $w" grep -q -F -e "$w" "$ROOT/apps/stats/README.md"
+  assert "README names $w" grep -q -F -e "$w" "$ROOT/README.md"
 done
+# shellcheck disable=SC2016
+assert "README names the db's default path" grep -q -F '${XDG_STATE_HOME:-~/.local/state}/clauderaptor-tasks/tasks.db' "$ROOT/README.md"
+# shellcheck disable=SC2088
+assert "rules/tasks.md names the new path" grep -q -F '~/code/clauderaptor/scripts/tasks.py' "$ROOT/claude/rules/tasks.md"
+assert "no old path in claude, scripts, README.md or CLAUDE.md" test -z "$(git -C "$ROOT" grep -n 'apps/stats/tasks.py' -- claude scripts README.md CLAUDE.md)"
+assert "apps/stats has no tasks.py" test ! -e "$ROOT/apps/stats/tasks.py" -a -z "$(git -C "$ROOT" ls-files apps/stats | grep '/tasks.py$')"
+assert "apps/stats README names CLAUDERAPTOR_DIR in the KB section" test "$(sed -n '/^## KB/,/^## Queue now/p' "$ROOT/apps/stats/README.md" | grep -c CLAUDERAPTOR_DIR)" -ge 1
+assert "apps/stats README names CLAUDERAPTOR_DIR in the Tasks section" test "$(sed -n '/^## Tasks/,/^## Data/p' "$ROOT/apps/stats/README.md" | grep -c CLAUDERAPTOR_DIR)" -ge 1
 for w in --repo 'tasks.py themes'; do assert "rules/tasks.md names $w" grep -q -F -e "$w" "$ROOT/claude/rules/tasks.md"; done
 assert "Data section names the task db" test "$(sed -n '/^## Data/,$p' "$ROOT/apps/stats/README.md" | grep -c 'clauderaptor-tasks/tasks.db')" -ge 1
 

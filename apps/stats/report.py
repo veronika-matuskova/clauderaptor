@@ -24,6 +24,8 @@ with the theme legend and the repo filter (the served page's script filters its 
 The Done page (p_done) lists the done and dropped top-level stories of the task store, newest status change first,
 each with its description, its parts and its files; the served page's script filters it by status and by its repo (the
 repo choice is kept in sessionStorage, like the collapsed sections), and acts on any `main [data-repo]` element.
+Both pages show each story's @<id> and hold a details panel per story and part (story_panel), shown while its
+#task-<id> is the address: a title opens it, "Close" (or, served, Esc) closes it.
 Like the db the pages stay on this machine: report.py refuses (exit 2) to write them into a git work tree, and
 writes each 0600, atomically.
 The files have a Refresh button that stays hidden: serve.py serves a page with a script (served_page: a CSP
@@ -1017,6 +1019,8 @@ background:color-mix(in srgb,var(--series-2) 12%,var(--surface-1));color:var(--w
 .task-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
 .task-num{font-size:12px;font-variant-numeric:tabular-nums;color:var(--text-secondary)}
 .task-title{font-weight:600;color:var(--text-primary)}
+.task-ref{font-size:12px;font-variant-numeric:tabular-nums;color:var(--text-secondary)}
+a[href^="#task-"]{color:inherit;text-decoration:none}a[href^="#task-"]:hover{text-decoration:underline}
 .task-kids{font-size:12px;color:var(--text-secondary)}
 .theme-label{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:12px;
 font-weight:500;white-space:nowrap;color:var(--text-secondary);background:var(--tint)}
@@ -1030,7 +1034,7 @@ font-weight:500;white-space:nowrap;color:var(--text-secondary);background:var(--
 .tc-violet{color:var(--theme-violet);background:color-mix(in srgb,var(--theme-violet) 14%,var(--surface-1))}
 .board-now,.board-next{list-style:none;margin:0;padding:0}
 .board-now{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:12px}
-.now-card{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--border);border-radius:10px;
+.now-card{position:relative;display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--border);border-radius:10px;
 background:var(--surface-1);box-shadow:var(--shadow);overflow-wrap:anywhere}
 .nc-blue{background:color-mix(in srgb,var(--theme-blue) 14%,var(--surface-1))}
 .nc-teal{background:color-mix(in srgb,var(--theme-teal) 14%,var(--surface-1))}
@@ -1045,8 +1049,17 @@ background:var(--surface-1);box-shadow:var(--shadow);overflow-wrap:anywhere}
 .nc-progress progress{width:100%;height:6px;accent-color:var(--text-secondary)}
 .nc-parts{font-size:12px;color:var(--text-secondary)}
 .board-next{border:1px solid var(--border);border-radius:8px;background:var(--surface-1)}
-.next-item{padding:8px 12px;border-bottom:1px solid var(--grid);overflow-wrap:anywhere}.next-item:last-child{border-bottom:0}
+.next-item{position:relative;padding:8px 12px;border-bottom:1px solid var(--grid);overflow-wrap:anywhere}.next-item:last-child{border-bottom:0}
 .card-epic{font-size:12px;color:var(--text-secondary)}
+/* A card or line opens its story's panel wherever it is clicked: the title's link is stretched over it, and the ref
+   and the parts fold lie above the link. */
+.now-card>.task-row>a::after,.next-item>.task-row>a::after{content:"";position:absolute;inset:0}
+.now-card .task-ref,.next-item .task-ref,.parts{position:relative;z-index:1}
+.parts{align-self:flex-start;width:fit-content;max-width:100%}.parts[open]{align-self:stretch;width:auto}
+section>details details.parts{margin:0}section>details .next-item>details.parts{margin-top:6px}
+section>details details.parts>summary{height:auto;min-height:28px;padding:4px 10px}
+section>details details.parts>summary::before{flex:none}
+.parts>.tasks{margin-top:4px}
 .theme-legend{display:flex;flex-wrap:wrap;gap:6px 16px;list-style:none;margin:0 0 12px;padding:0}
 .legend-item{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary)}
 .legend-dot{width:10px;height:10px;border-radius:50%;background:var(--muted)}
@@ -1063,6 +1076,14 @@ background:var(--surface-1);box-shadow:var(--shadow);font-weight:500;cursor:poin
 .done-dropped{color:var(--text-secondary)}
 .done-dropped>.task-row .task-title{text-decoration:line-through;color:var(--text-secondary)}
 .done-file{font-size:12px;color:var(--text-secondary)}
+/* A story's panel: hidden until its #task-<id> is the address, then over the page's right side. */
+.story-panel{display:none;position:fixed;top:0;right:0;bottom:0;z-index:2;box-sizing:border-box;width:min(480px,100%);
+overflow-y:auto;overscroll-behavior:contain;padding:16px 20px 32px;background:var(--surface-1);
+border-left:1px solid var(--axis);box-shadow:var(--shadow);overflow-wrap:anywhere}
+.story-panel:target{display:block}
+.story-panel>a{float:right;margin:0 0 8px 12px;color:var(--text-secondary)}
+.story-panel>.task-row .task-title{font-size:17px}
+.panel-up{font-size:13px;color:var(--text-secondary)}
 #kb-count{margin:0 0 12px;color:var(--text-secondary)}
 #kb-list{list-style:none;margin:0;padding:0;border:1px solid var(--border);border-radius:8px;background:var(--surface-1)}
 .kb-item{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:9px 12px;border-bottom:1px solid var(--grid);overflow-wrap:anywhere}
@@ -1181,11 +1202,66 @@ def part_progress(story):
 NO_REPO = "(no repo)"  # data-repo and the repo filter's value for an epic with no repo; REPO_RE never allows it
 
 
+def task_ref(st):
+    """A story's @<id>, as tasks.py takes it. Never inside a link, so that dragging over it selects the text."""
+    return '<span class="task-ref">@%d</span>' % st["id"]
+
+
+def story_name(st):
+    """A story's number (if it has one), ref and title; the title links to the story's panel on the same page."""
+    return "".join(('<span class="task-num">%s</span>' % e(st["number"]) if st.get("number") else "", task_ref(st),
+                    '<a href="#task-%d"><span class="task-title">%s</span></a>' % (st["id"], e(st["title"]))))
+
+
+def status_badge(st):
+    return '<span class="badge%s">%s</span>' % (" run" if st["status"] == "in progress" else "", e(st["status"]))
+
+
+def parts_fold(st, label):
+    """A closed <details> labelled with label (HTML), listing the story's direct parts, dropped ones too."""
+    return ('<details class="parts"><summary>%s</summary><ul class="tasks">%s</ul></details>'
+            % (label, "".join(done_part(k, deep=False) for k in st["stories"])))
+
+
+def story_panel(st, repo, colours, parent=None, theme=None):
+    """The details panel of a story, shown only while it is the :target: its number, ref, title, status and
+    "repo · theme" label (theme: its own, or the nearest one above it), the story directly above it (parent), its
+    description, direct parts and files. File names are text, not links."""
+    parts, files, desc = st.get("stories") or [], st.get("files") or [], st.get("description")
+    body = [
+        '<p class="panel-up">Part of %s</p>' % story_name(parent) if parent else "",
+        '<p class="done-desc">%s</p>' % e(desc) if desc else "",
+        '<h3>Parts</h3><ul class="tasks">%s</ul>' % "".join(done_part(k, deep=False) for k in parts) if parts else "",
+        '<h3>Files</h3><ul class="tasks">%s</ul>' % "".join('<li class="done-file">%s</li>' % e(f) for f in files)
+        if files else "",
+        "" if desc or parts or files else '<p class="empty">No description, parts or files.</p>']
+    return ('<article class="story-panel" id="task-%d"><a href="#close">Close</a><div class="task-row">%s%s'
+            '<span class="task-title">%s</span>%s%s</div>%s</article>'
+            % (st["id"], '<span class="task-num">%s</span>' % e(st["number"]) if st.get("number") else "", task_ref(st),
+               e(st["title"]), status_badge(st), theme_label(repo, theme, colours), "".join(body)))
+
+
+def add_panels(secs, stories, colours):
+    """Adds, after the page's last section (so outside every section: a collapsed one doesn't hide them), the panel
+    of every story of stories ([(repo, story)]) and of its parts at any depth."""
+    out = []
+
+    def walk(st, repo, parent, above):
+        theme = above if st.get("theme") is None else st["theme"]
+        out.append(story_panel(st, repo, colours, parent, theme))
+        for k in st.get("stories") or []:
+            walk(k, repo, st, theme)
+
+    for repo, st in stories:
+        walk(st, repo, None, None)
+    last = Section(secs[-1] + "".join(out))
+    last.title, last.sid = secs[-1].title, secs[-1].sid
+    secs[-1] = last
+
+
 def board_head(st, repo, colours, epic):
-    """The label, number and title of a board story, then the epic's name when `epic` is set (several epics)."""
-    return "".join((theme_label(repo, st.get("theme"), colours),
-                    '<span class="task-num">%s</span>' % e(st["number"]) if st.get("number") else "",
-                    '<span class="task-title">%s</span>' % e(st["title"]),
+    """The label, number, ref and title of a board story, then the epic's name when `epic` is set (several epics)."""
+    return "".join((theme_label(repo, st.get("theme"), colours), story_name(st),
                     '<span class="card-epic">%s</span>' % e(epic) if epic is not None else ""))
 
 
@@ -1196,9 +1272,10 @@ def now_card(st, repo, colours, epic=None):
     a, b, nxt = part_progress(st)
     prog = ""
     if b:
-        prog = ('<div class="nc-progress"><progress value="%d" max="%d"></progress><span class="nc-parts">%s</span></div>'
-                % (a, b, "%d/%d parts · all done" % (a, b) if nxt is None else
-                   "%d/%d parts · next: %s" % (a, b, " ".join(x for x in (e(nxt.get("number") or ""), e(nxt["title"])) if x))))
+        label = ("%d/%d parts · all done" % (a, b) if nxt is None else "%d/%d parts · next: %s" % (
+            a, b, " ".join(x for x in (e(nxt.get("number") or ""), task_ref(nxt), e(nxt["title"])) if x)))
+        prog = ('<div class="nc-progress"><progress value="%d" max="%d"></progress>%s</div>'
+                % (a, b, parts_fold(st, '<span class="nc-parts">%s</span>' % label)))
     return ('<li class="now-card%s" data-repo="%s"><div class="task-row">%s</div>%s</li>'
             % (" nc-" + c if c in load_tasks().THEME_COLOURS else "", e(NO_REPO if repo is None else repo),
                board_head(st, repo, colours, epic), prog))
@@ -1207,9 +1284,9 @@ def now_card(st, repo, colours, epic=None):
 def next_item(st, repo, colours, epic=None):
     """The line of an idea (top-level story) of an epic with that repo, with a/b parts when it has parts."""
     a, b, _ = part_progress(st)
-    return ('<li class="next-item" data-repo="%s"><div class="task-row">%s%s</div></li>'
+    return ('<li class="next-item" data-repo="%s"><div class="task-row">%s</div>%s</li>'
             % (e(NO_REPO if repo is None else repo), board_head(st, repo, colours, epic),
-               '<span class="task-kids">%d/%d parts</span>' % (a, b) if b else ""))
+               parts_fold(st, '<span class="task-kids">%d/%d parts</span>' % (a, b)) if b else ""))
 
 
 def theme_legend(board, colours):
@@ -1266,6 +1343,7 @@ def p_tasks(db, dbpath):
                         if now else '<p class="empty">Nothing in progress.</p>', "now", wide=True))
     secs.append(section("Next", '<ul class="board-next">%s</ul>' % "".join(next_item(st, ep.get("repo"), colours, name(ep)) for ep, st in nxt)
                         if nxt else '<p class="empty">No ideas yet.</p>', "next", wide=True))
+    add_panels(secs, [(ep.get("repo"), st) for ep, st in now + nxt], colours)
     return secs
 
 
@@ -1311,22 +1389,18 @@ def shown_date(raw):
     return "" if day is None else '<time datetime="%s">%s</time>' % (e(raw), day)
 
 
-def done_part(st):
-    """A part of a done story, at any depth: number, title and status badge, then its own parts."""
-    kids = st.get("stories") or []
-    row = ('<span class="task-num">%s</span>' % e(st["number"]) if st.get("number") else "",
-           '<span class="task-title">%s</span>' % e(st["title"]),
-           '<span class="badge%s">%s</span>' % (" run" if st["status"] == "in progress" else "", e(st["status"])))
-    return ('<li class="task%s"><div class="task-row">%s</div>%s</li>'
-            % (" done-dropped" if st["status"] == "dropped" else "", "".join(row),
+def done_part(st, deep=True):
+    """A part in a list: number, ref, title and status badge, then (deep: on the Done page) its own parts."""
+    kids = st.get("stories") or [] if deep else []
+    return ('<li class="task%s"><div class="task-row">%s%s</div>%s</li>'
+            % (" done-dropped" if st["status"] == "dropped" else "", story_name(st), status_badge(st),
                '<ul class="tasks">%s</ul>' % "".join(done_part(k) for k in kids) if kids else ""))
 
 
 def done_entry(st, repo, colours):
     """A done or dropped top-level story of an epic with that repo: its row, description, parts and (folded) files."""
     parts, files = st.get("stories") or [], st.get("files") or []
-    row = ('<span class="task-num">%s</span>' % e(st["number"]) if st.get("number") else "",
-           '<span class="task-title">%s</span>' % e(st["title"]), theme_label(repo, st.get("theme"), colours),
+    row = (story_name(st), theme_label(repo, st.get("theme"), colours),
            shown_date(st.get("status_changed")))
     return ('<li class="task done-entry%s" data-status="%s" data-repo="%s"><div class="task-row">%s</div>%s%s%s</li>'
             % (" done-dropped" if st["status"] == "dropped" else "", e(st["status"]), e(NO_REPO if repo is None else repo),
@@ -1364,7 +1438,9 @@ def p_done(db, dbpath):
             '<button type="button" data-show="dropped" aria-pressed="false">Dropped</button></div>%s</div>'
             '<p id="filter-none" hidden>Nothing matches these filters.</p><ul class="tasks">%s</ul>'
             % (repo_filter(epics), "".join(done_entry(st, repo, colours) for repo, st in newest + [x for x in found if not dated(x)])))
-    return [section("Done and dropped", body, "done", wide=True)]
+    secs = [section("Done and dropped", body, "done", wide=True)]
+    add_panels(secs, found, colours)
+    return secs
 
 
 STATS_INTRO = ('<h1>clauderaptor: how the PR queue is doing</h1><p class="sub">A round is one run of a branch through '
@@ -1463,7 +1539,8 @@ def csp_served(nonce):
 # working, unsaved. It also filters the Done page: the status buttons and the repo select (shown here, hidden in the
 # file) set `hidden` on every `main [data-repo]` element that doesn't match (data-status is compared only when the
 # element has one) and show "Nothing matches" when none is left; the repo choice is kept in sessionStorage and
-# restored only when it equals one of the select's option values.
+# restored only when it equals one of the select's option values. On a story's panel (#task-<id>) Esc goes to #close,
+# and after Esc or Close the link that opened the panel from the page (not one inside a panel) gets the focus back.
 SCRIPT = """(function () {
   var T = %s, b = document.getElementById("refresh"), n = document.getElementById("refresh-note");
   var CK = "clauderaptor-stats-collapsed", PK = "clauderaptor-stats-palette", root = document.documentElement;
@@ -1547,6 +1624,17 @@ SCRIPT = """(function () {
     if (rl) rl.hidden = false;
     filter();
   }
+  var opener = null;
+  document.addEventListener("click", function (ev) {
+    var a = ev.target.closest('a[href^="#task-"]');
+    if (a && !a.closest(".story-panel")) opener = a;
+  });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && /^#task-[0-9]/.test(location.hash)) location.hash = "close";
+  });
+  window.addEventListener("hashchange", function () {
+    if (location.hash === "#close" && opener) opener.focus({preventScroll: true});
+  });
   if (!b || !n) return;
   if (/[?&]k=/.test(location.search)) history.replaceState(null, "", "/?t=" + T);
   function post(p) { return fetch(p, {method: "POST", headers: {"X-Raptor-Token": T}, cache: "no-store"}); }

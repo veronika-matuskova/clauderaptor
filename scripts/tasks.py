@@ -22,6 +22,9 @@ A story is written `<epic>/<number>` or `@<id>`; `list` prints both. Statuses: i
 `move` reorders a story among its siblings (same epic and parent). `import` rebuilds the db from a tasks.json
 backup (default: the tasks folder's), keeping the story ids; a db with epics needs --replace.
 
+`add --file` and `edit --add-file` refuse a file that isn't in the epic's folder of the tasks folder; `import` and
+`--remove-file` don't check.
+
 An epic has a repo (or none). A story has a theme (or none; `edit --theme ""` clears it) and the UTC time its status
 last changed. The first time a (repo, theme) pair is used it takes a colour name from THEME_COLOURS, and keeps it;
 the themes of epics with no repo form one group of their own. `themes` lists them.
@@ -283,6 +286,70 @@ def check_file(f):
     check_one_line("file", f)
     if not path or path.startswith("/") or ".." in path.split("/"):
         die("bad file %s: use a relative path without .. and an optional #heading" % f)
+    if not is_utf8(f):
+        die("bad file %s: not valid UTF-8" % os.fsencode(f).decode("utf-8", "backslashreplace"))
+
+
+def is_utf8(text):
+    """False for a str that holds the surrogates of a non-UTF-8 argv or file name."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def stat_inside(root, path):
+    """True when something is at the path, False when nothing is, None when it leads outside root (a real path): then
+    nothing there is looked at. Raises OSError when it can't be looked at."""
+    try:
+        real = os.path.realpath(path)
+        if os.path.commonpath([root, real]) != root:
+            return None
+        os.stat(real)
+    except (FileNotFoundError, NotADirectoryError, ValueError):  # ValueError: a NUL byte in an epic's name
+        return False
+    return True
+
+
+def same_name(root, home, name):
+    """The files called name anywhere in the folder home that check_there accepts, as sorted paths relative to it."""
+    found = []
+    for d, _, files in os.walk(home):  # doesn't follow linked folders
+        if name in files:
+            rel = os.path.relpath(os.path.join(d, name), home)
+            try:
+                if is_utf8(rel) and stat_inside(root, os.path.join(home, rel)):
+                    found.append(rel)
+            except OSError:
+                pass
+    return sorted(found)
+
+
+def check_there(tasks_dir, epic, f):
+    """Dies unless the listed file f (with its optional #heading) is in the epic's folder. What passes here is never
+    missing on the Tasks page. When nothing is there, names the files of that name elsewhere in the epic's folder."""
+    path = f.split("#", 1)[0]
+    root = os.path.realpath(tasks_dir)
+    home = os.path.join(root, epic)
+    try:
+        state = stat_inside(root, os.path.join(home, path))
+    except OSError as e:
+        die("can't look at %s in %s: %s" % (f, epic, e.strerror or e))
+    if state:
+        return
+    if state is None:
+        die("file %s in %s leads outside the tasks folder" % (f, epic))
+    msg = "no file %s in %s" % (f, epic)
+    if not os.path.isdir(home):
+        die("%s: %s has no folder in the tasks folder" % (msg, epic))
+    found = same_name(root, home, os.path.basename(path))
+    if found:
+        shown = [m + f[len(path):] for m in found[:3]]
+        names = " or ".join(x for x in (", ".join(shown[:-1]), shown[-1]) if x)
+        more = " (and %d more)" % (len(found) - 3) if len(found) > 3 else ""
+        msg += "; did you mean %s%s?" % (names, more)
+    die(msg)
 
 
 def check_title(title):
@@ -433,6 +500,8 @@ def cmd_add(args):
         row = conn.execute("SELECT id, repo FROM epics WHERE name = ?", (args.epic,)).fetchone()
         if not row:
             no_epic(conn, args.epic)
+        for f in args.file:
+            check_there(tasks_dir, args.epic, f)
         epic_id, parent = row[0], None
         if args.parent:
             parent = resolve(conn, args.parent)
@@ -754,6 +823,7 @@ def cmd_edit(args):
             for f in args.add_file:
                 if f in files:
                     die("@%d %s already lists %s" % (sid, ref, f))
+                check_there(tasks_dir, epic, f)
                 files.append(f)
             conn.execute("UPDATE stories SET files = ? WHERE id = ?", (json.dumps(files, ensure_ascii=False), sid))
             fields.append("files")

@@ -156,7 +156,7 @@ import importlib.util, json
 s = importlib.util.spec_from_file_location('tasks', '$TS'); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 print(m.load('$DB') == json.load(open('$TJ'))['epics'], m.load('$TMP/missing.db'))")" = "True []"
 assert "load of a missing db made nothing" test ! -e "$TMP/missing.db"
-assert "load left no bytecode" test -z "$(find "$ROOT/scripts" "$ROOT/apps/stats" -name __pycache__)"
+assert "load left no bytecode" test -z "$(find "$ROOT/scripts" -name __pycache__)"
 
 echo "-- tasks folder (A13)"
 fresh; mkdir -p "$TMP/A" "$TMP/B"
@@ -171,7 +171,7 @@ OUT="$(env -u CLAUDERAPTOR_TASKS_DIR python3 -I -B "$TMP/copy/tasks.py" add-epic
 fails "no git, no option" "tasks: can't find the tasks folder: give --tasks-dir or set CLAUDERAPTOR_TASKS_DIR"
 assert "no db made" test ! -e "$DB"
 
-echo "-- tasks.py alone, with no stats.py next to it (A2)"
+echo "-- tasks.py alone, with no other script next to it (A2)"
 fresh; mkdir -p "$TMP/tdir"
 OUT="$(CLAUDERAPTOR_TASKS_DIR="$TMP/tdir" python3 -I -B "$TMP/copy/tasks.py" add-epic e1 2>&1)"; RC=$?
 assert "alone: add-epic exits 0" test "$RC" -eq 0
@@ -928,10 +928,8 @@ assert "README names the db's default path" grep -q -F '${XDG_STATE_HOME:-~/.loc
 # shellcheck disable=SC2088
 assert "rules/tasks.md names the new path" grep -q -F '~/code/clauderaptor/scripts/tasks.py' "$ROOT/claude/rules/tasks.md"
 assert "no old path in claude, scripts, README.md or CLAUDE.md" test -z "$(git -C "$ROOT" grep -n 'apps/stats/tasks.py' -- claude scripts README.md CLAUDE.md)"
-assert "apps/stats has no tasks.py" test ! -e "$ROOT/apps/stats/tasks.py" -a -z "$(git -C "$ROOT" ls-files apps/stats | grep '/tasks.py$')"
-assert "apps/stats README names CLAUDERAPTOR_DIR in the KB section" test "$(sed -n '/^## KB/,/^## Queue now/p' "$ROOT/apps/stats/README.md" | grep -c CLAUDERAPTOR_DIR)" -ge 1
-assert "apps/stats README names CLAUDERAPTOR_DIR in the Tasks section" test "$(sed -n '/^## Tasks/,/^## Data/p' "$ROOT/apps/stats/README.md" | grep -c CLAUDERAPTOR_DIR)" -ge 1
+assert "nothing but this file names apps/stats" test -z "$(git -C "$ROOT" grep -n 'apps/stats' -- . ':!tests/test_tasks.sh')"
+assert "apps/stats is not tracked" test -z "$(git -C "$ROOT" ls-files apps/stats)"
 for w in --repo 'tasks.py themes'; do assert "rules/tasks.md names $w" grep -q -F -e "$w" "$ROOT/claude/rules/tasks.md"; done
-assert "Data section names the task db" test "$(sed -n '/^## Data/,$p' "$ROOT/apps/stats/README.md" | grep -c 'clauderaptor-tasks/tasks.db')" -ge 1
 
 finish

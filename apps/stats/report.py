@@ -289,13 +289,15 @@ def columns(rows, fmt=compact, aria="", whole=True):
     return "".join(out)
 
 
-def table(head, rows, num_cols=()):
-    out = ['<table><thead><tr>%s</tr></thead><tbody>' % "".join("<th>%s</th>" % (h if isinstance(h, Html) else e(h)) for h in head)]
+def table(head, rows, num_cols=(), wide=False):
+    """A table in a box that scrolls sideways when the window is too narrow; wide: its first column (the row names)
+    keeps a readable width and wraps between words only."""
+    out = ['<div class="tbl%s"><table><thead><tr>%s</tr></thead><tbody>' % (" wide" if wide else "", "".join("<th>%s</th>" % (h if isinstance(h, Html) else e(h)) for h in head))]
     for r in rows:
         out.append("<tr>%s</tr>" % "".join(
             '<td%s>%s</td>' % (' class="num"' if i in num_cols else "", c if isinstance(c, Html) else e(c))
             for i, c in enumerate(r)))
-    out.append("</tbody></table>")
+    out.append("</tbody></table></div>")
     return "".join(out) if rows else '<p class="empty">no data yet</p>'
 
 
@@ -556,7 +558,7 @@ def period_table(cols, periods, corner=""):
                 inner = e(text) + (mark(cols[j - 1][i][0], value, better) if j else "")
             row.append(Html('%s<span class="n">%s</span>' % (inner, e(n_text))))
         rows.append(row)
-    return table(head, rows, range(1, len(periods) + 1))
+    return table(head, rows, range(1, len(periods) + 1), wide=True)
 
 
 def s_milestones(db):
@@ -977,6 +979,8 @@ th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--grid);overf
 th{background:var(--tint);color:var(--text-secondary);font-weight:500;border-bottom-color:var(--border)}
 tbody tr:last-child td{border-bottom:0}tbody tr:hover td{background:var(--tint)}
 td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;overflow-wrap:normal}
+.tbl{max-width:100%;overflow-x:auto}.tbl table{margin:0}
+.tbl.wide th:first-child,.tbl.wide td:first-child{min-width:14em;overflow-wrap:normal}
 details{margin:6px 0}summary{cursor:pointer}section>details details{margin:10px 0}
 section>details details>summary{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;height:28px;padding:0 10px;
 border:1px solid var(--border);border-radius:8px;background:var(--surface-1);color:var(--text-secondary);font-size:12px;

@@ -2718,11 +2718,11 @@ assert "panels A9: Done: the done and dropped stories and all their parts" test 
 # A10: everything about a story
 P1="$(panel "$PT" 1)"
 assert "panels A10: number, ref, title, status, label, description, each part and each file" test "$(plain "$P1")" = "Close 1 @1 Full in progress app · Quality Full description, all of it. Parts 1a @2 Part own done @3 Part bare idea @5 Part themed idea @7 Part dropped dropped Files docs/a.md docs/b.md"
-assert_contains "panels A10: the files are plain text" "$P1" '<ul class="tasks"><li class="done-file">docs/a.md</li><li class="done-file">docs/b.md</li></ul>'
+assert_contains "panels A10: the files are links to their views" "$P1" '<ul class="tasks"><li class="done-file"><a href="#task-1-f1">docs/a.md</a></li><li class="done-file"><a href="#task-1-f2">docs/b.md</a></li></ul>'
 assert_contains "panels A14: a part in a panel opens its panel" "$P1" '<span class="task-ref">@2</span><a href="#task-2"><span class="task-title">Part own</span></a>'
 # A11: a part's panel names the story directly above it
-assert_contains "panels A11: a part links to its task" "$(panel "$PT" 3)" '<p class="panel-up">Part of <span class="task-num">1</span><span class="task-ref">@1</span><a href="#task-1"><span class="task-title">Full</span></a></p>'
-assert_contains "panels A11: a nested part to the part above it" "$(panel "$PT" 4)" '<p class="panel-up">Part of <span class="task-ref">@3</span><a href="#task-3"><span class="task-title">Part bare</span></a></p>'
+assert_contains "panels A11: a part links to its task" "$(panel "$PT" 3)" '<p class="panel-up">Part of <span class="task-num">1</span> <span class="task-ref">@1</span> <a href="#task-1"><span class="task-title">Full</span></a></p>'
+assert_contains "panels A11: a nested part to the part above it" "$(panel "$PT" 4)" '<p class="panel-up">Part of <span class="task-ref">@3</span> <a href="#task-3"><span class="task-title">Part bare</span></a></p>'
 assert_not_contains "panels A11: a top-level story has no such line" "$P1" 'Part of'
 # A12: the theme of the nearest story above
 assert_contains "panels A12: a part with its own theme" "$(panel "$PT" 2)" '<span class="theme-label tc-amber">app · Speed</span>'
@@ -2782,7 +2782,7 @@ X1="$(panel "$PX" 1)"
 for want in '<span class="task-num">&lt;n&gt;</span>' '&lt;b&gt;top&lt;/b&gt;' '&lt;d&gt;&amp;' 'docs/&lt;s&gt;.md' '&lt;r&gt; · &lt;i&gt;' '&lt;u&gt;part&lt;/u&gt;'; do
   assert_contains "panels A21: escaped in the panel: $want" "$X1" "$want"
 done
-assert_contains "panels A21: the parent's title and number in the part's panel" "$(panel "$PX" 2)" '<p class="panel-up">Part of <span class="task-num">&lt;n&gt;</span><span class="task-ref">@1</span><a href="#task-1"><span class="task-title">&lt;b&gt;top&lt;/b&gt;</span></a></p>'
+assert_contains "panels A21: the parent's title and number in the part's panel" "$(panel "$PX" 2)" '<p class="panel-up">Part of <span class="task-num">&lt;n&gt;</span> <span class="task-ref">@1</span> <a href="#task-1"><span class="task-title">&lt;b&gt;top&lt;/b&gt;</span></a></p>'
 assert_contains "panels A21: escaped in the fold" "$(fold "$(card "$PX" 1)")" '&lt;u&gt;part&lt;/u&gt;'
 for raw in '<b>top' '<u>' '<d>' '<s>' '<i>' '<r>' '<n>'; do
   assert_not_contains "panels A21: no raw $raw" "$(cat "$PX")" "$raw"
@@ -2796,6 +2796,214 @@ for want in '@<id>' 'details panel' "\`Esc\`" 'No description, parts or files.';
   assert_contains "panels A23: the README names $want" "$README_T" "$want"
 done
 assert_contains "panels A23: the docstring names the panel" "$(py 'print(r.__doc__)')" "details panel per story and part (story_panel)"
+
+echo "-- a task's files in the details panel (request 28g)"
+# view <page.html> <id>-f<n>: that file's view
+view() { python3 -I -B -c 'import re, sys
+print("".join(re.findall(r"<article class=\"story-panel file-panel\" id=\"task-%s\">.*?</article>" % sys.argv[2], open(sys.argv[1]).read(), re.S)))' "$1" "$2"; }
+# ftext <page.html> <id>-f<n>: what the view's file-text block holds
+ftext() { python3 -I -B -c 'import re, sys
+m = re.search(r"<div class=\"file-text\">(.*)</div></article>", sys.argv[1], re.S)
+print(m.group(1) if m else "no file-text block")' "$(view "$1" "$2")"; }
+# vids <page.html>: the views' ids, in page order
+vids() { grep -o '<article class="story-panel file-panel" id="task-[^"]*"' "$1" | sed 's/.*id="task-//; s/"$//' | tr '\n' ' '; }
+why() { printf '<p class="empty">%s</p>' "$1"; }
+# A made-up tasks folder beside a sibling "<folder>-old", with every kind of file
+F="$TMP/ff"; FD="$F/tasks"; mkdir -p "$FD/ep/sub" "$FD/other" "$F/tasks-old" "$FD/ep/adir"
+printf '# Big head\n\n- one item\n\n**bold word**\n\n[web](http://example.com/p)\n\n![the alt](p.svg)\n' >"$FD/ep/a.md"
+printf '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>\n' >"$FD/ep/p.svg"
+printf '<script>alert(1)</script> <b>bee</b>\n' >"$FD/ep/b.html"
+printf '# line\n' >"$FD/ep/c.txt"
+printf 'first words\n\n## second\n\nlast words\n' >"$FD/ep/h.md"
+printf 'other epic words\n' >"$FD/other/x.md"
+ln -s ../other/x.md "$FD/ep/in-link.md"
+printf 'SECRET-UP\n' >"$F/up.md"; printf 'SECRET-ABS\n' >"$F/abs.md"; printf 'SECRET-LINK\n' >"$F/linked.md"
+printf 'SECRET-OLD\n' >"$F/tasks-old/o.md"
+ln -s "$F/linked.md" "$FD/ep/out-link.md"
+mkfifo "$FD/ep/fifo"
+printf 'locked words\n' >"$FD/ep/locked.md"; chmod 000 "$FD/ep/locked.md"
+printf 'bad \xff byte\n' >"$FD/ep/latin.txt"
+printf 'caf\xc3\xa9\n' >"$FD/ep/utf.txt"
+printf '\xef\xbb\xbf# Bom head\r\nnext\r\n' >"$FD/ep/bom.md"
+: >"$FD/ep/empty.md"; printf '\n' >"$FD/ep/nl.md"; printf 'z' >"$FD/ep/one.md"
+printf '\nsecond line\n' >"$FD/ep/lead.txt"
+ln -s loop "$FD/ep/loop"
+# fstore <name> <tasks dir> <json>: bstore, but with the store's tasks folder being <tasks dir>, where the files are
+fstore() { mkstore2 "$TMP/bs-$1" "$TMP/bt-$1" "$3" || echo "mkstore2 failed"; rt "$1" "$TMP/bs-$1" "$2" >/dev/null; FP="$TD/$1/tasks.html"; }
+FJSON='{"epics": [{"name": "ep", "repo": "app", "stories": [
+  [null, "Show", "d", "in progress", [[null, "Part", "", "idea", [[null, "Deep", "", "done", [], null, null, ["c.txt"]]], null, null, ["c.txt"]]]],
+  [null, "Out", "", "in progress", []],
+  [null, "Bad", "", "idea", []],
+  [null, "Old", "", "done", [[null, "Old part", "", "done", [], null, null, ["a.md"]]], null, "2026-11-01T00:00:00Z", ["c.txt", "b.html"]]]}]}'
+mkstore2 "$TMP/bs-ff" "$TMP/bt-ff" "$FJSON" || echo "mkstore2 failed"
+# tasks.py refuses absolute and .. paths; the report must not trust that, so these lists go into the db directly
+# sfiles <db> <story id> <json list>
+sfiles() { sql "$1" "UPDATE stories SET files = '$3' WHERE id = $2"; }
+sfiles "$TMP/bs-ff/tasks.db" 1 '["a.md", "b.html", "c.txt", "h.md#second", "../other/x.md", "in-link.md", "h.md#PR #115"]'
+sfiles "$TMP/bs-ff/tasks.db" 4 '["../../up.md", "'"$F"'/abs.md", "out-link.md", "../../tasks-old/o.md", "gone.md", "../../gone.md", "c.txt/under"]'
+sfiles "$TMP/bs-ff/tasks.db" 5 '["adir", "fifo", "locked.md", "latin.txt", "utf.txt", "empty.md", "nl.md", "one.md", "bom.md", "lead.txt", "loop", "#only"]'
+mkdir -p "$TD/ff"
+out="$(CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/bs-ff" CLAUDERAPTOR_TASKS_DIR="$FD" timeout 20 python3 -I -B "$RP" --db "$FX" --out "$TD/ff/r.html" 2>&1)"; rc=$?
+assert "files A14: a folder and a FIFO among the files: the build ends, exit 0" test "$rc" -eq 0
+FT="$TD/ff/tasks.html"; FDONE="$TD/ff/done.html"
+# ids: Show 1, Part 2, Deep 3, Out 4, Bad 5, Old 6, Old part 7
+FP1="$(panel "$FT" 1)"
+assert_contains "files A1: a file name is a link to its view" "$FP1" '<li class="done-file"><a href="#task-1-f1">a.md</a></li><li class="done-file"><a href="#task-1-f2">b.html</a></li>'
+assert "files A1: and underlined" test "$(decl '.done-file>a' text-decoration)" = underline
+assert "files A1: that rule comes after the one that takes the underline off #task- links" test "$(py 'print(r.CSS.index("\n.done-file>a{") > r.CSS.index("\na[href^=\"#task-\"]{"))')" = True
+V="$(ftext "$FT" 1-f1)"
+for want in '<h2>Big head</h2>' '<li>one item</li>' '<strong>bold word</strong>' '<a href="http://example.com/p">web</a>'; do
+  assert_contains "files A2: .md is rendered: $want" "$V" "$want"
+done
+assert_contains "files A2: an image shows its alt text" "$V" '<span class="kb-image">the alt</span>'
+assert_not_contains "files A2: and the unlisted image file is not read" "$V" '<svg'
+V="$(ftext "$FT" 1-f2)"
+assert "files A3: any other file is escaped text in a pre" test "$V" = "$(printf '<pre class="file-plain">\n&lt;script&gt;alert(1)&lt;/script&gt; &lt;b&gt;bee&lt;/b&gt;\n</pre>')"
+assert_not_contains "files A3: no raw script in the page" "$(cat "$FT")" '<script'
+assert_not_contains "files A3: no raw b in the page" "$(cat "$FT")" '<b>bee'
+assert_contains "files A3: a .txt file's # line stays as typed" "$(ftext "$FT" 1-f3)" '# line'
+assert_contains "files A4: a task's view leads back to its panel, then names the file" "$(view "$FT" 1-f3)" \
+  '<a href="#close">Close</a><p class="panel-up">Back to <span class="task-ref">@1</span> <a href="#task-1"><span class="task-title">Show</span></a></p><h3>c.txt</h3><div class="file-text">'
+assert_contains "files A4: a part's view leads back to the part" "$(view "$FT" 2-f1)" 'Back to <span class="task-ref">@2</span> <a href="#task-2"><span class="task-title">Part</span></a></p>'
+assert_not_contains "files A4: not to the task" "$(view "$FT" 2-f1)" '#task-1"'
+assert "files A5: Tasks: one view per file of the board's stories and their parts, at any depth" test "$(vids "$FT")" = \
+  "1-f1 1-f2 1-f3 1-f4 1-f5 1-f6 1-f7 2-f1 3-f1 4-f1 4-f2 4-f3 4-f4 4-f5 4-f6 4-f7 5-f1 5-f2 5-f3 5-f4 5-f5 5-f6 5-f7 5-f8 5-f9 5-f10 5-f11 5-f12 "
+assert "files A5: Done: likewise" test "$(vids "$FDONE")" = "6-f1 6-f2 7-f1 "
+# links <page.html>: the #task- links, file views too, with no element of that id
+links() { python3 -I -B -c 'import re, sys
+h = open(sys.argv[1]).read()
+ids = set(re.findall(r" id=\"(task-[0-9]+(?:-f[0-9]+)?)\"", h))
+print(" ".join(sorted(set(re.findall(r"href=\"#(task-[^\"]*)\"", h)) - ids)))' "$1"; }
+for f in "$FT" "$FDONE"; do
+  b="$(basename "$f")"
+  assert "files A5: every #task- link has a target ($b)" test -z "$(links "$f")"
+  assert "files A5: ids are unique ($b)" test -z "$(grep -o ' id="[^"]*"' "$f" | sort | uniq -d)"
+  assert "files A7: no view inside a section ($b)" test -z "$(pcheck "$f" section | grep file-panel)"
+  assert "files A7: every view has its Close link ($b)" test "$(for i in $(vids "$f"); do view "$f" "$i" | grep -c '<a href="#close">Close</a>'; done | grep -c '^1$')" -eq "$(vids "$f" | wc -w)"
+  assert "files A7: every view's id starts with task- and a digit ($b)" test "$(grep -o 'class="story-panel file-panel" id="task-[0-9]' "$f" | wc -l)" -eq "$(grep -o 'file-panel" id=' "$f" | wc -l)"
+  for i in $(vids "$f"); do
+    assert_not_contains "files A7: no data-repo in view $i ($b)" "$(view "$f" "$i")" 'data-repo'
+  done
+done
+assert_contains "files A6: the Done page's own list stays text" "$(cat "$FDONE")" '<summary>Files (2)</summary><ul class="tasks"><li class="done-file">c.txt</li><li class="done-file">b.html</li></ul>'
+assert_contains "files A8: the link keeps the name as listed" "$FP1" '<a href="#task-1-f4">h.md#second</a>'
+V="$(ftext "$FT" 1-f4)"
+assert_contains "files A8: the whole file opens: before the heading" "$V" 'first words'
+assert_contains "files A8: the heading" "$V" '<h3>second</h3>'
+assert_contains "files A8: and after it" "$V" 'last words'
+assert_contains "files A8: a heading that holds a # of its own is left off too" "$(ftext "$FT" 1-f7)" 'first words'
+for i in 4-f1 4-f2 4-f3 4-f4; do
+  assert "files A10: $i is outside the folder" test "$(ftext "$FT" "$i")" = "$(why 'Outside the tasks folder.')"
+done
+assert_not_contains "files A10: none of their text is in the page" "$(cat "$FT")" 'SECRET'
+assert_contains "files A11: ../<other epic> stays in the tasks folder" "$(ftext "$FT" 1-f5)" 'other epic words'
+assert_contains "files A11: a symlink to it too" "$(ftext "$FT" 1-f6)" 'other epic words'
+assert "files A12: a missing file" test "$(ftext "$FT" 4-f5)" = "$(why 'File not found.')"
+assert "files A12: missing and outside reads outside" test "$(ftext "$FT" 4-f6)" = "$(why 'Outside the tasks folder.')"
+assert "files A12: a path through a file is not found" test "$(ftext "$FT" 4-f7)" = "$(why 'File not found.')"
+assert "files A14: a folder" test "$(ftext "$FT" 5-f1)" = "$(why 'Not a file.')"
+assert "files A14: a FIFO" test "$(ftext "$FT" 5-f2)" = "$(why 'Not a file.')"
+assert "files A14: a name that is only a #heading is the epic's folder" test "$(ftext "$FT" 5-f12)" = "$(why 'Not a file.')"
+if [ "$(id -u)" -eq 0 ]; then echo "  skip files A13: running as root"; else
+  assert "files A13: an unreadable file says why" test "$(ftext "$FT" 5-f3)" = "$(why "Can't read the file: Permission denied.")"
+fi
+assert "files A13: a symlink loop says why, with no path" test "$(ftext "$FT" 5-f11)" = "$(why "Can't read the file: Too many levels of symbolic links.")"
+assert "files A15: not UTF-8" test "$(ftext "$FT" 5-f4)" = "$(why 'Not UTF-8 text.')"
+assert_contains "files A15: é in UTF-8 shows" "$(ftext "$FT" 5-f5)" 'café'
+assert "files A16: an empty file" test "$(ftext "$FT" 5-f6)" = "$(why 'The file is empty.')"
+assert "files A16: only a newline" test "$(ftext "$FT" 5-f7)" = "$(why 'The file is empty.')"
+assert "files A16: one letter shows" test "$(ftext "$FT" 5-f8)" = '<p>z</p>'
+assert_contains "files A2: a BOM and CRLF don't stop the heading" "$(ftext "$FT" 5-f9)" '<h2>Bom head</h2>'
+assert "files A3: a leading blank line is kept" test "$(ftext "$FT" 5-f10)" = "$(printf '<pre class="file-plain">\n\nsecond line\n</pre>')"
+chmod 600 "$FD/ep/locked.md"
+assert "files A19: a view's pre scrolls" test "$(decl '.file-text pre' overflow-x)" = auto
+assert "files A19: a plain file's pre wraps" test "$(decl '.file-text pre.file-plain' white-space)" = pre-wrap
+assert "files A19: a wide table scrolls inside the block" test "$(decl .file-text overflow-x)" = auto
+assert "files A19: and its short words don't break apart" test "$(decl '.file-text th,.file-text td' overflow-wrap)" = break-word
+
+# A9: tasks/ is a link into private/, found through CLAUDERAPTOR_DIR's git repo with CLAUDERAPTOR_TASKS_DIR unset
+L="$TMP/linked"; mkcl="$L/repo"; mkdir -p "$mkcl/scripts" "$mkcl/private/tasks/ep"
+cp "$ROOT/scripts/tasks.py" "$mkcl/scripts/tasks.py"; ln -s private/tasks "$mkcl/tasks"; git init -q "$mkcl"
+printf 'linked folder words\n' >"$mkcl/private/tasks/ep/n.md"
+mkstore2 "$TMP/bs-ln" "$TMP/bt-ln" '{"epics": [{"name": "ep", "repo": "app", "stories": [[null, "S", "about it", "in progress", [], null, null, ["n.md", "gone.md"]]]}]}' || echo "mkstore2 failed"
+mkdir -p "$TD/ln"
+out="$(env -u CLAUDERAPTOR_TASKS_DIR CLAUDERAPTOR_DIR="$mkcl" CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/bs-ln" python3 -I -B "$RP" --db "$FX" --out "$TD/ln/r.html" 2>&1)"
+assert_contains "files A9: the file's text shows through the link" "$(ftext "$TD/ln/tasks.html" 1-f1)" 'linked folder words'
+
+# A17: no tasks folder
+mkdir -p "$TD/nf"
+out="$(CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/bs-ln" CLAUDERAPTOR_TASKS_DIR="$TMP/no-such-folder" python3 -I -B "$RP" --db "$FX" --out "$TD/nf/r.html" 2>&1)"; rc=$?
+assert "files A17: exit 0" test "$rc" -eq 0
+assert "files A17: all five pages" test "$(find "$TD/nf" -type f -name '*.html' | wc -l)" -eq 5
+for i in 1-f1 1-f2; do
+  assert "files A17: $i says so, with no path" test "$(ftext "$TD/nf/tasks.html" "$i")" = "$(why "Can't find the tasks folder.")"
+done
+assert_contains "files A17: the panel keeps its description" "$(panel "$TD/nf/tasks.html" 1)" '<p class="done-desc">about it</p>'
+
+# A17: a NUL byte in a listed name, and no git to find the folder with: the build still ends
+python3 -I -B -c 'import json, sqlite3, sys
+c = sqlite3.connect(sys.argv[1]); c.execute("UPDATE stories SET files = ?", (json.dumps(["a" + chr(0) + "b", "n.md"]),)); c.commit()' "$TMP/bs-ln/tasks.db"
+mkdir -p "$TD/nul" "$TD/nogit" "$TMP/nogitbin"
+out="$(CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/bs-ln" CLAUDERAPTOR_TASKS_DIR="$mkcl/private/tasks" python3 -I -B "$RP" --db "$FX" --out "$TD/nul/r.html" 2>&1)"; rc=$?
+assert "files A17: a NUL byte in a name: exit 0" test "$rc" -eq 0
+assert "files A17: and that view says not found" test "$(ftext "$TD/nul/tasks.html" 1-f1)" = "$(why 'File not found.')"
+ln -s "$(command -v python3)" "$TMP/nogitbin/python3"
+out="$(env -u CLAUDERAPTOR_TASKS_DIR PATH="$TMP/nogitbin" CLAUDERAPTOR_DIR="$mkcl" CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/bs-ln" "$TMP/nogitbin/python3" -I -B "$RP" --db "$FX" --out "$TD/nogit/r.html" 2>&1)"; rc=$?
+assert "files A17: no git on PATH: exit 0" test "$rc" -eq 0
+assert "files A17: and the view says the folder can't be found" test "$(ftext "$TD/nogit/tasks.html" 1-f2)" = "$(why "Can't find the tasks folder.")"
+
+# A18: a file's text can't break the page or the served version of it
+mkdir -p "$TMP/inj/ep"
+CSPTAG="$(py 'print(r.CSP_META)')"
+printf '</article></body>\n%s\n<a href="x" data-page="tasks">y</a>\n' "$CSPTAG" >"$TMP/inj/ep/i.txt"
+cp "$TMP/inj/ep/i.txt" "$TMP/inj/ep/i.md"
+fstore inj "$TMP/inj" '{"epics": [{"name": "ep", "repo": "app", "stories": [[null, "S", "", "in progress", [], null, null, ["i.txt", "i.md"]]]}]}'
+assert "files A18: one panel and two views, so three articles" test "$(grep -o '<article' "$FP" | wc -l) $(grep -o '</article>' "$FP" | wc -l)" = "3 3"
+assert "files A18: the served page has exactly one script" test "$(served "$FP" | grep -o '<script' | wc -l)" -eq 1
+assert_contains "files A18: and the file's link is still text" "$(served "$FP")" '&lt;a href=&quot;x&quot; data-page=&quot;tasks&quot;&gt;'
+
+# A20: built pages with views load nothing and have no script
+printf 'plain words\n' >"$TMP/inj/ep/p.md"
+fstore nn "$TMP/inj" '{"epics": [{"name": "ep", "repo": "app", "stories": [[null, "S", "", "in progress", [], null, null, ["p.md"]], [null, "D", "", "done", [], null, "2026-11-01T00:00:00Z", ["p.md"]]]}]}'
+assert "files A20: (both pages have a view)" test "$(vids "$FP")$(vids "$TD/nn/done.html")" = "1-f1 2-f1 "
+no_network "$FP" r.html
+no_network "$TD/nn/done.html" r.html
+
+# A21: the docs
+README_T="$(cat "$ROOT/apps/stats/README.md")"
+for want in '<tasks folder>/<epic>/<file>' 'CLAUDERAPTOR_TASKS_DIR' 'so Refresh updates it' "Can't find the tasks folder." \
+  'Outside the tasks folder.' 'File not found.' 'Not a file.' "Can't read the file: <reason>." 'Not UTF-8 text.' 'The file is empty.'; do
+  assert_contains "files A21: the README names $want" "$README_T" "$want"
+done
+assert_not_contains "files A21: and no longer says the names are text" "$README_T" 'text, not links'
+DOC="$(py 'print(r.__doc__)')"
+assert_contains "files A21: the docstring names the file views" "$DOC" "that file's view in the panel's place (file_panel)"
+assert_contains "files A21: and that web links stay links" "$DOC" "A file's web links stay links."
+
+# Two epics that each list an n.md: a view reads it from its own story's epic. Also the text of the two panel lines
+mkdir -p "$TMP/two/one" "$TMP/two/two"
+printf 'words of one\n' >"$TMP/two/one/n.md"; printf 'words of two\n' >"$TMP/two/two/n.md"
+fstore two "$TMP/two" '{"epics": [{"name": "one", "repo": "app", "stories": [
+  ["1", "Sample story one", "", "in progress", [["1a", "Sample part", "", "idea", [[null, "Sample deep", "", "idea"]], null, null, ["n.md"]]], null, null, ["n.md"]],
+  [null, "Sample done one", "", "done", [], null, "2026-11-01T00:00:00Z", ["n.md"]]]},
+ {"name": "two", "repo": "app", "stories": [
+  [null, "Sample story two", "", "in progress", [], null, null, ["n.md"]],
+  ["2", "Sample done two", "", "done", [], null, "2026-11-02T00:00:00Z", ["n.md"]]]}]}'
+# ids: story one 1, its part 2, deep 3, done one 4, story two 5, done two 6
+assert "files: (two epics: the views of both pages)" test "$(vids "$FP")/$(vids "$TD/two/done.html")" = "1-f1 2-f1 5-f1 /4-f1 6-f1 "
+for i in 1-f1 2-f1; do
+  assert "files: Tasks: view $i shows its own epic's n.md" test "$(ftext "$FP" "$i")" = '<p>words of one</p>'
+done
+assert "files: Tasks: the other epic's story shows its own n.md" test "$(ftext "$FP" 5-f1)" = '<p>words of two</p>'
+assert "files: Done: view 4-f1 shows its own epic's n.md" test "$(ftext "$TD/two/done.html" 4-f1)" = '<p>words of one</p>'
+assert "files: Done: the other epic's story shows its own n.md" test "$(ftext "$TD/two/done.html" 6-f1)" = '<p>words of two</p>'
+# uptext <html>: the text of its "Back to" or "Part of" line, as copying it gives it
+uptext() { python3 -I -B -c 'import html, re, sys
+print(html.unescape(re.sub(r"<[^>]*>", "", re.search(r"<p class=\"panel-up\">(.*?)</p>", sys.argv[1]).group(1))))' "$1"; }
+assert "files A4: the Back to line's text, with a number" test "$(uptext "$(view "$FP" 1-f1)")" = 'Back to 1 @1 Sample story one'
+assert "files A4: the Back to line's text, without a number" test "$(uptext "$(view "$FP" 5-f1)")" = 'Back to @5 Sample story two'
+assert "panels A11: the Part of line's text, with a number" test "$(uptext "$(panel "$FP" 2)")" = 'Part of 1 @1 Sample story one'
+assert "panels A11: the Part of line's text, under a numbered part" test "$(uptext "$(panel "$FP" 3)")" = 'Part of 1a @2 Sample part'
 
 echo "-- no bytecode in the checkout"
 assert "no __pycache__ in scripts/" test -z "$(find "$ROOT/scripts" -name __pycache__)"

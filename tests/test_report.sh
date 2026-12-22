@@ -2810,7 +2810,8 @@ vids() { grep -o '<article class="story-panel file-panel" id="task-[^"]*"' "$1" 
 why() { printf '<p class="empty">%s</p>' "$1"; }
 # A made-up tasks folder beside a sibling "<folder>-old", with every kind of file
 F="$TMP/ff"; FD="$F/tasks"; mkdir -p "$FD/ep/sub" "$FD/other" "$F/tasks-old" "$FD/ep/adir"
-printf '# Big head\n\n- one item\n\n**bold word**\n\n[web](http://example.com/p)\n' >"$FD/ep/a.md"
+printf '# Big head\n\n- one item\n\n**bold word**\n\n[web](http://example.com/p)\n\n![the alt](p.svg)\n' >"$FD/ep/a.md"
+printf '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>\n' >"$FD/ep/p.svg"
 printf '<script>alert(1)</script> <b>bee</b>\n' >"$FD/ep/b.html"
 printf '# line\n' >"$FD/ep/c.txt"
 printf 'first words\n\n## second\n\nlast words\n' >"$FD/ep/h.md"
@@ -2854,6 +2855,8 @@ V="$(ftext "$FT" 1-f1)"
 for want in '<h2>Big head</h2>' '<li>one item</li>' '<strong>bold word</strong>' '<a href="http://example.com/p">web</a>'; do
   assert_contains "files A2: .md is rendered: $want" "$V" "$want"
 done
+assert_contains "files A2: an image shows its alt text" "$V" '<span class="kb-image">the alt</span>'
+assert_not_contains "files A2: and the unlisted image file is not read" "$V" '<svg'
 V="$(ftext "$FT" 1-f2)"
 assert "files A3: any other file is escaped text in a pre" test "$V" = "$(printf '<pre class="file-plain">\n&lt;script&gt;alert(1)&lt;/script&gt; &lt;b&gt;bee&lt;/b&gt;\n</pre>')"
 assert_not_contains "files A3: no raw script in the page" "$(cat "$FT")" '<script'
@@ -2935,6 +2938,18 @@ for i in 1-f1 1-f2; do
   assert "files A17: $i says so, with no path" test "$(ftext "$TD/nf/tasks.html" "$i")" = "$(why "Can't find the tasks folder.")"
 done
 assert_contains "files A17: the panel keeps its description" "$(panel "$TD/nf/tasks.html" 1)" '<p class="done-desc">about it</p>'
+
+# A17: a NUL byte in a listed name, and no git to find the folder with: the build still ends
+python3 -I -B -c 'import json, sqlite3, sys
+c = sqlite3.connect(sys.argv[1]); c.execute("UPDATE stories SET files = ?", (json.dumps(["a" + chr(0) + "b", "n.md"]),)); c.commit()' "$TMP/bs-ln/tasks.db"
+mkdir -p "$TD/nul" "$TD/nogit" "$TMP/nogitbin"
+out="$(CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/bs-ln" CLAUDERAPTOR_TASKS_DIR="$mkcl/private/tasks" python3 -I -B "$RP" --db "$FX" --out "$TD/nul/r.html" 2>&1)"; rc=$?
+assert "files A17: a NUL byte in a name: exit 0" test "$rc" -eq 0
+assert "files A17: and that view says not found" test "$(ftext "$TD/nul/tasks.html" 1-f1)" = "$(why 'File not found.')"
+ln -s "$(command -v python3)" "$TMP/nogitbin/python3"
+out="$(env -u CLAUDERAPTOR_TASKS_DIR PATH="$TMP/nogitbin" CLAUDERAPTOR_DIR="$mkcl" CLAUDERAPTOR_TASKS_STATE_DIR="$TMP/bs-ln" "$TMP/nogitbin/python3" -I -B "$RP" --db "$FX" --out "$TD/nogit/r.html" 2>&1)"; rc=$?
+assert "files A17: no git on PATH: exit 0" test "$rc" -eq 0
+assert "files A17: and the view says the folder can't be found" test "$(ftext "$TD/nogit/tasks.html" 1-f2)" = "$(why "Can't find the tasks folder.")"
 
 # A18: a file's text can't break the page or the served version of it
 mkdir -p "$TMP/inj/ep"

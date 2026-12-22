@@ -118,9 +118,8 @@ which git ignores. A db with no epics never overwrites a `tasks.json` that holds
 db with `tasks.load(db)`. A version-1 db is brought up to version 2 in place by the first change (`load()`, `list`
 and `themes` only read it, and give the new fields as empty).
 
-## Apps
-Optional apps that live in `apps/`, each with its own install (`clauderaptor`'s setup doesn't install them):
-- [stats](apps/stats/README.md): how effective the PR queue is (why rounds failed, review cost, tokens), as a local report in its own Edge window. `apps/stats/install.sh` adds the `raptor-stats` command.
+## Stats viewer
+The queue's stats viewer lives in a separate private repo. What it reads from the queue is listed in `scripts/queue/stats-contract.md`.
 
 ## Tests
     tests/run.sh

@@ -1,7 +1,7 @@
 # The queue's data contract with the stats app
 
-`pr-queue.sh`, `review.sh` and `events.sh` write state files. The stats app (`apps/stats/stats.py`, which
-ingests them, and `apps/stats/report.py`) reads them. This page lists what it reads, so that a change to the
+`pr-queue.sh`, `review.sh` and `events.sh` write state files. The stats app (`stats.py`, which
+ingests them, and `report.py`) reads them. The app and its tests are in a separate private repo, not in this one. This page lists what it reads, so that a change to the
 queue's output can be checked against it. Anything not listed here is not read. (`report.py` also reads the
 events file, for the step a running job shows, and `results.log` and the job files, as below.)
 
@@ -11,6 +11,8 @@ events file, for the step a running job shows, and `results.log` and the job fil
   it doesn't know (it stays in `events_raw`) and ignores a field it doesn't read.
 - Renaming, removing or changing the meaning of an event, a field, a file or a message that is read here needs
   the stats app changed first (and its tests), then the queue.
+- No test in this repo runs the stats app. The queue's own tests check what the queue writes, so a change that updates
+  them passes here even when it breaks the app: check the change against this page.
 - `tests/test_events.sh` fails when a queue script emits an event that has no `### ` heading below.
 
 ## Events

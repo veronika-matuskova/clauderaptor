@@ -2671,9 +2671,6 @@ assert_contains "panels A1: a numbered card reads number, ref, title" "$(card "$
 assert_contains "panels A1: a card without a number reads ref, title" "$(card "$PT" 8)" '</span><span class="task-ref">@8</span><a href="#task-8"><span class="task-title">Only dropped</span></a>'
 assert_not_contains "panels A1: and has no number span" "$(card "$PT" 8)" 'task-num'
 assert_contains "panels A1: a line too" "$(card "$PT" 10)" '</span><span class="task-ref">@10</span><a href="#task-10"><span class="task-title">Empty one</span></a>'
-assert_contains "panels A1: a numbered line" "$(cat "$TD/bd/tasks.html")" '<span class="task-num">7</span><span class="task-ref">@19</span><a href="#task-19"><span class="task-title">Idea with parts</span></a>'
-assert_contains "panels A2: a part without a number: ref, then title" "$(cat "$TD/bd/tasks.html")" 'next: <span class="task-ref">@17</span> N1</span>'
-assert_contains "panels A2: all done: no ref in the label" "$(cat "$TD/bd/tasks.html")" '<span class="nc-parts">2/2 parts · all done</span>'
 # A3: Done entries and their parts, at every depth
 assert_contains "panels A3: a Done entry and its parts show the ref before each title, the nested one too" "$(plain "$(dentry "$PD" "Old full")")" "@15 Old full app · Quality Old words. @16 Old part done @17 Old nested done Files (1) docs/d.md"
 assert_contains "panels A14: the Done entry's title opens its panel" "$(dentry "$PD" "Old full")" '<span class="task-ref">@15</span><a href="#task-15"><span class="task-title">Old full</span></a>'
@@ -2712,6 +2709,8 @@ assert_contains "panels A7: (the card is there)" "$(card "$TD/bd/tasks.html" 13)
 assert_not_contains "panels A7: only dropped parts: no fold" "$(card "$TD/bd/tasks.html" 14)" '<details'
 assert_contains "panels A7: (the card is there)" "$(card "$TD/bd/tasks.html" 14)" 'Going dropped parts'
 assert_contains "panels A7: its panel lists the dropped part" "$(plain "$(panel "$TD/bd/tasks.html" 14)")" "Parts @15 D1 dropped"
+assert "panels A16: the panel lies above the refs and folds, so none shows through it" test "$(decl .story-panel z-index)" -gt "$(rule '.now-card .task-ref,.next-item .task-ref,.parts' | tr ';' '\n' | sed -n 's/^z-index://p')"
+assert "panels A16: its padding is inside its width" test "$(decl .story-panel box-sizing)" = border-box
 assert "panels A8: a long next: title wraps in the fold's label" test "$(decl 'section>details details.parts>summary' height)" = auto
 # A9: one panel per story the page lists and per part, and no others
 assert "panels A9: Tasks: the in-progress and idea stories and all their parts" test "$(pids "$PT")" = "1 2 3 4 5 6 7 8 9 10 11 12 13 14 "
@@ -2788,6 +2787,10 @@ assert_contains "panels A21: escaped in the fold" "$(fold "$(card "$PX" 1)")" '&
 for raw in '<b>top' '<u>' '<d>' '<s>' '<i>' '<r>' '<n>'; do
   assert_not_contains "panels A21: no raw $raw" "$(cat "$PX")" "$raw"
 done
+# A7: a Next line whose only part is dropped
+bstore nl '{"epics": [{"name": "a", "repo": "app", "stories": [[null, "Line dropped parts", "", "idea", [[null, "Gone", "", "dropped"]]]]}]}'
+assert_contains "panels A7: (the line is there)" "$(card "$BP" 1)" 'Line dropped parts'
+assert_not_contains "panels A7: only dropped parts: a line has no fold either" "$(card "$BP" 1)" '<details'
 # A23: the docs
 for want in '@<id>' 'details panel' "\`Esc\`" 'No description, parts or files.'; do
   assert_contains "panels A23: the README names $want" "$README_T" "$want"

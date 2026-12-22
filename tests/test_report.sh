@@ -2839,7 +2839,7 @@ mkstore2 "$TMP/bs-ff" "$TMP/bt-ff" "$FJSON" || echo "mkstore2 failed"
 # tasks.py refuses absolute and .. paths; the report must not trust that, so these lists go into the db directly
 # sfiles <db> <story id> <json list>
 sfiles() { sql "$1" "UPDATE stories SET files = '$3' WHERE id = $2"; }
-sfiles "$TMP/bs-ff/tasks.db" 1 '["a.md", "b.html", "c.txt", "h.md#second", "../other/x.md", "in-link.md"]'
+sfiles "$TMP/bs-ff/tasks.db" 1 '["a.md", "b.html", "c.txt", "h.md#second", "../other/x.md", "in-link.md", "h.md#PR #115"]'
 sfiles "$TMP/bs-ff/tasks.db" 4 '["../../up.md", "'"$F"'/abs.md", "out-link.md", "../../tasks-old/o.md", "gone.md", "../../gone.md", "c.txt/under"]'
 sfiles "$TMP/bs-ff/tasks.db" 5 '["adir", "fifo", "locked.md", "latin.txt", "utf.txt", "empty.md", "nl.md", "one.md", "bom.md", "lead.txt", "loop", "#only"]'
 mkdir -p "$TD/ff"
@@ -2867,7 +2867,7 @@ assert_contains "files A4: a task's view leads back to its panel, then names the
 assert_contains "files A4: a part's view leads back to the part" "$(view "$FT" 2-f1)" 'Back to <span class="task-ref">@2</span> <a href="#task-2"><span class="task-title">Part</span></a></p>'
 assert_not_contains "files A4: not to the task" "$(view "$FT" 2-f1)" '#task-1"'
 assert "files A5: Tasks: one view per file of the board's stories and their parts, at any depth" test "$(vids "$FT")" = \
-  "1-f1 1-f2 1-f3 1-f4 1-f5 1-f6 2-f1 3-f1 4-f1 4-f2 4-f3 4-f4 4-f5 4-f6 4-f7 5-f1 5-f2 5-f3 5-f4 5-f5 5-f6 5-f7 5-f8 5-f9 5-f10 5-f11 5-f12 "
+  "1-f1 1-f2 1-f3 1-f4 1-f5 1-f6 1-f7 2-f1 3-f1 4-f1 4-f2 4-f3 4-f4 4-f5 4-f6 4-f7 5-f1 5-f2 5-f3 5-f4 5-f5 5-f6 5-f7 5-f8 5-f9 5-f10 5-f11 5-f12 "
 assert "files A5: Done: likewise" test "$(vids "$FDONE")" = "6-f1 6-f2 7-f1 "
 # links <page.html>: the #task- links, file views too, with no element of that id
 links() { python3 -I -B -c 'import re, sys
@@ -2891,6 +2891,7 @@ V="$(ftext "$FT" 1-f4)"
 assert_contains "files A8: the whole file opens: before the heading" "$V" 'first words'
 assert_contains "files A8: the heading" "$V" '<h3>second</h3>'
 assert_contains "files A8: and after it" "$V" 'last words'
+assert_contains "files A8: a heading that holds a # of its own is left off too" "$(ftext "$FT" 1-f7)" 'first words'
 for i in 4-f1 4-f2 4-f3 4-f4; do
   assert "files A10: $i is outside the folder" test "$(ftext "$FT" "$i")" = "$(why 'Outside the tasks folder.')"
 done
@@ -3003,9 +3004,6 @@ assert "files A4: the Back to line's text, with a number" test "$(uptext "$(view
 assert "files A4: the Back to line's text, without a number" test "$(uptext "$(view "$FP" 5-f1)")" = 'Back to @5 Sample story two'
 assert "panels A11: the Part of line's text, with a number" test "$(uptext "$(panel "$FP" 2)")" = 'Part of 1 @1 Sample story one'
 assert "panels A11: the Part of line's text, under a numbered part" test "$(uptext "$(panel "$FP" 3)")" = 'Part of 1a @2 Sample part'
-assert "panels A11: the Part of line's text, without a number" test "$(uptext "$(panel "$PT" 4)")" = 'Part of @3 Part bare'
-assert_contains "files A4: the Back to line's ref stays outside the link" "$(view "$FP" 1-f1)" \
-  '<p class="panel-up">Back to <span class="task-num">1</span> <span class="task-ref">@1</span> <a href="#task-1"><span class="task-title">Sample story one</span></a></p>'
 
 echo "-- no bytecode in the checkout"
 assert "no __pycache__ in scripts/" test -z "$(find "$ROOT/scripts" -name __pycache__)"

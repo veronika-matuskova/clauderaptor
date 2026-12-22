@@ -130,7 +130,10 @@
 # Output: one line per flag, "<hard|soft> <category> (line <n>): <the claim> — <why>", <n> the line in the
 # input, then "Flags: <h> hard, <s> soft". Exit 0 = no flags, 1 = soft flags only, 2 = a hard flag,
 # 4 = the sniff didn't run (bad arguments, a missing file, not a checkout, an unknown commit, no author or a
-# failed session, a missing threshold, or an error in the sniff itself; the reason on stderr).
+# failed session, a missing threshold, a TERM, INT or HUP, or an error in the sniff itself; the reason on stderr).
+# A TERM, INT or HUP to sniff.sh, also to its pid alone, stops it: a running review.sh --sniff is told to stop
+# (and stops its claude session), is waited for, the temp folder is removed, and it exits 4 with "sniff: stopped
+# by a signal, no result", printing no flags.
 # A sniff doesn't start another one: with SNIFF_IN_SESSION=1 (review.sh --sniff sets it for its session), it
 # exits 4 with "sniff: a sniff doesn't start another sniff" before it checks anything.
 set -uo pipefail
@@ -168,7 +171,7 @@ events="${STATS_EVENTS_FILE:-${PR_QUEUE_DIR:-${XDG_STATE_HOME:-$HOME/.local/stat
 HERE="$(dirname "$(readlink -f "$0")")"
 
 code="$(cat <<'PY'
-import json, os, re, shutil, subprocess, sys, tempfile, traceback
+import json, os, re, shutil, signal, subprocess, sys, tempfile, traceback
 
 # An error in the sniff must never pass for a result: Python exits 1 on an uncaught exception, which is
 # "soft flags only" here. Exit 5 instead, which the shell turns into 4 ("the sniff didn't run").
@@ -191,6 +194,24 @@ def stop(why):
     """The sniff didn't run: the reason on stderr, and exit 6, which the shell turns into 4."""
     print(f"sniff: {why}", file=sys.stderr)
     sys.exit(6)
+
+# TERM, INT or HUP stop the sniff. While its session runs (held), review.sh is told to stop, once (it stops the
+# claude session itself), and is waited for, and the temp folder removed, before the sniff exits. INT is always
+# caught: the shell starts this in the background, where INT is ignored.
+STOPPED = "stopped by a signal, no result"
+stopped, held, child = False, False, None
+
+def on_signal(signum, frame):
+    global stopped
+    first, stopped = not stopped, True
+    if not held:
+        stop(STOPPED)
+    if first and child is not None:
+        child.terminate()
+
+for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    if s == signal.SIGINT or signal.getsignal(s) != signal.SIG_IGN:
+        signal.signal(s, on_signal)
 
 # The input's sidecar (<input without .md>.json, as review.sh writes it), if there is one that is a JSON object.
 # --findings reads none.
@@ -1017,20 +1038,29 @@ NOT_TOO_GOOD_RE = re.compile(r"no\s*(?:$|[.:,;—–]|-\s)", re.I)
 
 def run_session(bundle_text):
     """The session's result text. The bundle goes in a temp folder, removed afterwards."""
+    global held, child
+    held = True   # a signal is only noted until the session has ended and the temp folder is gone
     tmp = tempfile.mkdtemp(prefix="sniff-")
     try:
         bundle = os.path.join(tmp, "bundle.md")
         with open(bundle, "w", encoding="utf-8") as f:
             f.write(bundle_text)
-        r = subprocess.run(["bash", os.path.join(here, "review.sh"), "--sniff", top, sha, bundle],
-                           stdin=subprocess.DEVNULL, capture_output=True)
+        if not stopped:
+            child = subprocess.Popen(["bash", os.path.join(here, "review.sh"), "--sniff", top, sha, bundle],
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            if stopped:   # the signal came while it was starting
+                child.terminate()
+            stdout, stderr = child.communicate()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    if r.returncode != 0:
-        err = [l for l in r.stderr.decode("utf-8", "replace").splitlines() if l.strip()]
-        reason = err[-1].removeprefix("review: ") if err else f"review.sh --sniff exited {r.returncode}"
+    held = False
+    if stopped:
+        stop(STOPPED)
+    if child.returncode != 0:
+        err = [l for l in stderr.decode("utf-8", "replace").splitlines() if l.strip()]
+        reason = err[-1].removeprefix("review: ") if err else f"review.sh --sniff exited {child.returncode}"
         stop(f"the session didn't run: {reason}")
-    return r.stdout.decode("utf-8", "replace")
+    return stdout.decode("utf-8", "replace")
 
 def check_count(result, label, line_re, what):
     """A result ends with "<label>: <n>", n the number of its lines that line_re matches. Without that line
@@ -1121,8 +1151,25 @@ print(f"Flags: {hard} hard, {soft} soft")
 sys.exit(2 if hard else 1 if soft else 0)
 PY
 )"
+# In the background, so that the trap runs when a TERM, INT or HUP comes, not after Python ends: it passes a
+# TERM on to Python, which stops its session. <&0: a background command's stdin would be /dev/null.
+signals=0; pid=""
+trap 'signals=$((signals + 1)); [ -z "$pid" ] || kill "$pid" 2>/dev/null' INT TERM HUP
 python3 -I -c "$code" "$top" "$sha" "$events" "$input" "$brief" "$session" "$author" "$answer" "$HERE" \
-  "${SNIFF_CONFIG:-$HERE/sniff.conf}" "$findings"
-rc=$?
+  "${SNIFF_CONFIG:-$HERE/sniff.conf}" "$findings" <&0 &
+pid=$!
+if [ "$signals" != 0 ]; then kill "$pid" 2>/dev/null; fi   # it came before the pid was known
+# A trapped signal ends a wait early, so wait again. 127: the status was already given by the wait before.
+while :; do
+  seen=$signals; wait "$pid"; r=$?
+  if [ "$r" = 127 ]; then break; fi
+  rc=$r
+  if [ "$seen" = "$signals" ]; then break; fi
+done
 # 6: the sniff didn't run, and it said why on stderr
-case "$rc" in 0|1|2) exit "$rc" ;; 6) exit 4 ;; *) die "the sniff failed (python exit $rc)" ;; esac
+case "$rc" in
+  0|1|2) exit "$rc" ;;
+  6) exit 4 ;;
+  *) if [ "$signals" != 0 ]; then die "stopped by a signal, no result"; fi   # before Python caught it
+     die "the sniff failed (python exit $rc)" ;;
+esac

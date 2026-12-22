@@ -13,6 +13,8 @@ RC=0
 t() { OUT="$(python3 -I -B "$TS" "$@" 2>&1)"; RC=$?; }
 # fresh: a new empty store (db and tasks folder)
 fresh() { rm -rf "$CLAUDERAPTOR_TASKS_STATE_DIR" "$CLAUDERAPTOR_TASKS_DIR"; mkdir -p "$CLAUDERAPTOR_TASKS_DIR"; }
+# mk <epic/file>...: makes the (empty) files in the tasks folder
+mk() { local f; for f; do mkdir -p "$(dirname "$CLAUDERAPTOR_TASKS_DIR/$f")"; : >"$CLAUDERAPTOR_TASKS_DIR/$f"; done; }
 # fails <name> <message>: the last t failed with exit 2 and that message, and tasks.json is as before (BEFORE)
 fails() { assert "$1: exit 2" test "$RC" -eq 2; assert_contains "$1: message" "$OUT" "$2"; }
 jq_py() { python3 -I -B -c "import json,sys; d=json.load(open(sys.argv[1])); $2" "$1"; }
@@ -60,6 +62,7 @@ t add-epic e3
 assert "existing folder: only the plain line" test "$OUT" = "added epic e3"
 
 echo "-- add (A5, A6)"
+mk e1/requests/24.md e1/improvements.md
 t add e1 "Přidat nápad" --number 24 --desc "one line" --status "done" --file requests/24.md --file improvements.md#24
 assert "add line 1" test "$OUT" = "added @1 e1/24: Přidat nápad (done)"
 t add e1 Sub --parent e1/24
@@ -100,6 +103,7 @@ snap
 t add e1 T --file /etc/x; fails "absolute file" "tasks: bad file /etc/x"; same "absolute file"
 t add e1 T --file ../x.md; fails "file with .." "tasks: bad file ../x.md"; same "file with .."
 t add e1 T --file "a/../x.md#h"; fails "file with .. inside" "tasks: bad file"; same "file with .. inside"
+mk e1/a..b.md
 t add e1 T --file a..b.md; assert "a name with .. inside is fine" test "$RC" -eq 0
 snap
 t add e1 ""; fails "empty title" "tasks: the title is empty"; same "empty title"
@@ -307,7 +311,7 @@ fresh; t add-epic e1 >/dev/null; t add-epic e2 >/dev/null
 t add e1 A >/dev/null; t add e1 B >/dev/null; t add e1 C --parent @1 >/dev/null; t add e2 D >/dev/null; t add e1 E --parent @1 >/dev/null
 assert "epic pos 1, 2" test "$(python3 -I -B -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('SELECT name, pos FROM epics ORDER BY id').fetchall())" "$DB")" = "[('e1', 1), ('e2', 2)]"
 assert "story pos per sibling group" test "$(python3 -I -B -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('SELECT title, pos FROM stories ORDER BY id').fetchall())" "$DB")" = "[('A', 1), ('B', 2), ('C', 1), ('D', 1), ('E', 2)]"
-fresh; t add-epic e1 >/dev/null; t add e1 "Přidat" --number 1 --file a.md --file "b.md#h" >/dev/null
+fresh; t add-epic e1 >/dev/null; mk e1/a.md e1/b.md; t add e1 "Přidat" --number 1 --file a.md --file "b.md#h" >/dev/null
 D="$(jq_py "$TJ" 'print(d["epics"][0]["stories"][0]["status_changed"])')"
 printf '%s\n' '{' '  "version": 2,' '  "epics": [' '    {' '      "name": "e1",' '      "repo": null,' '      "stories": [' '        {' '          "id": 1,' '          "number": "1",' '          "title": "Přidat",' '          "description": "",' '          "status": "idea",' '          "theme": null,' "          \"status_changed\": \"$D\"," '          "files": [' '            "a.md",' '            "b.md#h"' '          ],' '          "stories": []' '        }' '      ]' '    }' '  ],' '  "theme_colours": []' '}' > "$TMP/expected.json"
 assert "tasks.json raw text, indent 2" cmp "$TJ" "$TMP/expected.json"
@@ -394,6 +398,7 @@ t list e1; assert "list shows 6" test "$(grep -c ' M[1-6] \[idea\]' <<<"$OUT")" 
 
 echo "-- import: restore into an empty db (A6)"
 fresh; t add-epic e1 >/dev/null; t add-epic e2 >/dev/null
+mk e1/a.md
 t add e1 "Přidat nápad" --number 24 --file "a.md#nadpis" --desc "Popis s háčky" >/dev/null
 t add e1 "Podúkol" --parent e1/24 --number 24a >/dev/null
 t add e1 "Hluboký" --parent @2 --status "done" >/dev/null
@@ -648,6 +653,7 @@ def walk(ss):
         yield s; yield from walk(s['stories'])
 s = [x for e in d['epics'] for x in walk(e['stories']) if x['id'] == $1][0]; print($2)"; }
 fresh; t add-epic e1 >/dev/null; t add-epic e2 >/dev/null
+mk e1/a.md e1/b.md e1/c.md e1/r/25.md e1/z.md
 t add e1 Old --number 24 --file a.md --desc d1 --status in-progress >/dev/null; t add e1 Sub --parent e1/24 >/dev/null
 t add e1 Other --status "done" >/dev/null; t add e1 F --file "b.md#h" --file c.md >/dev/null; t add e2 X >/dev/null
 SHAPE0="$(shape)"
@@ -679,6 +685,7 @@ t edit e1/25 --number "a b"; fails "bad number" "tasks: bad number 'a b': use le
 t edit e1/25 --number 33; fails "number of a sub-story" "tasks: number 33 is already used in epic e1 by @2"; same "edit dup number"
 t edit e1/25 --add-file ../x; fails "add ../x" "tasks: bad file ../x: use a relative path without .. and an optional #heading"; same "add ../x"
 t edit e1/25 --add-file r/25.md; fails "already listed" "tasks: @1 e1/25 already lists r/25.md"; same "already listed"
+mk e1/n.md
 t edit e1/25 --add-file n.md --add-file n.md; fails "added twice" "tasks: @1 e1/25 already lists n.md"; same "added twice"
 t edit e1/25 --remove-file nope.md; fails "not listed" "tasks: @1 e1/25 doesn't list nope.md; its files are: r/25.md, b.md#h"; same "not listed"
 t edit @4 --remove-file x.md; fails "not listed, none" "tasks: @4 e1 doesn't list x.md; its files are: (none)"; same "not listed, none"
@@ -912,6 +919,117 @@ assert "one (r, Same) entry" test "$(jq_py "$TJ" 'print(sum(1 for c in d["theme_
 assert "one new-theme line" test "$(grep -l 'new theme Same' "$TMP"/c?.out | wc -l)" = 1
 assert "8 stories with Same" test "$(jq_py "$TJ" 'print(sum(s["theme"] == "Same" for s in d["epics"][0]["stories"]))')" = 8
 
+echo "-- a listed file must be there (request 28i)"
+# refused <name> <message>: exit 2 with exactly that message, and tasks.json as it was
+refused() { assert "$1: exit 2" test "$RC" -eq 2; assert "$1: message" test "$OUT" = "$2"; same "$1"; }
+E="$CLAUDERAPTOR_TASKS_DIR"
+fresh; t add-epic e1 >/dev/null; t add-epic e2 >/dev/null
+mk e1/a.md e1/b.md; t add e1 T --file a.md >/dev/null; assert "add an existing file" test "$RC:$(story 1 's["files"]')" = "0:['a.md']"
+t edit @1 --add-file b.md; assert "add-file an existing file" test "$RC:$(story 1 's["files"]')" = "0:['a.md', 'b.md']"
+snap
+t add e1 N --file requests/x.md; refused "missing file" "tasks: no file requests/x.md in e1"
+t list e1; assert "missing file: no story added" test "$(grep -c '@' <<<"$OUT")" -eq 1
+t edit @1 --title Changed --remove-file a.md --add-file requests/x.md
+refused "add-file missing" "tasks: no file requests/x.md in e1"
+assert "add-file missing: title and files kept" test "$(story 1 's["title"], s["files"]')" = "T ['a.md', 'b.md']"
+
+fresh; t add-epic e1 >/dev/null; t add-epic e2 >/dev/null; t add e1 T >/dev/null; snap
+mk e1/specs/requests/a.md e2/requests/a.md e2/only.md
+t add e1 T --file requests/a.md; refused "one match" "tasks: no file requests/a.md in e1; did you mean specs/requests/a.md?"
+t edit @1 --add-file requests/a.md; refused "one match, edit" "tasks: no file requests/a.md in e1; did you mean specs/requests/a.md?"
+t add e1 T --file requests/a.md#h; refused "heading kept" "tasks: no file requests/a.md#h in e1; did you mean specs/requests/a.md#h?"
+t add e1 T --file only.md; refused "another epic's file not offered" "tasks: no file only.md in e1"
+mk e1/c/a.md
+t add e1 T --file a.md; refused "two matches" "tasks: no file a.md in e1; did you mean c/a.md or specs/requests/a.md?"
+mk e1/b/a.md
+t add e1 T --file a.md#h; refused "three matches" "tasks: no file a.md#h in e1; did you mean b/a.md#h, c/a.md#h or specs/requests/a.md#h?"
+mk e1/z/a.md
+t add e1 T --file a.md; refused "four matches" "tasks: no file a.md in e1; did you mean b/a.md, c/a.md or specs/requests/a.md (and 1 more)?"
+mk e1/zz/a.md
+t add e1 T --file a.md; refused "five matches" "tasks: no file a.md in e1; did you mean b/a.md, c/a.md or specs/requests/a.md (and 2 more)?"
+t add e1 T --file specs/requests/a.md#h; assert "an existing file with a heading" test "$RC:$(story 2 's["files"]')" = "0:['specs/requests/a.md#h']"
+t add e1 T --file specs; assert "a folder counts as there" test "$RC" -eq 0
+
+echo "-- a listed file: several on one command, order of the checks (request 28i)"
+fresh; t add-epic e1 >/dev/null; mk e1/ok.md e1/ok2.md; t add e1 T --file ok.md >/dev/null; snap
+t add e1 U --file ok.md --file missing.md --file other.md; refused "add: one bad of several" "tasks: no file missing.md in e1"
+t edit @1 --add-file ok2.md --add-file missing.md; refused "edit: one bad of several" "tasks: no file missing.md in e1"
+assert "edit: one bad of several: files kept" test "$(story 1 's["files"]')" = "['ok.md']"
+t add e1 U --file ../missing.md; refused "form error wins" "tasks: bad file ../missing.md: use a relative path without .. and an optional #heading"
+t add nope U --file missing.md; refused "unknown epic wins" "tasks: no epic nope; the epics are: e1"
+rm "$E/e1/ok.md"
+t edit @1 --add-file ok.md; refused "a listed, missing path" "tasks: @1 e1 already lists ok.md"
+t edit @1 --remove-file ok.md --add-file ok.md; refused "a re-add is checked" "tasks: no file ok.md in e1"
+t edit @1 --title T2; assert "edit a story whose file is gone" test "$RC:$(story 1 's["title"], s["files"]')" = "0:T2 ['ok.md']"
+t edit @1 --remove-file ok.md; assert "remove a missing file" test "$RC:$(story 1 's["files"]')" = "0:[]"
+
+echo "-- a listed file: the epic has no folder (request 28i)"
+rm -rf "$E/e1"; snap
+t add e1 U --file a.md; refused "no epic folder" "tasks: no file a.md in e1: e1 has no folder in the tasks folder"
+: >"$E/e1"
+t add e1 U --file a.md; refused "epic folder is a file" "tasks: no file a.md in e1: e1 has no folder in the tasks folder"
+printf '%s\n' '{"version": 1, "epics": [{"name": "a\u0000b", "stories": [{"id": 1, "number": null, "title": "N", "description": "", "status": "idea", "files": [], "stories": []}]}]}' >"$TMP/nul.json"
+fresh; t import "$TMP/nul.json"; snap
+t edit @1 --add-file x.md 2>/dev/null
+assert "NUL in an epic's name: exit 2" test "$RC" -eq 2
+assert_contains "NUL in an epic's name: a reason" "$OUT" "has no folder in the tasks folder"
+assert_not_contains "NUL in an epic's name: no traceback" "$OUT" Traceback
+
+echo "-- a listed file: links (request 28i)"
+fresh; t add-epic e1 >/dev/null; t add e1 T >/dev/null; mk shared/in.md e1/sub/keep.md
+mkdir "$TMP/outside"; : >"$TMP/outside/out.md"; : >"$TMP/outside/o.md"
+ln -s ../shared/in.md "$E/e1/in.md"
+t add e1 U --file in.md; assert "link to a file in the tasks folder" test "$RC" -eq 0
+ln -s "$TMP/outside/out.md" "$E/e1/out.md"
+ln -s "$TMP/outside/nothing.md" "$E/e1/away.md"
+ln -s ../shared/nothing.md "$E/e1/dangling.md"
+ln -s nothing.md "$E/e1/sub/gone.md"
+ln -s "$TMP/outside/o.md" "$E/e1/sub/o.md"
+ln -s ../../shared/in.md "$E/e1/sub/linked.md"
+ln -s ../../shared "$E/e1/sub/folder"
+ln -s loop.md "$E/e1/loop.md"
+ln -s twist.md "$E/e1/sub/twist.md"
+snap
+t add e1 U --file out.md; refused "link leading outside" "tasks: file out.md in e1 leads outside the tasks folder"
+t add e1 U --file away.md; refused "dangling link leading outside" "tasks: file away.md in e1 leads outside the tasks folder"
+t add e1 U --file dangling.md; refused "dangling link" "tasks: no file dangling.md in e1"
+t add e1 U --file gone.md; refused "dangling link not offered" "tasks: no file gone.md in e1"
+t add e1 U --file o.md; refused "outside link not offered" "tasks: no file o.md in e1"
+t add e1 U --file twist.md; refused "a match that can't be looked at is not offered" "tasks: no file twist.md in e1"
+t add e1 U --file linked.md; refused "a link to a file inside is offered" "tasks: no file linked.md in e1; did you mean sub/linked.md?"
+t add e1 U --file x/keep.md; refused "the hint goes by the file name" "tasks: no file x/keep.md in e1; did you mean sub/keep.md?"
+t add e1 U --file x/in.md; refused "linked folders are not searched" "tasks: no file x/in.md in e1; did you mean in.md?"
+t add e1 U --file loop.md; refused "a link loop" "tasks: can't look at loop.md in e1: Too many levels of symbolic links"
+ln -s "$TMP/outside" "$E/e3"; t add-epic e3 >/dev/null; snap
+t add e3 U --file out.md; refused "epic folder leading outside" "tasks: file out.md in e3 leads outside the tasks folder"
+t add e3 U --file none.md; refused "outside epic folder: nothing looked at" "tasks: file none.md in e3 leads outside the tasks folder"
+
+echo "-- a listed file: which tasks folder (request 28i)"
+fresh; mkdir "$TMP/real"; ln -s "$TMP/real" "$TMP/tlink"
+CLAUDERAPTOR_TASKS_DIR="$TMP/tlink" t add-epic e1; mkdir -p "$TMP/real/e1/s"; : >"$TMP/real/e1/a.md"; : >"$TMP/real/e1/s/b.md"
+CLAUDERAPTOR_TASKS_DIR="$TMP/tlink" t add e1 T --file a.md; assert "a tasks folder that is a link" test "$RC" -eq 0
+CLAUDERAPTOR_TASKS_DIR="$TMP/tlink" t add e1 U --file b.md
+assert "linked tasks folder: the hint" test "$RC:$OUT" = "2:tasks: no file b.md in e1; did you mean s/b.md?"
+fresh; mkdir -p "$TMP/other/e1"; : >"$TMP/other/e1/opt.md"; t add-epic e1 >/dev/null; mk e1/env.md
+t add e1 T --file opt.md --tasks-dir "$TMP/other"; assert "a file only in --tasks-dir" test "$RC" -eq 0
+cp "$TMP/other/tasks.json" "$TMP/other.json"
+t add e1 U --file env.md --tasks-dir "$TMP/other"
+assert "a file only in the env folder" test "$RC:$OUT" = "2:tasks: no file env.md in e1"
+assert "a file only in the env folder: nothing written" cmp "$TMP/other/tasks.json" "$TMP/other.json"
+
+echo "-- a listed file: names and folders that can't be read (request 28i)"
+fresh; t add-epic e1 >/dev/null; t add e1 T >/dev/null; mk e1/$'\xff'.md e1/$'\xfe'/b.md e1/locked/a.md; snap
+t add e1 U --file $'\xff'.md; refused "non-UTF-8 name" 'tasks: bad file \xff.md: not valid UTF-8'
+t edit @1 --add-file $'a.md#\xff'; refused "non-UTF-8 heading" 'tasks: bad file a.md#\xff: not valid UTF-8'
+t add e1 U --file b.md; refused "a non-UTF-8 match is not offered" "tasks: no file b.md in e1"
+if [ "$(id -u)" -ne 0 ]; then
+  chmod 000 "$E/e1/locked"
+  t add e1 U --file locked/a.md; refused "can't look at it" "tasks: can't look at locked/a.md in e1: Permission denied"
+  t add e1 U --file c/a.md; refused "an unreadable folder is not searched" "tasks: no file c/a.md in e1"
+  chmod 755 "$E/e1/locked"
+fi
+fresh
+
 echo "-- help and docs (A20)"
 t -h; assert "-h exits 0" test "$RC" -eq 0
 for c in add-epic add status list move import edit edit-epic themes; do assert_contains "-h names $c" "$OUT" "$c"; done
@@ -930,5 +1048,9 @@ assert "rules/tasks.md names the new path" grep -q -F '~/code/clauderaptor/scrip
 assert "nothing but this file names apps/stats" test -z "$(git -C "$ROOT" grep -n 'apps/stats' -- . ':!tests/test_tasks.sh')"
 assert "apps/stats is not tracked" test -z "$(git -C "$ROOT" ls-files apps/stats)"
 for w in --repo 'tasks.py themes'; do assert "rules/tasks.md names $w" grep -q -F -e "$w" "$ROOT/claude/rules/tasks.md"; done
+# shellcheck disable=SC2016
+assert "rules/tasks.md says to write the file first" grep -q -F 'write the file first, then add it to its story' "$ROOT/claude/rules/tasks.md"
+# shellcheck disable=SC2016
+assert "README names the refusal" grep -q -F '`add --file` and `edit --add-file` refuse a file' "$ROOT/README.md"
 
 finish

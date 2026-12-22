@@ -8,7 +8,8 @@ The store is `~/code/clauderaptor/scripts/tasks.py` (below, `tasks.py` means tha
 A ref is `<epic>/<number>` or `@<id>`, as `tasks.py list` prints them. The epic is the request's top-level folder in
 `tasks/`; a file is written relative to the epic folder (`requests/7b-x.md`, not `tasks/...` and not absolute).
 
-- **You write a request file in `tasks/<epic>/…`:** first run `tasks.py list <epic>`.
+- **You write a request file in `tasks/<epic>/…`:** write the file first, then add it to its story with `--file` or
+  `--add-file`: `tasks.py` refuses a file that isn't there. First run `tasks.py list <epic>`.
   - No story for it: `tasks.py add <epic> "<title>" --number <n> --desc "<one line>" --status in-progress --file <path>`.
     Add `--parent <epic>/<m>` when it is a part of request `<m>`. If the epic is missing, run `tasks.py add-epic <folder> --repo <repo>` first (the repo the request's work goes
     into; `tasks.py edit-epic <epic> --repo <repo>` sets it on an epic that has none).

@@ -94,6 +94,9 @@ progress` (or `in-progress`), `done` and `dropped`. A story with sub-stories cou
 `add-epic` also makes the folder `<tasks dir>/<name>/` when it is missing.
 `move` reorders a story among its siblings (same epic and parent). `edit` changes a story's title, description,
 number, theme and files; removes run before adds.
+`add --file` and `edit --add-file` refuse a file that isn't in the epic's folder (or leads outside the tasks folder)
+and change nothing; the message names the files of that name elsewhere in the epic's folder. `import` and
+`--remove-file` don't check.
 
 An epic has a `repo` (letters, digits, `.`, `-` and `_`; set with `--repo` on `add-epic`, or later with
 `tasks.py edit-epic`). A story has a `theme` (free text, one line, stored stripped; `edit --theme ""` clears it) and

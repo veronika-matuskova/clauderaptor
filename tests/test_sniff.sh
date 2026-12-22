@@ -1331,11 +1331,13 @@ none_left() {
   for p in $(cat "$TMP/stop-pids" 2>/dev/null); do ended "$p" || return 1; done
   ! pgrep -f -- "$R" >/dev/null
 }
-# start <env option> <args...>: sniff.sh in the background (sp), with no signal ignored unless the option says so
+# start <env option> <args...>: sniff.sh in the background (sp), with no signal ignored unless the option says so.
+# Its stdin is $stop_in, set here: a redirect on the call wouldn't reach a background command in a function.
+stop_in=/dev/null
 start() {
   local opt="$1"; shift
-  rm -f "$TMP"/stop-{pids,up,ended,go}
-  TMPDIR="$TMP/stopd" PATH="$TMP/kbin:$PATH" env "$opt" bash "$S" "$@" --repo "$R" >"$TMP/stop-out" 2>"$TMP/stop-err" &
+  rm -f "$TMP"/stop-{pids,up,ended,go,early,nopid}
+  TMPDIR="$TMP/stopd" PATH="$TMP/kbin:$PATH" env "$opt" bash "$S" "$@" --repo "$R" <"$stop_in" >"$TMP/stop-out" 2>"$TMP/stop-err" &
   sp=$!
 }
 # stopped <name>: sniff.sh ends by itself, as a stopped sniff. Then kills whatever a failure left behind.
@@ -1347,7 +1349,9 @@ stopped() {
   assert "$1: says it was stopped" test "$(cat "$TMP/stop-err")" = "sniff: stopped by a signal, no result"
   assert "$1: prints nothing, no Flags line" test ! -s "$TMP/stop-out"
   assert "$1: no process left" until_ok 3 none_left
-  assert "$1: no temp folder left" test -z "$(ls -A "$TMP/stopd")"
+  p="$(find "$TMP/stopd" -mindepth 1)"
+  assert "$1: no temp folder left" test -z "$p"
+  [ -z "$p" ] || printf '       left: %s\n' "$p"
   # shellcheck disable=SC2046  # pids
   kill $(cat "$TMP/stop-pids" 2>/dev/null) $(pgrep -f -- "$R") 2>/dev/null
   rm -rf "$TMP/stopd"/*
@@ -1379,18 +1383,21 @@ rm "$TMP/stop-slow"
 catches_term() {
   local c m
   c="$(pgrep -P "$sp" python)" || return 1
+  [ "$(readlink "/proc/$c/fd/0")" = "$TMP/fifo" ] || return 1
   m="$(awk '/^SigCgt:/ { print $2 }' "/proc/$c/status")"
   [ -n "$m" ] && (( 0x$m & 0x4000 ))
 }
 mkfifo "$TMP/fifo"; exec 9<>"$TMP/fifo"
 for s in TERM INT; do
-  start "$dflt" - --session --author reviewer <"$TMP/fifo"
+  stop_in="$TMP/fifo"
+  start "$dflt" - --session --author reviewer
   assert "stop $s before the session: reading stdin" until_ok 20 catches_term
   kill -s "$s" "$sp"
   stopped "stop $s before the session"
   assert "stop $s before the session: claude never called" test ! -e "$TMP/stop-pids"
 done
 exec 9>&-
+stop_in=/dev/null
 # Stopped while python still starts, before it has any handler: a python3 that only sleeps.
 mkdir -p "$TMP/slowpy"; printf '#!/usr/bin/env bash\ntouch "%s"\nexec sleep 30\n' "$TMP/stop-up" > "$TMP/slowpy/python3"
 chmod +x "$TMP/slowpy/python3"
@@ -1398,6 +1405,39 @@ PATH="$TMP/slowpy:$PATH" start "$dflt" "$TMP/in.md"
 assert "stop while python starts: it started" until_ok 20 test -e "$TMP/stop-up"
 kill "$sp"
 stopped "stop while python starts"
+# A signal that comes while review.sh is starting, before python has its process: a python3 that sends itself a
+# TERM right after it started the session.
+mkdir -p "$TMP/earlypy"
+cat > "$TMP/earlypy/python3" <<EOF
+#!/usr/bin/env bash
+if [ "\${2:-}" = -c ]; then
+  code='import os, signal, subprocess
+class Early(subprocess.Popen):
+    def __init__(self, args, *a, **k):
+        super().__init__(args, *a, **k)
+        if "--sniff" in args:
+            open("$TMP/stop-early", "w").close()
+            os.kill(os.getpid(), signal.SIGTERM)
+subprocess.Popen = Early
+'"\$3"
+  set -- "\$1" "\$2" "\$code" "\${@:4}"
+fi
+exec "$(command -v python3)" "\$@"
+EOF
+chmod +x "$TMP/earlypy/python3"
+printf 'Plain.\n' > "$TMP/in.md"
+PATH="$TMP/earlypy:$PATH" start "$dflt" "$TMP/in.md" --session --author reviewer
+stopped "stop while review.sh starts"
+assert "stop while review.sh starts: the signal was sent" test -e "$TMP/stop-early"
+# A signal that comes before the shell knows python's pid: a DEBUG trap (BASH_ENV) sends it just before that.
+cat > "$TMP/early.sh" <<EOF
+if [ "\$0" = "$S" ]; then
+  trap 'if [ "\$BASH_COMMAND" = "pid=\\\$!" ]; then touch "$TMP/stop-nopid"; kill -TERM \$\$; fi' DEBUG
+fi
+EOF
+BASH_ENV="$TMP/early.sh" start "$dflt" "$TMP/in.md" --session --author reviewer
+stopped "stop before the pid is known"
+assert "stop before the pid is known: the signal was sent" test -e "$TMP/stop-nopid"
 # A HUP that the caller ignores (nohup) stays ignored, also by python: the session runs to its end.
 touch "$TMP/stop-answers"
 start --ignore-signal=HUP "$TMP/in.md" --session --author reviewer

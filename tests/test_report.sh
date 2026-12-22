@@ -824,9 +824,16 @@ assert_contains "narrow: the box scrolls sideways and never grows past its card"
 assert_contains "narrow: the first column keeps a min-width and wraps between words only" "$(cat "$MF")" \
   '.tbl.wide th:first-child,.tbl.wide td:first-child{min-width:14em;overflow-wrap:normal}'
 assert_contains "narrow: number cells keep nowrap" "$(cat "$MF")" 'td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;overflow-wrap:normal}'
-assert "narrow: the other tables get the scrolling box too" python3 -I -B -c 'import re, sys
-s = open(sys.argv[1]).read()
-sys.exit(0 if re.search(r"<div class=\"tbl\"><table>", s) else 1)' "$(grep -l '<div class="tbl"><table>' "$TMP"/o/*.html | head -1)"
+assert "narrow: every table of every rendered page is in its own box, closed after the table, and some are plain boxes" python3 -I -B -c 'import glob, re, sys
+tot = plain = 0
+for f in glob.glob(sys.argv[1] + "/*.html"):
+    s = open(f).read()
+    n = s.count("<table>")
+    if not (n == len(re.findall(r"<div class=\"tbl(?: wide)?\"><table>", s)) == s.count("</table></div>") == s.count("</table>")):
+        sys.exit(1)
+    tot += n
+    plain += s.count("<div class=\"tbl\"><table>")
+sys.exit(0 if tot and plain else 1)' "$TMP/o"
 # A9: the definitions come under the last table, short, and before the milestone list
 assert_contains "A6: the definitions: how the periods are cut, then a line per row" "$MT" \
   "Each column is a period between two milestones (a commit on a repo's main, from apps/stats/milestones.json): it runs from the milestone in its heading to the next one, or to now. A branch counts in the period its first round started in, a review in its branch's, or by its own time without a branch; a start at a milestone's time is in the period it opens. Weak tests found per test review (mutation findings): Mutation findings per test review, over the test reviews counted in the period. Mutants the tests missed: Of the mutants the test reviews tried, the share that survived (over the test reviews that report counts; \"no mutants tried\" when they tried none). Test-review findings the judge kept: Of the judge's rulings on test-review findings, the share it confirmed. Code-review findings the judge kept: Of the judge's rulings on code-review findings, the share it confirmed. Branches through on the first try: Of the branches whose first round has finished, the share whose first round merged (or ended ready): a failed first round is not first-pass even when a later round merges. Review cost per 100 changed lines (estimate): An estimate: the cost of the code, test and judge reviews (the queue's and the agents'), by when they finished, per 100 changed lines of the branches merged in the period, by when they ended: total cost over total lines, the lines being the additions and deletions of each branch's squash commit on main. Changed lines are a rough measure of size (tests, docs and lockfiles count too). A branch with no known line count is left out of the lines while its reviews' cost still counts, so the value is then a little high. A dash with fewer than 5 merged branches, no known lines or no review cost. Milestones"

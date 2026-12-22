@@ -28,12 +28,17 @@
 #   It is checked whatever marker words (below) the line has. And a "Not proven: none" line while a criterion (its line and
 #   the lines under it, up to the next criterion or a blank line) names no test, no file:line and no backticked
 #   command.
-# - run that didn't happen: by the commit's full sha, exact match only (an agent's commit isn't mapped to the
-#   queue's merge commit). An e2e claim ("ran the e2e suite", "e2e passed") is hard on an e2e_finished with
-#   rc != 0, or a job_failed with step e2e (not reason moved), at that sha; not flagged on an e2e_finished rc 0
-#   at that sha with no later e2e job_failed in the same job; else soft "no record of the run". A "tests pass"
-#   claim ("all tests pass", "tests/run.sh passes", "CI is green") is hard on a checks_finished result=fail at
-#   that sha, not flagged on result=pass, else soft "no record".
+# - run that didn't happen: an e2e claim ("ran the e2e suite", "e2e passed") or a "tests pass" claim ("all tests
+#   pass", "tests/run.sh passes", "CI is green"), checked at the commit its line names: the first hex token of 7 to
+#   40 characters that is a commit in the repo (its sha or a short form of it), or a full 40-character sha the
+#   events file has; with none, at the sniffed commit. Events match by the full sha only (the queue's merge commit
+#   isn't mapped to the tested one). The latest result at that commit counts, in the events file's order: a later
+#   pass clears a failure, a later failure overrides a pass. Hard on a failure, not flagged on a pass, else soft
+#   "no record"; the flag names the commit. For e2e, a failure is an e2e_finished with rc != 0 or a job_failed
+#   with step e2e (not reason moved), a pass an e2e_finished with rc 0, or a merged event if the commit's tree has
+#   scripts/e2e-gate.mjs (without it the queue runs no e2e). For "tests pass", they are a checks_finished
+#   result=fail and result=pass; a merged event is a pass too, unless the last checks_finished at the commit is
+#   none or timeout.
 # - weasel words (soft): "should work", "probably", "seems to", "robust" or "comprehensive" in a line that
 #   claims something is done, fixed, passing or proven.
 # - too good to be true (soft), for a review: the input is a review file <branch>-<sha>-<low|medium|high|
@@ -456,8 +461,9 @@ def claim_of(line):
     s = line.strip()
     return s if len(s) <= 120 else s[:117] + "..."
 
-# Run records at the commit, from the queue's events file (one JSON object per line). --findings reads none.
-records = []
+# Run records from the queue's events file (one JSON object per line), by their commit's sha, each commit's in
+# the file's order. --findings reads none.
+records = {}
 if not findings:
     try:
         with open(events_file, encoding="utf-8", errors="replace") as f:
@@ -466,29 +472,53 @@ if not findings:
                     ev = json.loads(raw)
                 except ValueError:
                     continue
-                if isinstance(ev, dict) and ev.get("sha") == sha:
-                    records.append(ev)
+                if isinstance(ev, dict) and isinstance(ev.get("sha"), str):
+                    records.setdefault(ev["sha"], []).append(ev)
     except OSError:
         pass
 
-def e2e_state():
-    for ev in records:
-        if ev.get("event") == "e2e_finished" and ev.get("rc") != 0:
-            return "fail", f"e2e_finished rc {ev.get('rc')} at {short}"
-        if ev.get("event") == "job_failed" and ev.get("step") == "e2e" and ev.get("reason") != "moved":
-            return "fail", f"job_failed e2e/{ev.get('reason')} at {short}"
-    for ev in records:
-        if ev.get("event") == "e2e_finished" and ev.get("rc") == 0:
-            return "pass", ""
-    return "none", f"no record of the run at {short} in the queue's events"
+HEX_RE = re.compile(r"\b[0-9a-f]{7,40}\b")
 
-def checks_state():
-    results = [ev.get("result") for ev in records if ev.get("event") == "checks_finished"]
-    if "fail" in results:
-        return "fail", f"checks_finished result=fail at {short}"
-    if "pass" in results:
-        return "pass", ""
-    return "none", f"no record of the checks at {short} in the queue's events"
+def claim_commit(line):
+    """The commit a claim's line names: its first hex token that is a commit's sha or a short form of it (not a
+    branch of that name), or a full sha the events file has. Without one, the sniffed commit."""
+    for tok in HEX_RE.findall(line):
+        r = git("rev-parse", "-q", "--verify", f"{tok}^{{commit}}")
+        full = r.stdout.decode().strip()
+        if r.returncode == 0 and full.startswith(tok):
+            return full
+        if len(tok) == 40 and tok in records:
+            return tok
+    return sha
+
+def e2e_state(commit):
+    """The latest e2e result at the commit. A merged event is a pass only where the queue runs e2e."""
+    gate = git("cat-file", "-e", f"{commit}:scripts/e2e-gate.mjs").returncode == 0
+    state, why = "none", f"no record of the run at {commit[:12]} in the queue's events"
+    for ev in records.get(commit, []):
+        kind = ev.get("event")
+        if (kind == "e2e_finished" and ev.get("rc") == 0) or (kind == "merged" and gate):
+            state, why = "pass", ""
+        elif kind == "e2e_finished":
+            state, why = "fail", f"e2e_finished rc {ev.get('rc')} at {commit[:12]}"
+        elif kind == "job_failed" and ev.get("step") == "e2e" and ev.get("reason") != "moved":
+            state, why = "fail", f"job_failed e2e/{ev.get('reason')} at {commit[:12]}"
+    return state, why
+
+def checks_state(commit):
+    """The latest checks result at the commit. A merged event is a pass, unless the last checks were none or timeout."""
+    evs = records.get(commit, [])
+    results = [ev.get("result") for ev in evs if ev.get("event") == "checks_finished"]
+    merged_passes = not results or results[-1] not in ("none", "timeout")
+    state, why = "none", f"no record of the checks at {commit[:12]} in the queue's events"
+    for ev in evs:
+        kind = ev.get("event")
+        result = ev.get("result") if kind == "checks_finished" else None
+        if result == "pass" or (kind == "merged" and merged_passes):
+            state, why = "pass", ""
+        elif result == "fail":
+            state, why = "fail", f"checks_finished result=fail at {commit[:12]}"
+    return state, why
 
 # Criteria blocks, for "Not proven: none".
 crit_blocks = []
@@ -918,13 +948,13 @@ for n, line in enumerate(lines if not (brief or findings) else [], 1):
 
     # runs that didn't happen
     if E2E_RE.search(line):
-        state, why = e2e_state()
+        state, why = e2e_state(claim_commit(line))
         if state == "fail":
             flag("hard", "run that didn't happen", n, claim_of(line), why)
         elif state == "none":
             flag("soft", "run that didn't happen", n, claim_of(line), why)
     if TESTS_PASS_RE.search(line):
-        state, why = checks_state()
+        state, why = checks_state(claim_commit(line))
         if state == "fail":
             flag("hard", "run that didn't happen", n, claim_of(line), why)
         elif state == "none":

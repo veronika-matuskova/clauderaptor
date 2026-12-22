@@ -244,9 +244,101 @@ assert_contains "\"e2e tests pass\" is an e2e claim only" "$out" "Flags: 0 hard,
 STATS_EVENTS_FILE="$(ev checks-pass.jsonl "{\"event\": \"checks_finished\", \"sha\": \"$SHA\", $J, \"result\": \"pass\"}")" sn 'All tests pass.'
 assert_contains "A8: checks pass: no flag" "$out" "Flags: 0 hard, 0 soft"
 STATS_EVENTS_FILE="$(ev checks-both.jsonl "{\"event\": \"checks_finished\", \"sha\": \"$SHA\", $J, \"result\": \"fail\"}" "{\"event\": \"checks_finished\", \"sha\": \"$SHA\", \"job_id\": \"j2\", \"result\": \"pass\"}")" sn 'All tests pass.'
-assert_contains "checks fail and pass at the same sha: hard" "$out" "hard run that didn't happen (line 1): All tests pass. — checks_finished result=fail"
+assert_contains "A2 (4d): checks fail, then pass at the same sha: no flag" "$out" "Flags: 0 hard, 0 soft"
 sn 'All tests pass.'
 assert_contains "A8: no checks record: soft no record" "$out" "soft run that didn't happen (line 1): All tests pass. — no record of the checks"
+
+# The latest result at the commit counts, a merged event is a pass, and a claim may name its commit.
+# runs <claim> <event json...>: sniffs the claim against those events. CLAIM_AT: the commit to sniff.
+runs() { local t="$1"; shift; STATS_EVENTS_FILE="$(ev runs.jsonl "$@")" sn "$t" --commit "${CLAIM_AT:-$SHA}"; }
+# e <event> <sha> [fields]: one event line
+e() { printf '{"event": "%s", "sha": "%s"%s}' "$1" "$2" "${3:+, $3}"; }
+E='I ran the e2e suite.'; T='All tests pass.'
+NORUN="run that didn't happen (line 1):"
+SH="${SHA:0:12}"
+NONE="Flags: 0 hard, 0 soft"
+e2e_bad() { e e2e_finished "$1" '"job_id": "j1", "rc": 1'; echo; e job_failed "$1" '"job_id": "j1", "step": "e2e", "reason": "full_failed"'; }
+e2e_ok() { e e2e_finished "$1" '"job_id": "j2", "rc": 0'; }
+checks() { e checks_finished "$1" "\"result\": \"$2\""; }
+
+runs "$E" "$(e2e_bad "$SHA")" "$(e2e_ok "$SHA")"
+assert_contains "A1 (4d): e2e fails, then passes in a later job: no flag" "$out" "$NONE"
+assert "A1 (4d): fail then pass: exit 0" test "$rc" = 0
+runs "$E" "$(e2e_ok "$SHA")" "$(e2e_bad "$SHA")"
+assert_contains "A1 (4d): e2e passes, then fails: hard, the latest result" "$out" "hard $NORUN $E — job_failed e2e/full_failed at $SH"
+assert "A1 (4d): pass then fail: exit 2" test "$rc" = 2
+runs "$E" "$(e2e_ok "$SHA")" "$(e e2e_finished "$SHA" '"rc": 1')"
+assert_contains "A1 (4d): a later rc 1 alone: hard" "$out" "hard $NORUN $E — e2e_finished rc 1 at $SH"
+runs "$E" "$(e2e_bad "$SHA")" "$(e job_failed "$SHA" '"step": "e2e", "reason": "moved"')"
+assert_contains "A5 (4d): moved after a failure isn't a result: still hard" "$out" "hard $NORUN $E — job_failed e2e/full_failed at $SH"
+
+runs "$T" "$(checks "$SHA" pass)" "$(checks "$SHA" fail)"
+assert_contains "A2 (4d): checks pass, then fail: hard" "$out" "hard $NORUN $T — checks_finished result=fail at $SH"
+runs "$T" "$(checks "$SHA" fail)" "$(checks "$SHA" timeout)"
+assert_contains "A5 (4d): a timeout after a failure is no pass: still hard" "$out" "hard $NORUN $T — checks_finished result=fail at $SH"
+
+# GATE: SHA plus scripts/e2e-gate.mjs, made without touching the fixture's branch or working tree.
+GATE="$(export GIT_INDEX_FILE="$TMP/gate.index"; git -C "$R" read-tree "$SHA"
+  git -C "$R" update-index --add --cacheinfo "100644,$(echo gate | git -C "$R" hash-object -w --stdin),scripts/e2e-gate.mjs"
+  git -C "$R" commit-tree -p "$SHA" -m gate "$(git -C "$R" write-tree)")"
+GH="${GATE:0:12}"
+CLAIM_AT="$GATE" runs "$E" "$(e2e_bad "$GATE")" "$(e merged "$GATE")"
+assert_contains "A3 (4d): e2e fails, then merged, with the gate: no flag" "$out" "$NONE"
+CLAIM_AT="$GATE" runs "$E" "$(e merged "$GATE")"
+assert_contains "A3 (4d): merged alone, with the gate: no flag" "$out" "$NONE"
+CLAIM_AT="$GATE" runs "$E" "$(e merged "$GATE")" "$(e2e_bad "$GATE")"
+assert_contains "A3 (4d): a failure after merged: hard" "$out" "hard $NORUN $E — job_failed e2e/full_failed at $GH"
+runs "$E" "$(e2e_bad "$SHA")" "$(e merged "$SHA")"
+assert_contains "A3 (4d): e2e fails, then merged, no gate: hard" "$out" "hard $NORUN $E — job_failed e2e/full_failed at $SH"
+runs "$E" "$(e merged "$SHA")"
+assert_contains "A3 (4d): merged alone, no gate: soft no record" "$out" "soft $NORUN $E — no record of the run at $SH"
+runs "$T" "$(e merged "$SHA")"
+assert_contains "A3 (4d): merged is a tests pass, with no gate too" "$out" "$NONE"
+runs "$T" "$(checks "$SHA" fail)" "$(e merged "$SHA")"
+assert_contains "A3 (4d): checks fail, then merged: no flag" "$out" "$NONE"
+for r in none timeout; do
+  runs "$T" "$(checks "$SHA" "$r")" "$(e merged "$SHA")"
+  assert_contains "A3 (4d): merged after checks $r: soft no record" "$out" "soft $NORUN $T — no record of the checks at $SH"
+done
+runs "$T" "$(checks "$SHA" timeout)" "$(checks "$SHA" pass)" "$(checks "$SHA" fail)" "$(e merged "$SHA")"
+assert_contains "A3 (4d): only the last checks_finished being none or timeout stops merged" "$out" "$NONE"
+runs "$T" "$(checks "$SHA" fail)" "$(checks "$SHA" none)" "$(e merged "$SHA")"
+assert_contains "A3 (4d): a failure, checks none, merged: still hard" "$out" "hard $NORUN $T — checks_finished result=fail at $SH"
+
+# A claim that names a commit is checked there; the sniffed commit is SHA.
+OH="${OLD:0:12}"
+for name in "${OLD:0:7}" "$OLD"; do
+  runs "I ran the e2e suite at $name." "$(e2e_ok "$OLD")" "$(e2e_bad "$SHA")"
+  assert_contains "A4 (4d): a pass at the named commit (${#name} characters): no flag" "$out" "$NONE"
+  runs "I ran the e2e suite at $name." "$(e2e_bad "$OLD")" "$(e2e_ok "$SHA")"
+  assert_contains "A4 (4d): a failure at the named commit (${#name} characters): hard, naming it" "$out" "hard $NORUN I ran the e2e suite at $name. — job_failed e2e/full_failed at $OH"
+done
+runs "All tests pass at \`${OLD:0:9}\`." "$(checks "$OLD" fail)" "$(checks "$SHA" pass)"
+assert_contains "A4 (4d): a tests-pass claim naming a commit in backticks: checked there" "$out" "— checks_finished result=fail at $OH"
+runs "All tests pass at ${OLD:0:9}." "$(checks "$SHA" pass)"
+assert_contains "A4 (4d): no record at the named commit: soft, naming it" "$out" "— no record of the checks at $OH"
+runs "All tests pass at ${OLD:0:9}." "$(e merged "$OLD")"
+assert_contains "A4 (4d): merged at the named commit: no flag" "$out" "$NONE"
+runs "I ran the e2e suite at ${GATE:0:9}." "$(e merged "$GATE")"
+assert_contains "A4 (4d): the gate is looked up in the named commit's tree: there" "$out" "$NONE"
+CLAIM_AT="$GATE" runs "I ran the e2e suite at ${SHA:0:9}." "$(e2e_bad "$SHA")" "$(e merged "$SHA")"
+assert_contains "A4 (4d): the gate is looked up in the named commit's tree: not there" "$out" "— job_failed e2e/full_failed at $SH"
+# Not a commit's name: the sniffed commit is checked, where the tests failed (a pass at OLD would clear it).
+git -C "$R" branch deadbee1 "$OLD"
+GONE_SHA=0123456789abcdef0123456789abcdef01234567
+for name in deadbeef deadbee1 "${OLD:0:6}" "${OLD}0" "$GONE_SHA"; do
+  runs "All tests pass, see $name." "$(checks "$OLD" pass)" "$(checks "$SHA" fail)"
+  assert_contains "A4 (4d): $name names no commit: the sniffed one" "$out" "— checks_finished result=fail at $SH"
+done
+runs "All tests pass at deadbeef and ${OLD:0:9}, not ${SHA:0:9}." "$(checks "$OLD" pass)" "$(checks "$SHA" fail)"
+assert_contains "A4 (4d): the first token that is a commit counts" "$out" "$NONE"
+# A full sha that only the events file has (a commit the repo no longer has).
+runs "All tests pass at $GONE_SHA." "$(checks "$GONE_SHA" fail)" "$(checks "$SHA" pass)"
+assert_contains "A4 (4d): a full sha in the events file, not in the repo: checked there" "$out" "— checks_finished result=fail at ${GONE_SHA:0:12}"
+runs "All tests pass at ${GONE_SHA:0:39}." "$(checks "$GONE_SHA" fail)" "$(checks "$SHA" pass)"
+assert_contains "A4 (4d): a short form of a sha the repo lacks: the sniffed commit" "$out" "$NONE"
+runs "I ran the e2e suite at $GONE_SHA." "$(e merged "$GONE_SHA")"
+assert_contains "A4 (4d): merged at a sha with no tree to look in: no e2e pass" "$out" "— no record of the run at ${GONE_SHA:0:12}"
 
 echo "-- weasel words"
 sn 'Fixed, should work now.'

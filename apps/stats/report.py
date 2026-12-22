@@ -1216,10 +1216,11 @@ def task_ref(st):
     return '<span class="task-ref">@%d</span>' % st["id"]
 
 
-def story_name(st):
-    """A story's number (if it has one), ref and title; the title links to the story's panel on the same page."""
-    return "".join(('<span class="task-num">%s</span>' % e(st["number"]) if st.get("number") else "", task_ref(st),
-                    '<a href="#task-%d"><span class="task-title">%s</span></a>' % (st["id"], e(st["title"]))))
+def story_name(st, sep=""):
+    """A story's number (if it has one), ref and title; the title links to the story's panel on the same page. sep
+    goes between them: a line of text needs a space, a .task-row has its gap."""
+    return sep.join(filter(None, ('<span class="task-num">%s</span>' % e(st["number"]) if st.get("number") else "", task_ref(st),
+                    '<a href="#task-%d"><span class="task-title">%s</span></a>' % (st["id"], e(st["title"])))))
 
 
 def status_badge(st):
@@ -1238,7 +1239,7 @@ def story_panel(st, repo, colours, parent=None, theme=None):
     description, direct parts and files. A file name links to its view (file_panel)."""
     parts, files, desc = st.get("stories") or [], st.get("files") or [], st.get("description")
     body = [
-        '<p class="panel-up">Part of %s</p>' % story_name(parent) if parent else "",
+        '<p class="panel-up">Part of %s</p>' % story_name(parent, " ") if parent else "",
         '<p class="done-desc">%s</p>' % e(desc) if desc else "",
         '<h3>Parts</h3><ul class="tasks">%s</ul>' % "".join(done_part(k, deep=False) for k in parts) if parts else "",
         '<h3>Files</h3><ul class="tasks">%s</ul>' % "".join(
@@ -1287,7 +1288,7 @@ def file_panel(st, n, listed, folder, epic):
     """The view of the story's n-th file (from 1), shown in the panel's place while it is the :target."""
     return ('<article class="story-panel file-panel" id="task-%d-f%d"><a href="#close">Close</a>'
             '<p class="panel-up">Back to %s</p><h3>%s</h3><div class="file-text">%s</div></article>'
-            % (st["id"], n, story_name(st), e(listed), task_file(folder, epic, listed)))
+            % (st["id"], n, story_name(st, " "), e(listed), task_file(folder, epic, listed)))
 
 
 def add_panels(secs, stories, colours):

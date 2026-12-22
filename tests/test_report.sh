@@ -2721,8 +2721,8 @@ assert "panels A10: number, ref, title, status, label, description, each part an
 assert_contains "panels A10: the files are links to their views" "$P1" '<ul class="tasks"><li class="done-file"><a href="#task-1-f1">docs/a.md</a></li><li class="done-file"><a href="#task-1-f2">docs/b.md</a></li></ul>'
 assert_contains "panels A14: a part in a panel opens its panel" "$P1" '<span class="task-ref">@2</span><a href="#task-2"><span class="task-title">Part own</span></a>'
 # A11: a part's panel names the story directly above it
-assert_contains "panels A11: a part links to its task" "$(panel "$PT" 3)" '<p class="panel-up">Part of <span class="task-num">1</span><span class="task-ref">@1</span><a href="#task-1"><span class="task-title">Full</span></a></p>'
-assert_contains "panels A11: a nested part to the part above it" "$(panel "$PT" 4)" '<p class="panel-up">Part of <span class="task-ref">@3</span><a href="#task-3"><span class="task-title">Part bare</span></a></p>'
+assert_contains "panels A11: a part links to its task" "$(panel "$PT" 3)" '<p class="panel-up">Part of <span class="task-num">1</span> <span class="task-ref">@1</span> <a href="#task-1"><span class="task-title">Full</span></a></p>'
+assert_contains "panels A11: a nested part to the part above it" "$(panel "$PT" 4)" '<p class="panel-up">Part of <span class="task-ref">@3</span> <a href="#task-3"><span class="task-title">Part bare</span></a></p>'
 assert_not_contains "panels A11: a top-level story has no such line" "$P1" 'Part of'
 # A12: the theme of the nearest story above
 assert_contains "panels A12: a part with its own theme" "$(panel "$PT" 2)" '<span class="theme-label tc-amber">app · Speed</span>'
@@ -2782,7 +2782,7 @@ X1="$(panel "$PX" 1)"
 for want in '<span class="task-num">&lt;n&gt;</span>' '&lt;b&gt;top&lt;/b&gt;' '&lt;d&gt;&amp;' 'docs/&lt;s&gt;.md' '&lt;r&gt; · &lt;i&gt;' '&lt;u&gt;part&lt;/u&gt;'; do
   assert_contains "panels A21: escaped in the panel: $want" "$X1" "$want"
 done
-assert_contains "panels A21: the parent's title and number in the part's panel" "$(panel "$PX" 2)" '<p class="panel-up">Part of <span class="task-num">&lt;n&gt;</span><span class="task-ref">@1</span><a href="#task-1"><span class="task-title">&lt;b&gt;top&lt;/b&gt;</span></a></p>'
+assert_contains "panels A21: the parent's title and number in the part's panel" "$(panel "$PX" 2)" '<p class="panel-up">Part of <span class="task-num">&lt;n&gt;</span> <span class="task-ref">@1</span> <a href="#task-1"><span class="task-title">&lt;b&gt;top&lt;/b&gt;</span></a></p>'
 assert_contains "panels A21: escaped in the fold" "$(fold "$(card "$PX" 1)")" '&lt;u&gt;part&lt;/u&gt;'
 for raw in '<b>top' '<u>' '<d>' '<s>' '<i>' '<r>' '<n>'; do
   assert_not_contains "panels A21: no raw $raw" "$(cat "$PX")" "$raw"
@@ -2863,8 +2863,8 @@ assert_not_contains "files A3: no raw script in the page" "$(cat "$FT")" '<scrip
 assert_not_contains "files A3: no raw b in the page" "$(cat "$FT")" '<b>bee'
 assert_contains "files A3: a .txt file's # line stays as typed" "$(ftext "$FT" 1-f3)" '# line'
 assert_contains "files A4: a task's view leads back to its panel, then names the file" "$(view "$FT" 1-f3)" \
-  '<a href="#close">Close</a><p class="panel-up">Back to <span class="task-ref">@1</span><a href="#task-1"><span class="task-title">Show</span></a></p><h3>c.txt</h3><div class="file-text">'
-assert_contains "files A4: a part's view leads back to the part" "$(view "$FT" 2-f1)" 'Back to <span class="task-ref">@2</span><a href="#task-2"><span class="task-title">Part</span></a></p>'
+  '<a href="#close">Close</a><p class="panel-up">Back to <span class="task-ref">@1</span> <a href="#task-1"><span class="task-title">Show</span></a></p><h3>c.txt</h3><div class="file-text">'
+assert_contains "files A4: a part's view leads back to the part" "$(view "$FT" 2-f1)" 'Back to <span class="task-ref">@2</span> <a href="#task-2"><span class="task-title">Part</span></a></p>'
 assert_not_contains "files A4: not to the task" "$(view "$FT" 2-f1)" '#task-1"'
 assert "files A5: Tasks: one view per file of the board's stories and their parts, at any depth" test "$(vids "$FT")" = \
   "1-f1 1-f2 1-f3 1-f4 1-f5 1-f6 2-f1 3-f1 4-f1 4-f2 4-f3 4-f4 4-f5 4-f6 4-f7 5-f1 5-f2 5-f3 5-f4 5-f5 5-f6 5-f7 5-f8 5-f9 5-f10 5-f11 5-f12 "
@@ -2978,6 +2978,34 @@ assert_not_contains "files A21: and no longer says the names are text" "$README_
 DOC="$(py 'print(r.__doc__)')"
 assert_contains "files A21: the docstring names the file views" "$DOC" "that file's view in the panel's place (file_panel)"
 assert_contains "files A21: and that web links stay links" "$DOC" "A file's web links stay links."
+
+# Two epics that each list an n.md: a view reads it from its own story's epic. Also the text of the two panel lines
+mkdir -p "$TMP/two/one" "$TMP/two/two"
+printf 'words of one\n' >"$TMP/two/one/n.md"; printf 'words of two\n' >"$TMP/two/two/n.md"
+fstore two "$TMP/two" '{"epics": [{"name": "one", "repo": "app", "stories": [
+  ["1", "Sample story one", "", "in progress", [["1a", "Sample part", "", "idea", [[null, "Sample deep", "", "idea"]], null, null, ["n.md"]]], null, null, ["n.md"]],
+  [null, "Sample done one", "", "done", [], null, "2026-11-01T00:00:00Z", ["n.md"]]]},
+ {"name": "two", "repo": "app", "stories": [
+  [null, "Sample story two", "", "in progress", [], null, null, ["n.md"]],
+  ["2", "Sample done two", "", "done", [], null, "2026-11-02T00:00:00Z", ["n.md"]]]}]}'
+# ids: story one 1, its part 2, deep 3, done one 4, story two 5, done two 6
+assert "files: (two epics: the views of both pages)" test "$(vids "$FP")/$(vids "$TD/two/done.html")" = "1-f1 2-f1 5-f1 /4-f1 6-f1 "
+for i in 1-f1 2-f1; do
+  assert "files: Tasks: view $i shows its own epic's n.md" test "$(ftext "$FP" "$i")" = '<p>words of one</p>'
+done
+assert "files: Tasks: the other epic's story shows its own n.md" test "$(ftext "$FP" 5-f1)" = '<p>words of two</p>'
+assert "files: Done: view 4-f1 shows its own epic's n.md" test "$(ftext "$TD/two/done.html" 4-f1)" = '<p>words of one</p>'
+assert "files: Done: the other epic's story shows its own n.md" test "$(ftext "$TD/two/done.html" 6-f1)" = '<p>words of two</p>'
+# uptext <html>: the text of its "Back to" or "Part of" line, as copying it gives it
+uptext() { python3 -I -B -c 'import html, re, sys
+print(html.unescape(re.sub(r"<[^>]*>", "", re.search(r"<p class=\"panel-up\">(.*?)</p>", sys.argv[1]).group(1))))' "$1"; }
+assert "files A4: the Back to line's text, with a number" test "$(uptext "$(view "$FP" 1-f1)")" = 'Back to 1 @1 Sample story one'
+assert "files A4: the Back to line's text, without a number" test "$(uptext "$(view "$FP" 5-f1)")" = 'Back to @5 Sample story two'
+assert "panels A11: the Part of line's text, with a number" test "$(uptext "$(panel "$FP" 2)")" = 'Part of 1 @1 Sample story one'
+assert "panels A11: the Part of line's text, under a numbered part" test "$(uptext "$(panel "$FP" 3)")" = 'Part of 1a @2 Sample part'
+assert "panels A11: the Part of line's text, without a number" test "$(uptext "$(panel "$PT" 4)")" = 'Part of @3 Part bare'
+assert_contains "files A4: the Back to line's ref stays outside the link" "$(view "$FP" 1-f1)" \
+  '<p class="panel-up">Back to <span class="task-num">1</span> <span class="task-ref">@1</span> <a href="#task-1"><span class="task-title">Sample story one</span></a></p>'
 
 echo "-- no bytecode in the checkout"
 assert "no __pycache__ in scripts/" test -z "$(find "$ROOT/scripts" -name __pycache__)"

@@ -204,9 +204,18 @@ It never fails the build. Like the db, `done.html` is in `.gitignore` and the pr
 
 On the Tasks and Done pages, a title opens a **details panel** on the right, over the page: number, ref, title, status,
 "repo · theme" (a part with no theme shows the nearest one above it), for a part the story directly above it, the whole
-description, the direct parts and the file names (text, not links). A story with none of the last three says
+description, the direct parts and the file names (links, see below). A story with none of the last three says
 "No description, parts or files.". "Close" closes it; in the served page `Esc` does too, and the focus goes back to the
 title that opened it. The panel is an `#task-<id>` address shown by CSS alone, so it also opens in the plain file.
+
+A file name in a panel opens the file's text in the panel's place, read-only, with "Back to" the story and "Close".
+The files are read from the tasks folder (`$CLAUDERAPTOR_TASKS_DIR`, else the `tasks/` folder of the main checkout of
+`$CLAUDERAPTOR_DIR`), as `<tasks folder>/<epic>/<file>`; a `#heading` on the listed name is left off and the whole
+file shows. The text is put into the page when it is built, so Refresh updates it. A `.md` file is rendered as on the KB
+page (web links stay links, images show their alt text); any other is shown as plain text. When a file can't be shown,
+its view says why:
+"Can't find the tasks folder.", "Outside the tasks folder." (also through a symlink), "File not found.",
+"Not a file.", "Can't read the file: <reason>.", "Not UTF-8 text." or "The file is empty.".
 
 ## Data
 The db and the report stay on this machine, in `${XDG_STATE_HOME:-~/.local/state}/clauderaptor-stats/`, never in

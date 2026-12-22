@@ -26,6 +26,9 @@ each with its description, its parts and its files; the served page's script fil
 repo choice is kept in sessionStorage, like the collapsed sections), and acts on any `main [data-repo]` element.
 Both pages show each story's @<id> and hold a details panel per story and part (story_panel), shown while its
 #task-<id> is the address: a title opens it, "Close" (or, served, Esc) closes it.
+A file name in a panel opens that file's view in the panel's place (file_panel), with a way back: the text of the
+file under the tasks folder is embedded when the pages are built (.md as Markdown, anything else as text), or a
+short reason why it isn't. A file's web links stay links.
 Like the db the pages stay on this machine: report.py refuses (exit 2) to write them into a git work tree, and
 writes each 0600, atomically.
 The files have a Refresh button that stays hidden: serve.py serves a page with a script (served_page: a CSP
@@ -88,6 +91,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1076,6 +1080,7 @@ background:var(--surface-1);box-shadow:var(--shadow);font-weight:500;cursor:poin
 .done-dropped{color:var(--text-secondary)}
 .done-dropped>.task-row .task-title{text-decoration:line-through;color:var(--text-secondary)}
 .done-file{font-size:12px;color:var(--text-secondary)}
+.done-file>a{color:inherit;text-decoration:underline}
 /* A story's panel: hidden until its #task-<id> is the address, then over the page's right side. */
 .story-panel{display:none;position:fixed;top:0;right:0;bottom:0;z-index:2;box-sizing:border-box;width:min(480px,100%);
 overflow-y:auto;overscroll-behavior:contain;padding:16px 20px 32px;background:var(--surface-1);
@@ -1084,6 +1089,10 @@ border-left:1px solid var(--axis);box-shadow:var(--shadow);overflow-wrap:anywher
 .story-panel>a{float:right;margin:0 0 8px 12px;color:var(--text-secondary)}
 .story-panel>.task-row .task-title{font-size:17px}
 .panel-up{font-size:13px;color:var(--text-secondary)}
+.file-text{overflow-x:auto}.file-text h2{margin-top:20px}
+.file-text pre{overflow-x:auto;padding:8px 12px;border-radius:6px;background:var(--tint)}
+.file-text pre.file-plain{white-space:pre-wrap}
+.file-text th,.file-text td{overflow-wrap:break-word}
 #kb-count{margin:0 0 12px;color:var(--text-secondary)}
 #kb-list{list-style:none;margin:0;padding:0;border:1px solid var(--border);border-radius:8px;background:var(--surface-1)}
 .kb-item{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:9px 12px;border-bottom:1px solid var(--grid);overflow-wrap:anywhere}
@@ -1226,13 +1235,14 @@ def parts_fold(st, label):
 def story_panel(st, repo, colours, parent=None, theme=None):
     """The details panel of a story, shown only while it is the :target: its number, ref, title, status and
     "repo · theme" label (theme: its own, or the nearest one above it), the story directly above it (parent), its
-    description, direct parts and files. File names are text, not links."""
+    description, direct parts and files. A file name links to its view (file_panel)."""
     parts, files, desc = st.get("stories") or [], st.get("files") or [], st.get("description")
     body = [
         '<p class="panel-up">Part of %s</p>' % story_name(parent) if parent else "",
         '<p class="done-desc">%s</p>' % e(desc) if desc else "",
         '<h3>Parts</h3><ul class="tasks">%s</ul>' % "".join(done_part(k, deep=False) for k in parts) if parts else "",
-        '<h3>Files</h3><ul class="tasks">%s</ul>' % "".join('<li class="done-file">%s</li>' % e(f) for f in files)
+        '<h3>Files</h3><ul class="tasks">%s</ul>' % "".join(
+            '<li class="done-file"><a href="#task-%d-f%d">%s</a></li>' % (st["id"], n, e(f)) for n, f in enumerate(files, 1))
         if files else "",
         "" if desc or parts or files else '<p class="empty">No description, parts or files.</p>']
     return ('<article class="story-panel" id="task-%d"><a href="#close">Close</a><div class="task-row">%s%s'
@@ -1241,19 +1251,63 @@ def story_panel(st, repo, colours, parent=None, theme=None):
                e(st["title"]), status_badge(st), theme_label(repo, theme, colours), "".join(body)))
 
 
+def task_file(folder, epic, listed):
+    """The HTML of a story's file, listed in an epic of that name, under the tasks folder (None: there is none): its
+    text (a .md file rendered), or the reason it isn't shown. Never raises, and never shows a full path."""
+    def reason(msg):
+        return '<p class="empty">%s</p>' % msg
+
+    if folder is None:
+        return reason("Can't find the tasks folder.")
+    name = listed.split("#", 1)[0]
+    try:
+        root, path = os.path.realpath(folder), os.path.realpath(os.path.join(folder, epic, name))
+        if os.path.commonpath([root, path]) != root:  # before any look at the file itself
+            return reason("Outside the tasks folder.")
+        if not stat.S_ISREG(os.stat(path).st_mode):  # a FIFO would block the open
+            return reason("Not a file.")
+        with open(path, "rb") as f:
+            text = f.read().decode("utf-8-sig")
+    except (FileNotFoundError, NotADirectoryError):
+        return reason("File not found.")
+    except UnicodeDecodeError:
+        return reason("Not UTF-8 text.")
+    except ValueError:  # a NUL byte in the name
+        return reason("File not found.")
+    except OSError as err:
+        return reason("Can't read the file: %s." % e(err.strerror))
+    if not text.strip():
+        return reason("The file is empty.")
+    if name.endswith(".md"):
+        return kb.render_markdown(text)
+    return '<pre class="file-plain">\n%s</pre>' % e(text)  # the first newline after <pre> isn't shown
+
+
+def file_panel(st, n, listed, folder, epic):
+    """The view of the story's n-th file (from 1), shown in the panel's place while it is the :target."""
+    return ('<article class="story-panel file-panel" id="task-%d-f%d"><a href="#close">Close</a>'
+            '<p class="panel-up">Back to %s</p><h3>%s</h3><div class="file-text">%s</div></article>'
+            % (st["id"], n, story_name(st), e(listed), task_file(folder, epic, listed)))
+
+
 def add_panels(secs, stories, colours):
     """Adds, after the page's last section (so outside every section: a collapsed one doesn't hide them), the panel
-    of every story of stories ([(repo, story)]) and of its parts at any depth."""
+    of every story of stories ([(epic, story)]) and of its parts at any depth, each followed by its files' views."""
     out = []
+    try:
+        folder = load_tasks().find_tasks_dir()
+    except (load_tasks().Die, OSError):
+        folder = None
 
-    def walk(st, repo, parent, above):
+    def walk(st, epic, parent, above):
         theme = above if st.get("theme") is None else st["theme"]
-        out.append(story_panel(st, repo, colours, parent, theme))
+        out.append(story_panel(st, epic.get("repo"), colours, parent, theme))
+        out.extend(file_panel(st, n, f, folder, epic["name"]) for n, f in enumerate(st.get("files") or [], 1))
         for k in st.get("stories") or []:
-            walk(k, repo, st, theme)
+            walk(k, epic, st, theme)
 
-    for repo, st in stories:
-        walk(st, repo, None, None)
+    for epic, st in stories:
+        walk(st, epic, None, None)
     last = Section(secs[-1] + "".join(out))
     last.title, last.sid = secs[-1].title, secs[-1].sid
     secs[-1] = last
@@ -1343,7 +1397,7 @@ def p_tasks(db, dbpath):
                         if now else '<p class="empty">Nothing in progress.</p>', "now", wide=True))
     secs.append(section("Next", '<ul class="board-next">%s</ul>' % "".join(next_item(st, ep.get("repo"), colours, name(ep)) for ep, st in nxt)
                         if nxt else '<p class="empty">No ideas yet.</p>', "next", wide=True))
-    add_panels(secs, [(ep.get("repo"), st) for ep, st in now + nxt], colours)
+    add_panels(secs, now + nxt, colours)
     return secs
 
 
@@ -1424,7 +1478,7 @@ def p_done(db, dbpath):
         except sqlite3.Error as err:
             return [section("Done and dropped", '<p class="empty">can\'t read the task store %s: %s</p>' % (e(store), e(err)),
                             "done", wide=True)]
-    found = [(ep.get("repo"), st) for ep in epics for st in ep["stories"] if st["status"] in ("done", "dropped")]
+    found = [(ep, st) for ep in epics for st in ep["stories"] if st["status"] in ("done", "dropped")]
     if not found:
         return [section("Done and dropped", '<p class="empty">Nothing done or dropped yet.</p>', "done", wide=True)]
 
@@ -1437,7 +1491,8 @@ def p_done(db, dbpath):
             '<button type="button" data-show="done" aria-pressed="false">Done</button>'
             '<button type="button" data-show="dropped" aria-pressed="false">Dropped</button></div>%s</div>'
             '<p id="filter-none" hidden>Nothing matches these filters.</p><ul class="tasks">%s</ul>'
-            % (repo_filter(epics), "".join(done_entry(st, repo, colours) for repo, st in newest + [x for x in found if not dated(x)])))
+            % (repo_filter(epics), "".join(done_entry(st, ep.get("repo"), colours)
+                                          for ep, st in newest + [x for x in found if not dated(x)])))
     secs = [section("Done and dropped", body, "done", wide=True)]
     add_panels(secs, found, colours)
     return secs

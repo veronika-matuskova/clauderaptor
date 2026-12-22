@@ -167,9 +167,11 @@ sections. "Overview" has the theme legend (one dot and name per theme of the sto
 "repo · theme" once the themes come from two or more repos; a grey "no theme" item last) and the repo filter that the Done
 page has. "Now" has one card per story that is in progress, in stored order (epics, then stories): its "repo · theme"
 label, number and title, tinted by the theme's colour (neutral with no theme, no colour or an unknown colour name), and,
-when it has parts that are not dropped, a bar and "a/b parts · next: <number> <title>" (a counts the parts with status
-`done`; "next" is the first part that isn't), or "b/b parts · all done". "Next" is one line per idea, with "a/b parts"
-when it has parts. The epic's name shows on cards and lines only when two or more epics have stories. With nothing in
+when it has parts that are not dropped, a bar and "a/b parts · next: <number> @<id> <title>" (a counts the parts with
+status `done`; "next" is the first part that isn't), or "b/b parts · all done". "Next" is one line per idea, with "a/b
+parts" when it has parts. Every story shows its `@<id>` (the ref `tasks.py` takes), after its number if it has one. The
+"a/b parts" text unfolds the direct parts (number, ref, title, status; dropped ones struck through and not counted).
+Clicking a card or line, except its ref and that fold, opens the story's details panel. The epic's name shows on cards and lines only when two or more epics have stories. With nothing in
 progress Now reads "Nothing in progress."; with no ideas Next reads "No ideas yet."; with neither there is no Overview.
 Done, dropped and part stories get no card. The page reads the same db as `tasks.py` (no option of its own:
 `$CLAUDERAPTOR_TASKS_STATE_DIR`, which Refresh's rebuild inherits). It never fails: a missing, empty or unreadable store
@@ -182,7 +184,8 @@ they can be reviewed: one wide section, "Done and dropped". Only top-level stori
 `dropped` are listed (a parent that is in progress with all its parts done is not; parts are never entries of their
 own). The newest status change comes first (equal dates keep stored order), then the stories with no date, in stored
 order (epics in stored order, and the stories within each). An entry shows, on one row, its number, title, a "repo ·
-theme" label and the local date of its last status change (the UTC `status_changed` in local time, `YYYY-MM-DD`); below
+theme" label and the local date of its last status change (the UTC `status_changed` in local time, `YYYY-MM-DD`);
+the ref follows the number, as in every list, and the title opens its details panel. Below
 it the whole description, then its parts at any depth with their status badges, then its files as text (never links) in
 a closed "Files (n)". The label is coloured by the theme's colour in the task store (`theme_colours`: blue, teal, green,
 amber, orange, red, pink or violet, each readable on Default light, Default dark and Iris); a story with no theme, a
@@ -198,6 +201,12 @@ The script acts on every `main [data-repo]` element (with a `data-status` it als
 "Nothing matches these filters." when none is left. With no store, no stories, or none done or dropped, the page shows
 "Nothing done or dropped yet." and no filters; an unreadable store shows `can't read the task store <db>: <reason>`.
 It never fails the build. Like the db, `done.html` is in `.gitignore` and the pre-commit hook refuses it.
+
+On the Tasks and Done pages, a title opens a **details panel** on the right, over the page: number, ref, title, status,
+"repo · theme" (a part with no theme shows the nearest one above it), for a part the story directly above it, the whole
+description, the direct parts and the file names (text, not links). A story with none of the last three says
+"No description, parts or files.". "Close" closes it; in the served page `Esc` does too, and the focus goes back to the
+title that opened it. The panel is an `#task-<id>` address shown by CSS alone, so it also opens in the plain file.
 
 ## Data
 The db and the report stay on this machine, in `${XDG_STATE_HOME:-~/.local/state}/clauderaptor-stats/`, never in

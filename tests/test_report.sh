@@ -1442,7 +1442,7 @@ for f in "$OUT" "$QS" "$TP" "$QOUT" "$(qs "$QOUT")" "$(dirname "$QOUT")/tasks.ht
   while read -r id; do
     assert "pages A7: #$id is an id once ($b)" test "$(grep -o "id=\"$id\"" "$f" | wc -l)" -eq 1
     assert "pages A7: on a <section> ($b)" test "$(grep -o "<[a-z]* id=\"$id\"" "$f")" = "<section id=\"$id\""
-  done < <(grep -o 'href="#[a-z0-9-]*"' "$f" | sed -E 's/href="#//; s/"//')
+  done < <(grep -o 'href="#[a-z0-9-]*"' "$f" | sed -E 's/href="#//; s/"//' | grep -vxE 'task-[0-9]+|close')  # the story panels: see "panels A9"
   while read -r id; do
     assert "pages A7: queue-stats.html#$id is a section there ($b)" test "$(grep -o "<[a-z]* id=\"$id\"" "$s")" = "<section id=\"$id\""
   done < <(grep -o 'href="queue-stats.html#[a-z-]*"' "$f" | sed -E 's/href="queue-stats.html#//; s/"//')
@@ -2207,7 +2207,7 @@ print("|".join(re.findall(r"<li class=\"task done-entry[^>]*>.*?<span class=\"ta
 dentry() { python3 -I -B -c 'import re, sys
 for c in open(sys.argv[1]).read().split("<li class=\"task done-entry")[1:]:
     if "<span class=\"task-title\">%s</span>" % sys.argv[2] in c.split("</div>")[0]:
-        print("<li class=\"task done-entry" + c.split("</ul></section>")[0])' "$1" "$2"; }
+        print("<li class=\"task done-entry" + c.split("</ul></details></section>")[0])' "$1" "$2"; }
 # plain <html fragment>: its visible text on one line
 plain() { python3 -I -B -c 'import html, re, sys
 print(html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", sys.argv[1]))).strip())' "$1"; }
@@ -2255,12 +2255,12 @@ assert_contains "done A2: a done story's idea part shows with the idea badge" "$
 assert "done A2: a part is never an entry of its own" test "$(grep -o '<li class="task done-entry' "$DDD" | wc -l)" -eq 7
 # A4: the entry's content
 DOLD="$(dentry "$DDD" "Old done")"
-assert "done A4: number, title, label, date, description, parts with badges (a nested one too), then the files" test "$(plain "$DOLD")" = "1 Old done app · Quality 2026-11-05 first story desc 1a Part one done Nested part dropped Idea part idea Going part in progress Files (2) docs/a.md docs/b.md"
+assert "done A4: number, title, label, date, description, parts with badges (a nested one too), then the files" test "$(plain "$DOLD")" = "1 @2 Old done app · Quality 2026-11-05 first story desc 1a @3 Part one done @4 Nested part dropped @5 Idea part idea @6 Going part in progress Files (2) docs/a.md docs/b.md"
 assert_contains "done A4: Files (2) is a closed <details> with both paths as text" "$DOLD" '<details><summary>Files (2)</summary><ul class="tasks"><li class="done-file">docs/a.md</li><li class="done-file">docs/b.md</li></ul></details>'
-assert_not_contains "done A4: and no link in the entry" "$DOLD" "<a "
+assert "done A4: and the only links in the entry are its titles' links to the panels" test "$(grep -o '<a [^>]*>' <<<"$DOLD" | sed -E 's/#task-[0-9]+/#task-N/' | sort | uniq -c | tr -s ' ')" = ' 5 <a href="#task-N">'
 assert_contains "done A4: the date is in a <time> with the raw timestamp" "$DOLD" '<time datetime="2026-11-05T10:00:00Z">2026-11-05</time>'
 assert_contains "done A4: an in-progress part's badge has the run class" "$DOLD" '<span class="badge run">in progress</span>'
-assert_contains "done A4: a dropped part is struck through too" "$DOLD" '<li class="task done-dropped"><div class="task-row"><span class="task-title">Nested part</span>'
+assert_contains "done A4: a dropped part is struck through too" "$DOLD" '<li class="task done-dropped"><div class="task-row"><span class="task-ref">@4</span><a href="#task-4"><span class="task-title">Nested part</span></a>'
 DSAME="$(dentry "$DDD" "Same day A")"
 assert_not_contains "done A4: an entry with no files has no Files fold" "$DSAME" "Files ("
 assert_not_contains "done A4: and no empty list (no parts, no <ul)" "$DSAME" "<ul"
@@ -2417,6 +2417,7 @@ echo "-- the Tasks board (request 36, part 3)"
 bitems() { python3 -I -B -c 'import html, re, sys
 h = open(sys.argv[1]).read()
 sec = re.search(r"<section id=\"%s\".*?</section>" % sys.argv[2], h, re.S).group(0)
+sec = re.sub(r"<ul class=\"tasks\">.*?</ul>", "", sec, flags=re.S)  # a fold'"'"'s parts are not cards
 for cls, repo, body in re.findall(r"<li class=\"((?:now-card|next-item)[^\"]*)\" data-repo=\"([^\"]*)\">(.*?)</li>", sec, re.S):
     print("%s | %s | %s" % (cls, html.unescape(repo), html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body))).strip()))' "$1" "$2"; }
 # blegend <tasks.html>: one line per legend item: "<data-repo> | <text> | <dot colour or grey>"
@@ -2451,8 +2452,11 @@ rt bd "$TMP/bs-bd" "$TMP/bt-bd" >/dev/null
 # bsec <tasks.html> <section id>: that section's html
 bsec() { python3 -I -B -c 'import re, sys
 print(re.search(r"<section id=\"%s\".*?</section>" % sys.argv[2], open(sys.argv[1]).read(), re.S).group(0))' "$1" "$2"; }
+# nofold <tasks.html> <section id>: bsec without the folds' lists of parts
+nofold() { bsec "$1" "$2" | python3 -I -B -c 'import re, sys
+print(re.sub(r"<ul class=\"tasks\">.*?</ul>", "", sys.stdin.read(), flags=re.S))'; }
 # btitles <tasks.html> <section id>: the titles of the section's cards or items, in order, "|"-separated
-btitles() { bsec "$1" "$2" | grep -o '<span class="task-title">[^<]*' | sed 's/.*>//' | tr '\n' '|'; }
+btitles() { nofold "$1" "$2" | grep -o '<span class="task-title">[^<]*' | sed 's/.*>//' | tr '\n' '|'; }
 BD="$(cat "$BP")"
 # A1: the sections
 assert "tasks A1: the generated Tasks page has the sections overview now next" test "$(secids "$BP")" = "overview now next "
@@ -2462,42 +2466,42 @@ assert "tasks A1: and on Queue now: tasks.html#overview, #now, #next" test "$(na
 # A2: one card per top-level in-progress story, across epics, in stored order
 assert "tasks A2: the cards' titles: alpha's six in stored order, then beta's four; the epics in stored order" test "$(btitles "$BP" now)" = 'Going two parts|Going mid|Going all done|Going no parts|Going dropped parts|Going nested|Beta going|Beta no theme|Beta nocolour|Beta black|'
 for gone in 'Zed idea' 'Idea with parts' 'Done story' 'Dropped story' 'Second part' 'M1' 'Beta idea'; do
-  assert_not_contains "tasks A2: no card for $gone (an idea, a done or dropped story, or a part)" "$(bsec "$BP" now)" "$gone"
+  assert_not_contains "tasks A2: no card for $gone (an idea, a done or dropped story, or a part)" "$(nofold "$BP" now)" "$gone"
 done
 # A3: label, number, title and tint follow the theme's colour
-assert "tasks A3: a themed story: its colour's class, its label, number and title" test "$(bitems "$BP" now | grep ' Going mid ')" = 'now-card nc-green | app | app · Speed 2 Going mid alpha 2/3 parts · next: 2b M2'
-assert_contains "tasks A3: the card's html: class, data-repo, then the label, number and title" "$BD" '<li class="now-card nc-green" data-repo="app"><div class="task-row"><span class="theme-label tc-green">app · Speed</span><span class="task-num">2</span><span class="task-title">Going mid</span>'
-assert "tasks A3: no theme: a neutral card and the grey label" test "$(bitems "$BP" now | grep 'Beta no theme')" = 'now-card | (no repo) | no repo · no theme Beta no theme beta'
-assert "tasks A3: a theme with no colour row: neutral, grey label" test "$(bitems "$BP" now | grep 'Beta nocolour')" = 'now-card | (no repo) | no repo · Nocol Beta nocolour beta'
-assert "tasks A3: a theme whose colour is unknown (black): neutral, grey label" test "$(bitems "$BP" now | grep 'Beta black')" = 'now-card | (no repo) | no repo · Blk Beta black beta'
+assert "tasks A3: a themed story: its colour's class, its label, number and title" test "$(bitems "$BP" now | grep ' Going mid ')" = 'now-card nc-green | app | app · Speed 2 @5 Going mid alpha 2/3 parts · next: 2b @7 M2'
+assert_contains "tasks A3: the card's html: class, data-repo, then the label, number and title" "$BD" '<li class="now-card nc-green" data-repo="app"><div class="task-row"><span class="theme-label tc-green">app · Speed</span><span class="task-num">2</span><span class="task-ref">@5</span><a href="#task-5"><span class="task-title">Going mid</span></a>'
+assert "tasks A3: no theme: a neutral card and the grey label" test "$(bitems "$BP" now | grep 'Beta no theme')" = 'now-card | (no repo) | no repo · no theme @26 Beta no theme beta'
+assert "tasks A3: a theme with no colour row: neutral, grey label" test "$(bitems "$BP" now | grep 'Beta nocolour')" = 'now-card | (no repo) | no repo · Nocol @27 Beta nocolour beta'
+assert "tasks A3: a theme whose colour is unknown (black): neutral, grey label" test "$(bitems "$BP" now | grep 'Beta black')" = 'now-card | (no repo) | no repo · Blk @28 Beta black beta'
 assert "tasks A3: no card or label has a class for the black colour" test "$(grep -c 'nc-black\|tc-black' "$BP")" -eq 0
 assert "tasks A3: the cards' classes follow their colours: the neutral ones have none" test "$(grep -o '<li class="now-card[^"]*"' "$BP" | tr '\n' ' ')" = '<li class="now-card nc-teal" <li class="now-card nc-green" <li class="now-card nc-teal" <li class="now-card nc-teal" <li class="now-card nc-teal" <li class="now-card nc-teal" <li class="now-card nc-violet" <li class="now-card" <li class="now-card" <li class="now-card" '
 # A4: the progress line at each boundary
-assert_contains "tasks A4: no parts: the card ends after its row, no bar and no parts text" "$BD" '<span class="task-num">4</span><span class="task-title">Going no parts</span><span class="card-epic">alpha</span></div></li>'
-assert_contains "tasks A4: only dropped parts: the same" "$BD" '<span class="task-num">5</span><span class="task-title">Going dropped parts</span><span class="card-epic">alpha</span></div></li>'
-assert_contains "tasks A4: [idea, in progress]: 0 of 2, next is the first part, with its number" "$BD" '<progress value="0" max="2"></progress><span class="nc-parts">0/2 parts · next: 1a First part</span>'
-assert_contains "tasks A4: [done, idea, done]: 2 of 3, next is the second part" "$BD" '<progress value="2" max="3"></progress><span class="nc-parts">2/3 parts · next: 2b M2</span>'
-assert_contains "tasks A4: [done, dropped, done]: 2 of 2, all done, no next" "$BD" '<progress value="2" max="2"></progress><span class="nc-parts">2/2 parts · all done</span>'
+assert_contains "tasks A4: no parts: the card ends after its row, no bar and no parts text" "$BD" '<span class="task-num">4</span><span class="task-ref">@13</span><a href="#task-13"><span class="task-title">Going no parts</span></a><span class="card-epic">alpha</span></div></li>'
+assert_contains "tasks A4: only dropped parts: the same" "$BD" '<span class="task-num">5</span><span class="task-ref">@14</span><a href="#task-14"><span class="task-title">Going dropped parts</span></a><span class="card-epic">alpha</span></div></li>'
+assert_contains "tasks A4: [idea, in progress]: 0 of 2, next is the first part, with its number" "$BD" '<progress value="0" max="2"></progress><details class="parts"><summary><span class="nc-parts">0/2 parts · next: 1a <span class="task-ref">@3</span> First part</span></summary>'
+assert_contains "tasks A4: [done, idea, done]: 2 of 3, next is the second part" "$BD" '<progress value="2" max="3"></progress><details class="parts"><summary><span class="nc-parts">2/3 parts · next: 2b <span class="task-ref">@7</span> M2</span></summary>'
+assert_contains "tasks A4: [done, dropped, done]: 2 of 2, all done, no next" "$BD" '<progress value="2" max="2"></progress><details class="parts"><summary><span class="nc-parts">2/2 parts · all done</span></summary>'
 assert_not_contains "tasks A4: and no next on it" "$(bitems "$BP" now | grep 'Going all done')" 'next'
-assert_contains "tasks A4: a part in progress whose own sub-parts are all done counts as not done" "$BD" '<progress value="0" max="1"></progress><span class="nc-parts">0/1 parts · next: N1</span>'
-assert "tasks A4: a part with no number: next shows its title alone (no stray space)" test "$(grep -c 'next: N1<' "$BP")" -eq 1
+assert_contains "tasks A4: a part in progress whose own sub-parts are all done counts as not done" "$BD" '<progress value="0" max="1"></progress><details class="parts"><summary><span class="nc-parts">0/1 parts · next: <span class="task-ref">@17</span> N1</span></summary>'
+assert "tasks A4: a part with no number: next shows its title alone (no stray space)" test "$(grep -c 'next: <span class="task-ref">@17</span> N1<' "$BP")" -eq 1
 assert "tasks A4: one bar per card with parts: 4" test "$(grep -o '<progress' "$BP" | wc -l)" -eq 4
 # A5: Next lists the top-level ideas in stored order
-assert "tasks A5: the ideas' labels, numbers and titles, in stored order, one with a/b parts" test "$(bitems "$BP" next)" = 'next-item | zed | zed · no theme 1 Zed idea gamma
-next-item | app | app · Speed 7 Idea with parts alpha 1/2 parts
-next-item | app | app · no theme 10 Idea no parts alpha
-next-item | (no repo) | no repo · Q Beta idea beta'
-assert_contains "tasks A5: the item's html: the row, then a/b parts" "$BD" '<span class="task-title">Idea with parts</span><span class="card-epic">alpha</span><span class="task-kids">1/2 parts</span></div></li>'
+assert "tasks A5: the ideas' labels, numbers and titles, in stored order, one with a/b parts" test "$(bitems "$BP" next)" = 'next-item | zed | zed · no theme 1 @1 Zed idea gamma
+next-item | app | app · Speed 7 @19 Idea with parts alpha 1/2 parts
+next-item | app | app · no theme 10 @24 Idea no parts alpha
+next-item | (no repo) | no repo · Q @29 Beta idea beta'
+assert_contains "tasks A5: the item's html: the row, then a/b parts" "$BD" '<a href="#task-19"><span class="task-title">Idea with parts</span></a><span class="card-epic">alpha</span></div><details class="parts"><summary><span class="task-kids">1/2 parts</span></summary>'
 # A6: the epic name shows once two epics have stories
-assert_contains "tasks A6: three epics with stories: a card shows its epic" "$BD" '<span class="task-title">Beta going</span><span class="card-epic">beta</span>'
+assert_contains "tasks A6: three epics with stories: a card shows its epic" "$BD" '<span class="task-title">Beta going</span></a><span class="card-epic">beta</span>'
 bstore ep1 '{"epics": [{"name": "solo", "repo": "app", "stories": [["1", "Only going", "", "in progress", [], "Quality"], ["2", "Only idea", "", "idea"]]}, {"name": "empty", "repo": "app", "stories": []}], "colours": [["app", "Quality", "teal"]]}'
 assert_not_contains "tasks A6: one epic with stories and an empty epic: no epic name on the cards" "$(bsec "$BP" now)" 'card-epic'
 assert_not_contains "tasks A6: nor on the items" "$(bsec "$BP" next)" 'card-epic'
-assert "tasks A6: and its card and item read without it" test "$(bitems "$BP" now; bitems "$BP" next)" = 'now-card nc-teal | app | app · Quality 1 Only going
-next-item | app | app · no theme 2 Only idea'
+assert "tasks A6: and its card and item read without it" test "$(bitems "$BP" now; bitems "$BP" next)" = 'now-card nc-teal | app | app · Quality 1 @1 Only going
+next-item | app | app · no theme 2 @2 Only idea'
 bstore ep2 '{"epics": [{"name": "one", "repo": "app", "stories": [["1", "First going", "", "in progress"]]}, {"name": "two", "repo": "app", "stories": [["1", "Second idea", "", "idea"]]}]}'
-assert "tasks A6: two epics with stories: each card and item shows its epic, even in one repo" test "$(bitems "$BP" now; bitems "$BP" next)" = 'now-card | app | app · no theme 1 First going one
-next-item | app | app · no theme 1 Second idea two'
+assert "tasks A6: two epics with stories: each card and item shows its epic, even in one repo" test "$(bitems "$BP" now; bitems "$BP" next)" = 'now-card | app | app · no theme 1 @1 First going one
+next-item | app | app · no theme 1 @2 Second idea two'
 # A7: the legend
 assert "tasks A7: one item per (repo, theme) of the Now and Next stories, by theme then repo, no theme last; Gone (done only) is absent" test "$(blegend "$TD/bd/tasks.html")" = '(no repo) | no repo · Blk | grey
 (no repo) | no repo · Nocol | grey
@@ -2582,7 +2586,7 @@ bstore xs '{"epics": [
 sql "$TMP/bs-xs/tasks.db" "UPDATE epics SET repo = '<r>&' WHERE name = 'plain'; UPDATE stories SET number = '<n>\"><img src=x onerror=1>' WHERE title = '<b>x</b>&'; UPDATE stories SET number = '<p>&' WHERE title = '<u>p</u>&'"
 rt xs "$TMP/bs-xs" "$TMP/bt-xs" >/dev/null; XB="$(cat "$BP")"
 for want in '<span class="task-title">&lt;b&gt;x&lt;/b&gt;&amp;</span>' '<span class="task-num">&lt;n&gt;&quot;&gt;&lt;img src=x onerror=1&gt;</span>' 'tc-blue">app · &lt;i&gt;</span>' \
-  '<span class="card-epic">&lt;e&gt;&quot;&amp;</span>' 'next: &lt;p&gt;&amp; &lt;u&gt;p&lt;/u&gt;&amp;</span>' '&lt;r&gt;&amp; · &lt;i&gt;</li>' 'data-repo="&lt;r&gt;&amp;"' '<option value="&lt;r&gt;&amp;">&lt;r&gt;&amp;</option>' \
+  '<span class="card-epic">&lt;e&gt;&quot;&amp;</span>' 'next: &lt;p&gt;&amp; <span class="task-ref">@2</span> &lt;u&gt;p&lt;/u&gt;&amp;</span>' '&lt;r&gt;&amp; · &lt;i&gt;</li>' 'data-repo="&lt;r&gt;&amp;"' '<option value="&lt;r&gt;&amp;">&lt;r&gt;&amp;</option>' \
   'app · &lt;i&gt;</li>'; do
   assert_contains "tasks A11: escaped in the html: $want" "$XB" "$want"
 done
@@ -2612,6 +2616,186 @@ done
 assert_not_contains "tasks A14: and not Show done" "$README_T" 'Show done'
 assert_not_contains "tasks A14: nor one link per epic" "$README_T" 'one link per epic'
 assert_contains "tasks A14: the docstring has the Tasks board line" "$(py 'print(r.__doc__)')" "The Tasks board (p_tasks) shows the in-progress top-level stories"
+
+echo "-- task refs, unfolding parts and the details panel (request 28f, part 1)"
+# panel <page.html> <id>: that story's panel
+panel() { python3 -I -B -c 'import re, sys
+print("".join(re.findall(r"<article class=\"story-panel\" id=\"task-%s\">.*?</article>" % sys.argv[2], open(sys.argv[1]).read(), re.S)))' "$1" "$2"; }
+# pids <page.html>: the panels' ids, sorted
+pids() { grep -o '<article class="story-panel" id="task-[0-9]*">' "$1" | grep -o '[0-9]*">' | tr -d '">' | sort -n | tr '\n' ' '; }
+# card <tasks.html> <id>: the Now card or Next line of the story with that id, its fold included
+card() { python3 -I -B -c 'import re, sys
+parts = re.split(r"(?=<li class=\"(?:now-card|next-item))", open(sys.argv[1]).read())
+for p in parts[1:]:
+    if "<a href=\"#task-%s\">" % sys.argv[2] in p.split("</div>")[0]:
+        print(p.split("</ul></details></section>")[0])' "$1" "$2"; }
+# fold <html>: the parts folds' html in it
+fold() { python3 -I -B -c 'import re, sys
+print("".join(re.findall(r"<details class=\"parts\">.*?</details>", sys.argv[1], re.S)))' "$1"; }
+# pcheck <page.html> <mode>: what is wrong in the page, or nothing
+pcheck() { python3 -I -B -c 'import re, sys
+h, mode = open(sys.argv[1]).read(), sys.argv[2]
+panels = re.findall(r"<article class=\"story-panel\".*?</article>", h, re.S)
+if mode == "reflink":  # a ref inside a link
+    print("".join(x for x in re.findall(r"<a\b[^>]*>.*?</a>", h, re.S) if "task-ref" in x))
+elif mode == "links":  # a #task- link with no panel
+    ids = set(re.findall(r" id=\"(task-[0-9]+)\"", h))
+    print(" ".join(sorted(set(re.findall(r"href=\"#(task-[0-9]+)\"", h)) - ids)))
+elif mode == "titles":  # a title that is no link to a panel, other than the panel heading itself
+    rest = re.sub(r"<a href=\"#task-[0-9]+\"><span class=\"task-title\">[^<]*</span></a>", "", h)
+    print(rest.count("<span class=\"task-title\">") - len(panels))
+elif mode == "section":  # a panel inside a section
+    print("".join(s for s in re.findall(r"<section .*?</section>", h, re.S) if "story-panel" in s))
+elif mode == "datarepo":  # a data-repo inside a panel or a parts list
+    inside = panels + re.findall(r"<details class=\"parts\">.*?</details>", h, re.S)
+    print("".join(x for x in inside if "data-repo" in x))
+elif mode == "close":  # panels without the Close link
+    print(sum("<a href=\"#close\">Close</a>" not in p for p in panels))' "$1" "$2"; }
+bstore pn '{"epics": [{"name": "alpha", "repo": "app", "stories": [
+  ["1", "Full", "Full description, all of it.", "in progress", [
+    ["1a", "Part own", "", "done", [], "Speed"],
+    [null, "Part bare", "", "idea", [[null, "Nested under bare", "", "idea"]]],
+    [null, "Part themed", "", "idea", [[null, "Nested under themed", "", "idea"]], "Other"],
+    [null, "Part dropped", "", "dropped"]], "Quality", null, ["docs/a.md", "docs/b.md"]],
+  [null, "Only dropped", "", "in progress", [[null, "Gone part", "", "dropped"]]],
+  [null, "Empty one", "", "idea"],
+  [null, "Only desc", "Just words.", "idea"],
+  [null, "Only part", "", "idea", [[null, "Lone", "", "idea"]]],
+  [null, "Only file", "", "idea", [], null, null, ["docs/c.md"]],
+  [null, "Old full", "Old words.", "done", [[null, "Old part", "", "done", [[null, "Old nested", "", "done"]]]], "Quality", null, ["docs/d.md"]],
+  [null, "Old dropped", "", "dropped"]]}],
+ "colours": [["app", "Quality", "teal"], ["app", "Speed", "amber"], ["app", "Other", "red"]]}'
+PT="$TD/pn/tasks.html"; PD="$TD/pn/done.html"
+# A1, A14: refs and title links on cards and lines
+assert_contains "panels A1: a numbered card reads number, ref, title" "$(card "$PT" 1)" '<span class="task-num">1</span><span class="task-ref">@1</span><a href="#task-1"><span class="task-title">Full</span></a>'
+assert_contains "panels A1: a card without a number reads ref, title" "$(card "$PT" 8)" '</span><span class="task-ref">@8</span><a href="#task-8"><span class="task-title">Only dropped</span></a>'
+assert_not_contains "panels A1: and has no number span" "$(card "$PT" 8)" 'task-num'
+assert_contains "panels A1: a line too" "$(card "$PT" 10)" '</span><span class="task-ref">@10</span><a href="#task-10"><span class="task-title">Empty one</span></a>'
+# A3: Done entries and their parts, at every depth
+assert_contains "panels A3: a Done entry and its parts show the ref before each title, the nested one too" "$(plain "$(dentry "$PD" "Old full")")" "@15 Old full app · Quality Old words. @16 Old part done @17 Old nested done Files (1) docs/d.md"
+assert_contains "panels A14: the Done entry's title opens its panel" "$(dentry "$PD" "Old full")" '<span class="task-ref">@15</span><a href="#task-15"><span class="task-title">Old full</span></a>'
+assert_contains "panels A14: a part on Done" "$(dentry "$PD" "Old full")" '<span class="task-ref">@16</span><a href="#task-16"><span class="task-title">Old part</span></a>'
+assert_contains "panels A14: a nested part on Done" "$(dentry "$PD" "Old full")" '<span class="task-ref">@17</span><a href="#task-17"><span class="task-title">Old nested</span></a>'
+# A4: a ref is never inside a link, and is readable
+for f in "$PT" "$PD"; do
+  b="$(basename "$f")"
+  assert "panels A4: $b has refs" grep -q 'class="task-ref"' "$f"
+  assert "panels A4: no ref inside a link ($b)" test -z "$(pcheck "$f" reflink)"
+  assert "panels A14: every title but a panel's own heading is a link to a panel ($b)" test "$(pcheck "$f" titles)" = 0
+  assert "panels A9: every #task- link has its panel ($b)" test -z "$(pcheck "$f" links)"
+  assert "panels A9: ids are unique ($b)" test -z "$(grep -o ' id="[^"]*"' "$f" | sort | uniq -d)"
+  assert "panels A17: no panel is inside a section ($b)" test -z "$(pcheck "$f" section)"
+  assert "panels A18: every panel has its Close link ($b)" test "$(pcheck "$f" close)" = 0
+  assert_not_contains "panels A18: no element has the id close ($b)" "$(cat "$f")" 'id="close"'
+  assert "panels A20: nothing inside a panel or a parts list has data-repo ($b)" test -z "$(pcheck "$f" datarepo)"
+  assert_not_contains "panels A17: the sidebar lists no panel ($b)" "$(navpairs "$f")" 'task-'
+  no_network "$f" r.html
+done
+assert "panels A4: the ref's colour" test "$(decl .task-ref color)" = "var(--text-secondary)"
+assert "panels A4: and it is small" test "$(decl .task-ref font-size)" = 12px
+# A5, A6, A7: the fold
+for id in 1 12; do
+  assert_contains "panels A5: story $id's parts text is the label of a closed fold" "$(card "$PT" $id)" '<details class="parts"><summary>'
+done
+assert "panels A5: on a card, the direct parts in stored order with number, ref, title and status; no part of a part" test "$(plain "$(fold "$(card "$PT" 1)")")" = "1/3 parts · next: @3 Part bare 1a @2 Part own done @3 Part bare idea @5 Part themed idea @7 Part dropped dropped"
+assert "panels A5: on a line too" test "$(plain "$(fold "$(card "$PT" 12)")")" = "0/1 parts @13 Lone idea"
+assert_contains "panels A14: a part in a fold opens its panel" "$(fold "$(card "$PT" 1)")" '<span class="task-ref">@2</span><a href="#task-2"><span class="task-title">Part own</span></a>'
+ADONE="$(fold "$(card "$TD/bd/tasks.html" 9)")"
+assert "panels A6: [done, dropped, done]: three items" test "$(grep -o '<li class="task' <<<"$ADONE" | wc -l)" -eq 3
+assert "panels A6: the second is struck through" test "$(grep -o '<li class="task[^"]*"' <<<"$ADONE" | tr '\n' ' ')" = '<li class="task" <li class="task done-dropped" <li class="task" '
+assert_contains "panels A6: and not counted" "$ADONE" '2/2 parts'
+assert_not_contains "panels A7: no parts: no fold" "$(card "$TD/bd/tasks.html" 13)" '<details'
+assert_contains "panels A7: (the card is there)" "$(card "$TD/bd/tasks.html" 13)" 'Going no parts'
+assert_not_contains "panels A7: only dropped parts: no fold" "$(card "$TD/bd/tasks.html" 14)" '<details'
+assert_contains "panels A7: (the card is there)" "$(card "$TD/bd/tasks.html" 14)" 'Going dropped parts'
+assert_contains "panels A7: its panel lists the dropped part" "$(plain "$(panel "$TD/bd/tasks.html" 14)")" "Parts @15 D1 dropped"
+assert "panels A16: the panel lies above the refs and folds, so none shows through it" test "$(decl .story-panel z-index)" -gt "$(rule '.now-card .task-ref,.next-item .task-ref,.parts' | tr ';' '\n' | sed -n 's/^z-index://p')"
+assert "panels A16: its padding is inside its width" test "$(decl .story-panel box-sizing)" = border-box
+assert "panels A8: a long next: title wraps in the fold's label" test "$(decl 'section>details details.parts>summary' height)" = auto
+# A9: one panel per story the page lists and per part, and no others
+assert "panels A9: Tasks: the in-progress and idea stories and all their parts" test "$(pids "$PT")" = "1 2 3 4 5 6 7 8 9 10 11 12 13 14 "
+assert "panels A9: Done: the done and dropped stories and all their parts" test "$(pids "$PD")" = "15 16 17 18 "
+# A10: everything about a story
+P1="$(panel "$PT" 1)"
+assert "panels A10: number, ref, title, status, label, description, each part and each file" test "$(plain "$P1")" = "Close 1 @1 Full in progress app · Quality Full description, all of it. Parts 1a @2 Part own done @3 Part bare idea @5 Part themed idea @7 Part dropped dropped Files docs/a.md docs/b.md"
+assert_contains "panels A10: the files are plain text" "$P1" '<ul class="tasks"><li class="done-file">docs/a.md</li><li class="done-file">docs/b.md</li></ul>'
+assert_contains "panels A14: a part in a panel opens its panel" "$P1" '<span class="task-ref">@2</span><a href="#task-2"><span class="task-title">Part own</span></a>'
+# A11: a part's panel names the story directly above it
+assert_contains "panels A11: a part links to its task" "$(panel "$PT" 3)" '<p class="panel-up">Part of <span class="task-num">1</span><span class="task-ref">@1</span><a href="#task-1"><span class="task-title">Full</span></a></p>'
+assert_contains "panels A11: a nested part to the part above it" "$(panel "$PT" 4)" '<p class="panel-up">Part of <span class="task-ref">@3</span><a href="#task-3"><span class="task-title">Part bare</span></a></p>'
+assert_not_contains "panels A11: a top-level story has no such line" "$P1" 'Part of'
+# A12: the theme of the nearest story above
+assert_contains "panels A12: a part with its own theme" "$(panel "$PT" 2)" '<span class="theme-label tc-amber">app · Speed</span>'
+assert_contains "panels A12: a part without one" "$(panel "$PT" 3)" '<span class="theme-label tc-teal">app · Quality</span>'
+assert_contains "panels A12: nested, two levels without one" "$(panel "$PT" 4)" '<span class="theme-label tc-teal">app · Quality</span>'
+assert_contains "panels A12: nested, its parent has its own" "$(panel "$PT" 6)" '<span class="theme-label tc-red">app · Other</span>'
+# A13: empty
+assert_contains "panels A13: nothing to show says so" "$(panel "$PT" 10)" '<p class="empty">No description, parts or files.</p>'
+for id in 11 12 14; do
+  P="$(panel "$PT" $id)"
+  assert_contains "panels A13: panel $id is there" "$P" '<a href="#close">Close</a>'
+  assert_not_contains "panels A13: $id has one of the three: no empty line" "$P" 'No description'
+  assert_not_contains "panels A13: $id: no empty list" "$P" '<ul class="tasks"></ul>'
+done
+assert_not_contains "panels A13: only a description: no heading" "$(panel "$PT" 11)" '<h3>'
+assert "panels A13: only a part: the Parts heading alone" test "$(grep -o '<h3>[^<]*</h3>' <<<"$(panel "$PT" 12)")" = '<h3>Parts</h3>'
+assert "panels A13: only a file: the Files heading alone" test "$(grep -o '<h3>[^<]*</h3>' <<<"$(panel "$PT" 14)")" = '<h3>Files</h3>'
+# A15: the whole card or line is the link's, but for the ref and the fold
+assert "panels A15: the title's link is stretched over its card or line" test "$(rule '.now-card>.task-row>a::after,.next-item>.task-row>a::after')" = 'content:"";position:absolute;inset:0'
+assert "panels A15: inside the card" test "$(decl .now-card position)" = relative
+assert "panels A15: inside the line" test "$(decl .next-item position)" = relative
+assert "panels A15: the ref and the fold are above it" test "$(rule '.now-card .task-ref,.next-item .task-ref,.parts')" = "position:relative;z-index:1"
+assert "panels A15: a closed fold takes only its label's width" test "$(decl .parts width)" = fit-content
+# A16: hidden until targeted, at the right over the page
+assert "panels A16: hidden" test "$(decl .story-panel display)" = none
+assert "panels A16: fixed" test "$(decl .story-panel position)" = fixed
+assert "panels A16: at the right, full height" test "$(decl .story-panel right) $(decl .story-panel top) $(decl .story-panel bottom)" = "0 0 0"
+assert "panels A16: its width" test "$(decl .story-panel width)" = "min(480px,100%)"
+assert "panels A16: scrolls on its own" test "$(decl .story-panel overflow-y)" = auto
+assert "panels A16: with its own background" test "$(decl .story-panel background)" = "var(--surface-1)"
+assert "panels A16: shown when targeted" test "$(decl .story-panel:target display)" = block
+# A19: Esc and the focus, in the served page only
+PANELJS="$(cat <<'JS'
+  var opener = null;
+  document.addEventListener("click", function (ev) {
+    var a = ev.target.closest('a[href^="#task-"]');
+    if (a && !a.closest(".story-panel")) opener = a;
+  });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && /^#task-[0-9]/.test(location.hash)) location.hash = "close";
+  });
+  window.addEventListener("hashchange", function () {
+    if (location.hash === "#close" && opener) opener.focus({preventScroll: true});
+  });
+  if (!b || !n) return;
+JS
+)"
+for f in "$PT" "$PD"; do
+  assert_contains "panels A19: the served script's Esc and focus block, before the Refresh guard ($(basename "$f"))" "$(served "$f")" "$PANELJS"
+done
+# A21: escaped in panels and folds
+bstore px '{"epics": [{"name": "e", "repo": "r", "stories": [
+  [null, "<b>top</b>", "<d>&", "in progress", [[null, "<u>part</u>", "", "idea", [[null, "deep", "", "idea"]]]], "<i>", null, ["docs/<s>.md"]]]}]}'
+sql "$TMP/bs-px/tasks.db" "UPDATE epics SET repo = '<r>'; UPDATE stories SET number = '<n>' WHERE title = '<b>top</b>'"
+rt px "$TMP/bs-px" "$TMP/bt-px" >/dev/null; PX="$TD/px/tasks.html"
+X1="$(panel "$PX" 1)"
+for want in '<span class="task-num">&lt;n&gt;</span>' '&lt;b&gt;top&lt;/b&gt;' '&lt;d&gt;&amp;' 'docs/&lt;s&gt;.md' '&lt;r&gt; · &lt;i&gt;' '&lt;u&gt;part&lt;/u&gt;'; do
+  assert_contains "panels A21: escaped in the panel: $want" "$X1" "$want"
+done
+assert_contains "panels A21: the parent's title and number in the part's panel" "$(panel "$PX" 2)" '<p class="panel-up">Part of <span class="task-num">&lt;n&gt;</span><span class="task-ref">@1</span><a href="#task-1"><span class="task-title">&lt;b&gt;top&lt;/b&gt;</span></a></p>'
+assert_contains "panels A21: escaped in the fold" "$(fold "$(card "$PX" 1)")" '&lt;u&gt;part&lt;/u&gt;'
+for raw in '<b>top' '<u>' '<d>' '<s>' '<i>' '<r>' '<n>'; do
+  assert_not_contains "panels A21: no raw $raw" "$(cat "$PX")" "$raw"
+done
+# A7: a Next line whose only part is dropped
+bstore nl '{"epics": [{"name": "a", "repo": "app", "stories": [[null, "Line dropped parts", "", "idea", [[null, "Gone", "", "dropped"]]]]}]}'
+assert_contains "panels A7: (the line is there)" "$(card "$BP" 1)" 'Line dropped parts'
+assert_not_contains "panels A7: only dropped parts: a line has no fold either" "$(card "$BP" 1)" '<details'
+# A23: the docs
+for want in '@<id>' 'details panel' "\`Esc\`" 'No description, parts or files.'; do
+  assert_contains "panels A23: the README names $want" "$README_T" "$want"
+done
+assert_contains "panels A23: the docstring names the panel" "$(py 'print(r.__doc__)')" "details panel per story and part (story_panel)"
 
 echo "-- no bytecode in the checkout"
 assert "no __pycache__ in scripts/" test -z "$(find "$ROOT/scripts" -name __pycache__)"

@@ -18,7 +18,7 @@ claude/themes/*
 !claude/themes/iris-neon-dark.json
 !claude/themes/iris-neon-light.json
 
-# Python bytecode (a review session that imports apps/stats/stats.py would write it)
+# Python bytecode (a review session that imports claude/statusline.py would write it)
 __pycache__/
 
 # Stats data lives in the state dir (~/.local/state), never in the repo (the pre-commit hook also refuses it)

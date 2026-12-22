@@ -161,4 +161,11 @@ assert_contains "a name that isn't a plain word: reported"  "$got" "isn't a plai
 assert_contains "a name that isn't a plain word: shows it"  "$got" '"$name"'
 assert_contains "a name that isn't a plain word: names the doc" "$got" "scripts/queue/stats-contract.md"
 
+# --- the contract doc says where the stats app is, and warns that no test here runs it ---
+doc="$(tr '\n' ' ' < "$ROOT/scripts/queue/stats-contract.md")"
+assert_contains "doc: the stats app is in a separate private repo" "$doc" "separate private repo"
+assert_not_contains "doc: gives no path to the app" "$doc" "apps/"
+assert_contains "doc: warns that no test here runs the stats app" "$doc" "No test in this repo runs the stats app."
+assert_contains "doc: warns that a queue change can pass here and break the app" "$doc" "passes here even when it breaks the app"
+
 finish

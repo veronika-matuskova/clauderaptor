@@ -36,7 +36,7 @@ for t in tests/test_*.sh; do names+=("$t"); done
 job() {
   local i="$1" name="$2" rc
   if [ "$name" = shellcheck ]; then
-    if shellcheck -x scripts/*.sh scripts/*/*.sh apps/*/*.sh tests/*.sh .githooks/pre-commit >"$d/$i.out" 2>&1; then
+    if shellcheck -x scripts/*.sh scripts/*/*.sh tests/*.sh .githooks/pre-commit >"$d/$i.out" 2>&1; then
       echo "  ok   no warnings" >> "$d/$i.out"; echo ok > "$d/$i.tmp"; else echo fail > "$d/$i.tmp"; fi
   else
     bash "$name" >"$d/$i.out" 2>&1; rc=$?

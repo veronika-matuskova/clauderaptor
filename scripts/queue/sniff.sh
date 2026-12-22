@@ -1153,7 +1153,7 @@ PY
 )"
 # In the background, so that the trap runs when a TERM, INT or HUP comes, not after Python ends: it passes a
 # TERM on to Python, which stops its session. <&0: a background command's stdin would be /dev/null.
-signals=0; pid=""
+signals=0; pid=""; rc=127   # rc stays 127 when python3 isn't found: the first wait then returns 127
 trap 'signals=$((signals + 1)); [ -z "$pid" ] || kill "$pid" 2>/dev/null' INT TERM HUP
 python3 -I -c "$code" "$top" "$sha" "$events" "$input" "$brief" "$session" "$author" "$answer" "$HERE" \
   "${SNIFF_CONFIG:-$HERE/sniff.conf}" "$findings" <&0 &

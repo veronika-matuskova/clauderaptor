@@ -1448,6 +1448,42 @@ until_ok 15 ended "$sp" || kill -9 "$sp"
 wait "$sp"; rc=$?
 assert "ignored HUP: exit 0" test "$rc" = 0
 assert "ignored HUP: the result" test "$(cat "$TMP/stop-out")" = "Flags: 0 hard, 0 soft"
+# A signal that comes after the session has ended, before the result is printed: a python3 that sends itself a TERM
+# at the sniff's first print to stdout. The session answers at once, and the text has a hard flag.
+mkdir -p "$TMP/latepy"
+cat > "$TMP/latepy/python3" <<EOF
+#!/usr/bin/env bash
+if [ "\${2:-}" = -c ] && [[ "\$3" == *"def on_signal"* ]]; then
+  code='import builtins, os, signal
+_print = builtins.print
+def late(*a, **k):
+    if k.get("file") is None and not os.path.exists("$TMP/stop-late"):
+        open("$TMP/stop-late", "w").close()
+        os.kill(os.getpid(), signal.SIGTERM)
+    _print(*a, **k)
+builtins.print = late
+'"\$3"
+  set -- "\$1" "\$2" "\$code" "\${@:4}"
+fi
+exec "$(command -v python3)" "\$@"
+EOF
+chmod +x "$TMP/latepy/python3"
+printf 'a.js:100.\n' > "$TMP/in.md"
+rm -f "$TMP/stop-late"
+PATH="$TMP/latepy:$PATH" start "$dflt" "$TMP/in.md" --session --author reviewer
+touch "$TMP/stop-go"
+stopped "stop after the session, before the result"
+assert "stop after the session, before the result: the session ran" test -e "$TMP/stop-up"
+assert "stop after the session, before the result: the signal was sent" test -e "$TMP/stop-late"
 rm "$TMP/stop-answers"
+
+echo "-- no python3 on the PATH: the sniff didn't run"
+mkdir -p "$TMP/nopy"
+for c in bash cat dirname readlink git; do ln -s "$(command -v "$c")" "$TMP/nopy/$c"; done
+printf 'Plain.\n' > "$TMP/in.md"
+PATH="$TMP/nopy" bash "$S" "$TMP/in.md" --repo "$R" >"$TMP/nopy-out" 2>"$TMP/nopy-err"; rc=$?
+assert "no python3: exit 4" test "$rc" = 4
+assert_contains "no python3: says the sniff failed" "$(cat "$TMP/nopy-err")" "sniff: the sniff failed (python exit 127)"
+assert "no python3: prints no result" test ! -s "$TMP/nopy-out"
 
 finish

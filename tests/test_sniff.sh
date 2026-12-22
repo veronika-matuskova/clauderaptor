@@ -1303,4 +1303,187 @@ assert_not_contains "A3 (4b): master as the only default branch: not master's ti
 assert "A6 (4b): no --findings run called claude" test ! -e "$TMP/claude-calls"
 assert "A6 (4b): no --findings run called the session stub" test ! -e "$TMP/session-calls"
 
+echo "-- a stopped sniff (TERM, INT, HUP to sniff.sh alone): its session ends, exit 4, nothing left behind"
+# A stub claude that runs until it is stopped, 30 s at most. It records its own pid, timeout's and its sleep's.
+# With $TMP/stop-slow it takes a second to end after a TERM. With $TMP/stop-go it answers once that file is there.
+mkdir -p "$TMP/kbin" "$TMP/stopd"
+cat > "$TMP/kbin/claude" <<EOF
+#!/usr/bin/env bash
+echo "\$\$ \$PPID" >> "$TMP/stop-pids"
+[ -f "$TMP/stop-slow" ] && trap 'sleep 1; touch "$TMP/stop-ended"; exit 1' TERM
+if [ -f "$TMP/stop-answers" ]; then
+  touch "$TMP/stop-up"; for _ in \$(seq 300); do [ -f "$TMP/stop-go" ] && break; sleep 0.1; done
+  echo '{"result": "Claims: 0\nRequests: 0"}'; exit 0
+fi
+sleep 30 & echo \$! >> "$TMP/stop-pids"
+touch "$TMP/stop-up"; wait
+EOF
+chmod +x "$TMP/kbin/claude"
+# until_ok <seconds> <command...>: retries the command until it succeeds, or fails after the deadline
+until_ok() { local end=$((SECONDS + $1)); shift; until "$@"; do [ "$SECONDS" -lt "$end" ] || return 1; sleep 0.05; done; }
+# shellcheck disable=SC2329  # run through until_ok
+ended() { ! kill -0 "$1" 2>/dev/null; }
+# No process of the sniff is left: the stub's, and any whose arguments name the repo (python, review.sh).
+# shellcheck disable=SC2329  # run through until_ok
+none_left() {
+  local p
+  # shellcheck disable=SC2013  # pids
+  for p in $(cat "$TMP/stop-pids" 2>/dev/null); do ended "$p" || return 1; done
+  ! pgrep -f -- "$R" >/dev/null
+}
+# start <env option> <args...>: sniff.sh in the background (sp), with no signal ignored unless the option says so.
+# Its stdin is $stop_in, set here: a redirect on the call wouldn't reach a background command in a function.
+stop_in=/dev/null
+start() {
+  local opt="$1"; shift
+  rm -f "$TMP"/stop-{pids,up,ended,go,early,nopid}
+  TMPDIR="$TMP/stopd" PATH="$TMP/kbin:$PATH" env "$opt" bash "$S" "$@" --repo "$R" <"$stop_in" >"$TMP/stop-out" 2>"$TMP/stop-err" &
+  sp=$!
+}
+# stopped <name>: sniff.sh ends by itself, as a stopped sniff. Then kills whatever a failure left behind.
+stopped() {
+  local p
+  until_ok 15 ended "$sp" || kill -9 "$sp"
+  wait "$sp"; rc=$?
+  assert "$1: exit 4" test "$rc" = 4
+  assert "$1: says it was stopped" test "$(cat "$TMP/stop-err")" = "sniff: stopped by a signal, no result"
+  assert "$1: prints nothing, no Flags line" test ! -s "$TMP/stop-out"
+  assert "$1: no process left" until_ok 3 none_left
+  p="$(find "$TMP/stopd" -mindepth 1)"
+  assert "$1: no temp folder left" test -z "$p"
+  [ -z "$p" ] || printf '       left: %s\n' "$p"
+  # shellcheck disable=SC2046  # pids
+  kill $(cat "$TMP/stop-pids" 2>/dev/null) $(pgrep -f -- "$R") 2>/dev/null
+  rm -rf "$TMP/stopd"/*
+}
+dflt="--default-signal=INT,TERM,HUP"
+printf 'Plain.\n' > "$TMP/in.md"
+for s in TERM INT HUP; do
+  start "$dflt" "$TMP/in.md" --session --author reviewer
+  assert "stop $s --session: the session started" until_ok 20 test -e "$TMP/stop-up"
+  kill -s "$s" "$sp"
+  stopped "stop $s --session"
+done
+printf 'Answer 1: a.js:100.\n' > "$TMP/in.md"
+start "$dflt" "$TMP/in.md" --answer "$TMP/earlier.txt"
+assert "stop TERM --answer: the session started" until_ok 20 test -e "$TMP/stop-up"
+kill "$sp"
+stopped "stop TERM --answer"
+# A session that takes a while to end is waited for, also when a second signal comes meanwhile.
+touch "$TMP/stop-slow"; printf 'Plain.\n' > "$TMP/in.md"
+start "$dflt" "$TMP/in.md" --session --author reviewer
+assert "stop twice: the session started" until_ok 20 test -e "$TMP/stop-up"
+kill "$sp"; sleep 0.2; kill "$sp" 2>/dev/null
+until_ok 15 ended "$sp"
+assert "stop twice: the session had ended when sniff.sh did" test -e "$TMP/stop-ended"
+stopped "stop twice"
+rm "$TMP/stop-slow"
+# Before the session: python waits for its input on stdin (-), with its handlers set (TERM caught: bit 0x4000).
+# shellcheck disable=SC2329  # run through until_ok
+catches_term() {
+  local c m
+  c="$(pgrep -P "$sp" python)" || return 1
+  [ "$(readlink "/proc/$c/fd/0")" = "$TMP/fifo" ] || return 1
+  m="$(awk '/^SigCgt:/ { print $2 }' "/proc/$c/status")"
+  [ -n "$m" ] && (( 0x$m & 0x4000 ))
+}
+mkfifo "$TMP/fifo"; exec 9<>"$TMP/fifo"
+for s in TERM INT; do
+  stop_in="$TMP/fifo"
+  start "$dflt" - --session --author reviewer
+  assert "stop $s before the session: reading stdin" until_ok 20 catches_term
+  kill -s "$s" "$sp"
+  stopped "stop $s before the session"
+  assert "stop $s before the session: claude never called" test ! -e "$TMP/stop-pids"
+done
+exec 9>&-
+stop_in=/dev/null
+# Stopped while python still starts, before it has any handler: a python3 that only sleeps.
+mkdir -p "$TMP/slowpy"; printf '#!/usr/bin/env bash\ntouch "%s"\nexec sleep 30\n' "$TMP/stop-up" > "$TMP/slowpy/python3"
+chmod +x "$TMP/slowpy/python3"
+PATH="$TMP/slowpy:$PATH" start "$dflt" "$TMP/in.md"
+assert "stop while python starts: it started" until_ok 20 test -e "$TMP/stop-up"
+kill "$sp"
+stopped "stop while python starts"
+# A signal that comes while review.sh is starting, before python has its process: a python3 that sends itself a
+# TERM right after it started the session.
+mkdir -p "$TMP/earlypy"
+cat > "$TMP/earlypy/python3" <<EOF
+#!/usr/bin/env bash
+if [ "\${2:-}" = -c ]; then
+  code='import os, signal, subprocess
+class Early(subprocess.Popen):
+    def __init__(self, args, *a, **k):
+        super().__init__(args, *a, **k)
+        if "--sniff" in args:
+            open("$TMP/stop-early", "w").close()
+            os.kill(os.getpid(), signal.SIGTERM)
+subprocess.Popen = Early
+'"\$3"
+  set -- "\$1" "\$2" "\$code" "\${@:4}"
+fi
+exec "$(command -v python3)" "\$@"
+EOF
+chmod +x "$TMP/earlypy/python3"
+printf 'Plain.\n' > "$TMP/in.md"
+PATH="$TMP/earlypy:$PATH" start "$dflt" "$TMP/in.md" --session --author reviewer
+stopped "stop while review.sh starts"
+assert "stop while review.sh starts: the signal was sent" test -e "$TMP/stop-early"
+# A signal that comes before the shell knows python's pid: a DEBUG trap (BASH_ENV) sends it just before that.
+cat > "$TMP/early.sh" <<EOF
+if [ "\$0" = "$S" ]; then
+  trap 'if [ "\$BASH_COMMAND" = "pid=\\\$!" ]; then touch "$TMP/stop-nopid"; kill -TERM \$\$; fi' DEBUG
+fi
+EOF
+BASH_ENV="$TMP/early.sh" start "$dflt" "$TMP/in.md" --session --author reviewer
+stopped "stop before the pid is known"
+assert "stop before the pid is known: the signal was sent" test -e "$TMP/stop-nopid"
+# A HUP that the caller ignores (nohup) stays ignored, also by python: the session runs to its end.
+touch "$TMP/stop-answers"
+start --ignore-signal=HUP "$TMP/in.md" --session --author reviewer
+assert "ignored HUP: the session started" until_ok 20 test -e "$TMP/stop-up"
+kill -HUP "$sp" "$(pgrep -P "$sp" python)"
+touch "$TMP/stop-go"
+until_ok 15 ended "$sp" || kill -9 "$sp"
+wait "$sp"; rc=$?
+assert "ignored HUP: exit 0" test "$rc" = 0
+assert "ignored HUP: the result" test "$(cat "$TMP/stop-out")" = "Flags: 0 hard, 0 soft"
+# A signal that comes after the session has ended, before the result is printed: a python3 that sends itself a TERM
+# at the sniff's first print to stdout. The session answers at once, and the text has a hard flag.
+mkdir -p "$TMP/latepy"
+cat > "$TMP/latepy/python3" <<EOF
+#!/usr/bin/env bash
+if [ "\${2:-}" = -c ] && [[ "\$3" == *"def on_signal"* ]]; then
+  code='import builtins, os, signal
+_print = builtins.print
+def late(*a, **k):
+    if k.get("file") is None and not os.path.exists("$TMP/stop-late"):
+        open("$TMP/stop-late", "w").close()
+        os.kill(os.getpid(), signal.SIGTERM)
+    _print(*a, **k)
+builtins.print = late
+'"\$3"
+  set -- "\$1" "\$2" "\$code" "\${@:4}"
+fi
+exec "$(command -v python3)" "\$@"
+EOF
+chmod +x "$TMP/latepy/python3"
+printf 'a.js:100.\n' > "$TMP/in.md"
+rm -f "$TMP/stop-late"
+PATH="$TMP/latepy:$PATH" start "$dflt" "$TMP/in.md" --session --author reviewer
+touch "$TMP/stop-go"
+stopped "stop after the session, before the result"
+assert "stop after the session, before the result: the session ran" test -e "$TMP/stop-up"
+assert "stop after the session, before the result: the signal was sent" test -e "$TMP/stop-late"
+rm "$TMP/stop-answers"
+
+echo "-- no python3 on the PATH: the sniff didn't run"
+mkdir -p "$TMP/nopy"
+for c in bash cat dirname readlink git; do ln -s "$(command -v "$c")" "$TMP/nopy/$c"; done
+printf 'Plain.\n' > "$TMP/in.md"
+PATH="$TMP/nopy" bash "$S" "$TMP/in.md" --repo "$R" >"$TMP/nopy-out" 2>"$TMP/nopy-err"; rc=$?
+assert "no python3: exit 4" test "$rc" = 4
+assert_contains "no python3: says the sniff failed" "$(cat "$TMP/nopy-err")" "sniff: the sniff failed (python exit 127)"
+assert "no python3: prints no result" test ! -s "$TMP/nopy-out"
+
 finish

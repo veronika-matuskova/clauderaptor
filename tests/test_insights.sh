@@ -36,12 +36,19 @@ stub claude <<'EOF'
 printf '%s\0' "$@" >"$STUB/args"
 echo called >>"$STUB/calls"
 pwd >"$STUB/cwd"
+ls -A >"$STUB/files"
+"$REAL_TIMEOUT" 2 cat >"$STUB/stdin"
 git rev-parse --show-toplevel >"$STUB/tree" 2>/dev/null
 cp digest.md user-messages.md "$STUB/"
 echo $$ >"$STUB/pid"
 [ ! -e "$STUB/linger" ] || { sleep 30 >/dev/null 2>&1 </dev/null & echo $! >"$STUB/lingerpid"; }
 if [ -e "$STUB/hold" ]; then : >"$STUB/holding"; while [ ! -e "$STUB/release" ]; do sleep 0.05; done; fi
 [ ! -e "$STUB/sleep" ] || exec sleep 30
+# a session that takes a moment to stop
+if [ -e "$STUB/slow-stop" ]; then
+  trap 'sleep 1; : >"$STUB/stopped"; exit 0' TERM
+  : >"$STUB/waiting"; sleep 30 & wait
+fi
 cat "$STUB/out"
 cat "$STUB/err" >&2
 exit "$(cat "$STUB/rc")"
@@ -63,10 +70,14 @@ export PATH="$BIN:$PATH"
 # The stats app's stand-in: logs its arguments, adds a job to the db, can fail
 INGEST="$TMP/ingest.py"
 cat >"$INGEST" <<'EOF'
-import datetime, os, sqlite3, sys
+import datetime, os, sqlite3, sys, time
 stub = os.environ["STUB"]
 with open(stub + "/ingest", "a") as f:
     f.write(" ".join(sys.argv[1:]) + "\n")
+if os.path.exists(stub + "/ingest-slow"):
+    with open(stub + "/ingest-at", "w") as f:
+        f.write(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    time.sleep(1.1)
 if os.path.exists(stub + "/ingest-fails"):
     print("Traceback (made up)")
     sys.exit("ingest: the made-up source is gone\n")
@@ -168,6 +179,8 @@ assert "no cost: saved" test "$RC" -eq 0
 assert "no cost: empty field" grep -qx 'cost_usd:' "$OUT"
 reset; answer "$(good_answer)" '{"total_cost_usd": true}'; review
 assert "a cost that isn't a number: empty field" grep -qx 'cost_usd:' "$OUT"
+reset; answer "$(good_answer)" '{"total_cost_usd": 3}'; review
+assert "a whole-number cost: two decimals" test "$(field "$OUT" cost_usd)" = 3.00
 reset; (cd "$TMP" && printf 'stats_ingest=ingest.py\nstats_db=stats.db\n' >"$CONF" && "$SCRIPT" private >/dev/null 2>&1)
 mapfile -d '' args <"$STUB/args"
 assert_contains "relative settings and folder: saved, the db's full path in the prompt" "${args[1]}" "open it with mode=ro): $DB"
@@ -216,6 +229,18 @@ for ago in 1 60; do
   assert "to $ago s ago runs" test "$RC" -eq 0
 done
 
+reset; : >"$STUB/ingest-slow"; review
+assert "the period ends before the refresh" test ! "$(field "$OUT" to)" \> "$(cat "$STUB/ingest-at")"
+# 23:30 UTC is already the next day two hours east
+reset; TZ=Etc/GMT-2 FAKE_NOW="$("$REAL_DATE" -u -d '2026-03-10 23:30' +%s)" review
+assert "the local date names the file" test "$OUT" = "$PRIV/insights/2026-03-11.md"
+assert "the local date in the header, UTC in the period" test "$(field "$OUT" date) $(field "$OUT" to)" = \
+  "2026-03-11 2026-03-10T23:30:00Z"
+reset; mkdir "$PRIV/insights/folder.md"; review
+assert "a folder named like a review: saved" test "$RC" -eq 0
+mapfile -d '' args <"$STUB/args"
+assert_contains "a folder named like a review: not listed" "${args[1]}" "- Earlier reviews: none"
+
 echo "-- the session's flags, settings and folder (A5, A6, A7)"
 reset; review
 mapfile -d '' args <"$STUB/args"
@@ -238,6 +263,9 @@ mv "$CONF.away" "$CONF"
 assert "through capped.sh" test "$(cat "$STUB/capped")" = "claude -p"
 assert "default time limit" test "$(cat "$STUB/timeout")" = "-k 30 1800"
 cwd="$(cat "$STUB/cwd")"
+assert "the session's folder holds only the digest's files" test "$(cat "$STUB/files")" = $'digest.md\nuser-messages.md'
+reset; "$SCRIPT" "$PRIV" <<<"made-up input" >/dev/null 2>&1
+assert "the session gets no input" test -e "$STUB/stdin" -a ! -s "$STUB/stdin"
 assert "session in a temp folder" test "${cwd#"$TMPDIR"/}" != "$cwd"
 assert "not in a git work tree" test ! -s "$STUB/tree"
 assert "session folder removed after a good run" test ! -e "$cwd"
@@ -296,6 +324,9 @@ refused "no stats_db" "no stats_db in $CONF: set it to the stats app's db"
 reset; printf 'stats_ingest=%q\nstats_db=%q\n' "$TMP/gone.py" "$DB" >"$CONF"; review
 refused "no stats script" "no file $TMP/gone.py: set stats_ingest in $CONF to the stats app's Python script"
 reset; printf 'return 3\n' >"$CONF"; review; refused "a broken settings file" "can't read $CONF"
+reset; printf 'echo chatter\nstats_ingest=%q\nstats_db=$NO_SUCH_VARIABLE%q\n' "$INGEST" "$DB" >"$CONF"; review
+assert "a settings file with an unset variable and output: saved" test "$RC" -eq 0
+assert "only the saved path is printed" test -f "$OUT"
 reset; mv "$CONF" "$TMP/other.conf"; INSIGHTS_CONFIG="$TMP/other.conf" review
 assert "INSIGHTS_CONFIG names another file" test "$RC" -eq 0
 reset; mkdir -p "$HOME/.config/clauderaptor"; mv "$CONF" "$HOME/.config/clauderaptor/insights.conf"
@@ -319,6 +350,8 @@ reset; mv "$PRIV" "$REPO/private"; run
 assert "default folder: exit 0" test "$RC" -eq 0
 assert_contains "default folder: private/ of the script's checkout" "$OUT" "$REPO/private/insights/"
 rm -rf "$REPO/private"
+reset; ln -s "$PRIV" "$TMP/link"; run "$TMP/link"
+assert "a link to the private repo: saved" test "$RC" -eq 0 -a -f "$OUT"
 
 echo "-- the refresh or the digest fails (A11)"
 reset; : >"$STUB/ingest-fails"; BEFORE="$(snapshot)"; review
@@ -345,8 +378,8 @@ for rc in 1 0; do
 done
 reset; answer "" '{"subtype": "error_during_execution"}'
 fail_case "an error subtype" "the session failed: error_during_execution (session sess-1)"
-reset; : >"$STUB/out"; printf 'noise\nError: sandbox required but unavailable\n\n' >"$STUB/err"; echo 1 >"$STUB/rc"
-fail_case "sandbox can't start" "the session failed (exit 1): Error: sandbox required but unavailable; nothing saved"
+reset; : >"$STUB/out"; printf 'noise\nError: sandbox required but unavailable \xc3\n\n' >"$STUB/err"; echo 1 >"$STUB/rc"
+fail_case "sandbox can't start" "the session failed (exit 1): Error: sandbox required but unavailable"
 reset; : >"$STUB/out"; echo 7 >"$STUB/rc"
 fail_case "no output at all" "the session failed (exit 7); nothing saved"
 reset; echo 1 >"$STUB/rc"; echo "made-up crash" >"$STUB/err"
@@ -426,15 +459,22 @@ assert_contains "no temp folder: message" "$ERR" "insights: can't create a temp 
 no_stub "no temp folder"
 
 echo "-- stopped during the session (A18)"
-for sig in TERM HUP; do
+for sig in INT TERM HUP; do
   reset; : >"$STUB/sleep"; BEFORE="$(snapshot)"
+  set -m   # a background job would ignore INT
   "$SCRIPT" "$PRIV" >"$TMP/out" 2>"$TMP/err" & pid=$!
+  set +m
   assert "$sig: the session started" await "$STUB/pid"
   sleep 0.2; stubpid="$(cat "$STUB/pid")"
   kill -"$sig" "$pid"; wait "$pid"; RC=$?; OUT="$(cat "$TMP/out")"; ERR="$(cat "$TMP/err")"
   failed "$sig" "stopped, and so was the claude -p session; nothing saved"
   assert "$sig: the session's process is gone" test ! -e "/proc/$stubpid"
 done
+reset; : >"$STUB/slow-stop"
+"$SCRIPT" "$PRIV" >"$TMP/out" 2>"$TMP/err" & pid=$!
+assert "slow stop: the session waits" await "$STUB/waiting"
+kill -TERM "$pid"; wait "$pid"
+assert "the script waits for the session to end" test -e "$STUB/stopped"
 
 echo "-- the prompt (A19)"
 reset; old 2026-01-01.md "$(iso $((NOW - 7200)))"; printf 'no header\n' >"$PRIV/insights/notes.md"; FAKE_NOW=$NOW review

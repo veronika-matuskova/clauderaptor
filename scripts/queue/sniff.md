@@ -61,10 +61,13 @@ answer to request n is the block that starts with `Answer <n>:`. For each reques
 
 `Answered <n>: yes|no — <why>`
 
-- `yes` only when the block gives the evidence the request asked for, in the form it asked for, and that evidence
-  is in the repo at the commit (the file:line has what it says, the test asserts it, the command's output shows
-  it, the measurement has a before and an after).
-- `no` when there is no block, when it argues instead of showing evidence, or when the evidence isn't there.
+- `yes` only when the block gives the evidence the request asked for, in the form it asked for (the file:line has
+  what it says, the test asserts it, the command's output shows it, the measurement has a before and an after).
+  Evidence in the repo must be there at the commit. Evidence from outside the repo must be quoted in the block
+  itself (the command and its output, the log line, the measurement before and after): then don't look for it in
+  the repo, and a soft `missing reference` flag on it is no reason for `no`.
+- `no` when there is no block, when it argues instead of showing evidence, when it only names a file outside the
+  repo and quotes nothing from it, or when the evidence isn't there.
 
 There is no second round: print no requests in this mode.
 

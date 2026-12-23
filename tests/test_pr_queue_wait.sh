@@ -192,6 +192,12 @@ line MERGED fix/other >/dev/null
 waitq "$R" fix/x
 ends "A10: only other branches" 3 "$(m_died fix/x)"
 
+# Only a whole line is the mark: a description that names it doesn't count.
+clear_q; job "done" 1-fix-x fix/x; sed -i 's/^description=.*/description=handle abandoned=1/' "$RQ/done/1-fix-x.job"
+want="$(line MERGED fix/x)"
+waitq "$R" fix/x
+ends "a description with the mark's text" 0 "$want"
+
 # --- A11: the longest wait ---
 clear_q; job queue 1-fix-x fix/x
 hold "$RQ/run.lock"
@@ -294,6 +300,14 @@ EOF
   waitq "$R" fix/x
   ends "A16: ${older:-no} job at the first look" 0 "2026-01-02 00:00:00 MERGED fix/x: new"
 done
+
+# A queued look between two looks at the older job: both gaps of two re-queues. The next look is a new first one.
+clear_q; job failed 1-fix-x fix/x; line FAILED fix/x >/dev/null
+echo "echo branch=fix/x > '$RQ/queue/2-fix-x.job'; cp '$TQ/gap' '$TQ/on_sleep'" > "$TQ/on_sleep"
+echo "rm '$RQ/queue/2-fix-x.job'; cp '$TQ/merged' '$TQ/on_sleep'" > "$TQ/gap"
+echo "echo '2026-01-02 00:00:00 MERGED fix/x: new' >> '$LOG'; echo branch=fix/x > '$RQ/done/3-fix-x.job'" > "$TQ/merged"
+waitq "$R" fix/x
+ends "A16: a second re-queue gap" 0 "2026-01-02 00:00:00 MERGED fix/x: new"
 
 # --- A17: a runner that finishes between two looks; and a result that changes between them ---
 clear_q; job running 1-fix-x fix/x

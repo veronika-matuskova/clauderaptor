@@ -84,7 +84,7 @@ def repo_of(cwd):
     private = os.path.realpath(PRIVATE)
     if os.path.commonpath([private, os.path.realpath(cwd)]) == private:
         return os.path.basename(ROOT) or None  # private/ is a repo of its own, inside this checkout
-    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE")}
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_COMMON_DIR")}
     try:
         out = subprocess.run(["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"],
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,

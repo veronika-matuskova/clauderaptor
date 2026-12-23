@@ -175,6 +175,8 @@ done <<'EOF'
 2 {"limit": 3}
 199 {}
 200 {"limit": 201}
+200 {"limit": 500}
+2 {"limit": 0}
 199 {"limit": 501}
 EOF
 send "$ART"list_artifacts '{}' "$A" "$(list "$(item id-1 T AbC1)")"; check "A8 cleared when listed again" 'e("id-1")["deleted"] is False and e("m-1")["deleted"] is True'
@@ -213,6 +215,7 @@ seed; send "$ART"publish_version '{}' "$TMP/nogit" "$(ans id-1 New AbC1)"; check
 seed; send "$ART"publish_version '{}' "$TMP/gone" "$(ans id-1 New AbC1)"; check "A9 deleted folder: repo stays, title updated" 'e("id-1")["repo"] == "alpha" and e("id-1")["title"] == "New"'
 send "$ART"publish_version '{}' "$TMP/nogit" "$(ans id-2 T2 AbC2)"; check "A9 outside git: null for a new one" 'e("id-2")["repo"] is None'
 seed; GIT_DIR="$A/.git" send "$ART"publish_version '{}' "$B" "$(ans id-1 New AbC1)"; check "A9 a GIT_DIR in the environment is ignored" 'e("id-1")["repo"] == "beta"'
+seed; GIT_COMMON_DIR="$A/.git" send "$ART"publish_version '{}' "$B" "$(ans id-1 New AbC1)"; check "A9 a GIT_COMMON_DIR in the environment is ignored" 'e("id-1")["repo"] == "beta"'
 # The hook gives git 3 seconds: a git that takes 1 still counts, one that takes 20 doesn't hold the hook up.
 mkdir "$TMP/bin"
 # shellcheck disable=SC2016  # expands in the stub

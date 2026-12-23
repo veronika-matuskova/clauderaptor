@@ -1797,11 +1797,16 @@ for t in "$claims" "$answered" $'- **Claim (line 1):** x\nClaims: 1\nRequests: 0
   done
 done
 for t in $'Claims: 0\nRequests: 0' '**Answered:** 0'; do
-  woken "$STUB/json" 'Claims: see above. Answered: all.' "$t"
-  assert "A12 (23): an empty list is kept: ${t%%$'\n'*}" test "$(sn)" = "$t"$'\nexit=0'
+  for r in 'Claims: see above. Answered: all.' $'Claims: 0, as listed above.\nAnswered: 0, as listed above.'; do
+    woken "$STUB/json" "$r" "$t"
+    assert "A12 (23): an empty list is kept: ${t%%$'\n'*} / ${r@Q}" test "$(sn)" = "$t"$'\nexit=0'
+  done
 done
 woken "$STUB/json" "$NOTE" 'I am still reading.'
 assert "A11 (23): no list in any answer: the result" test "$(sn)" = "$NOTE"$'\nexit=0'
+for j in '{"result": 5}' '["result"]'; do
+  echo "$j" > "$STUB/json"; assert "23: --sniff: $j prints an empty line, as before" test "$(sn)" = $'\nexit=0'
+done
 rm "$STUB/sniff_plain"
 
 for r in NULL '' $' \n'; do

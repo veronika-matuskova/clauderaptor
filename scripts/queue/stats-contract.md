@@ -174,7 +174,8 @@ was dropped, to a repo's log only, with no event. Two readers:
   the old single queue's folders (`legacy/` and the same folders in `PR_QUEUE_DIR`). The job id is the file's
   name, which starts with the queue time in nanoseconds. Lines read by `stats.py`: `worktree`, `branch`, `type`,
   `description`. `report.py` reads the `queue`, `running` and `done` folders (not `failed`) and only `branch`: a
-  running job's row, and which branches have a job queued or running or done.
+  running job's row, and which branches have a job queued or running or done. A job that `run` moves to `failed/`
+  without a result gets the line `abandoned=1`, for `pr-queue.sh wait`; the stats app doesn't read it.
 - `repos/<repo>/checkout`, the file `checkout`: it holds the path of the repo's main checkout, whose git history is read.
 - Job logs: `repos/<repo>/logs/**/*.log` and the old queue's `logs/`. Read: the `== <time> <branch>` line that
   starts each round, and the `(saved to <file>)` line of a review, for the time of a review without a sidecar.

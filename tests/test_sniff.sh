@@ -335,6 +335,11 @@ for name in deadbeef deadbee1 "${OLD:0:6}" "${OLD}0" "$GONE_SHA" "${BLOB:0:10}";
 done
 runs "All tests pass at deadbeef and ${OLD:0:9}, not ${SHA:0:9}." "$(checks "$OLD" pass)" "$(checks "$SHA" fail)"
 assert_contains "A4 (4d): the first token that is a commit counts" "$out" "$NONE"
+# The name counts on its own line only: line 1 names OLD, where all passed; line 2's claim is checked at SHA.
+runs "See ${OLD:0:9}."$'\n'"$T" "$(checks "$OLD" pass)" "$(checks "$SHA" fail)"
+assert_contains "A4 (4d): a tests-pass claim, a commit named on another line: the sniffed one" "$out" "hard run that didn't happen (line 2): $T — checks_finished result=fail at $SH"
+runs "See ${OLD:0:9}."$'\n'"$E" "$(e2e_ok "$OLD")" "$(e2e_bad "$SHA")"
+assert_contains "A4 (4d): an e2e claim, a commit named on another line: the sniffed one" "$out" "hard run that didn't happen (line 2): $E — job_failed e2e/full_failed at $SH"
 # A full sha that only the events file has (a commit the repo no longer has).
 runs "All tests pass at $GONE_SHA." "$(checks "$GONE_SHA" fail)" "$(checks "$SHA" pass)"
 assert_contains "A4 (4d): a full sha in the events file, not in the repo: checked there" "$out" "— checks_finished result=fail at ${GONE_SHA:0:12}"

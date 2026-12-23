@@ -29,7 +29,7 @@ Then `scripts/setup/check.sh` checks that everything is in place: the system (Ub
 
 ## Use
 - Config lives in `claude/`: `CLAUDE.md` (global instructions), `rules/*.md`, `skills/<name>/SKILL.md` (starter in `templates/skill/`), `agents/*.md`, `statusline.py`. It's symlinked, so edits apply immediately. Per-repo overrides go in each repo's own `CLAUDE.md` / `.claude/`.
-- Settings: `claude/settings.json` (shared) + `claude/settings.local.json` (this machine, gitignored) are merged into `~/.claude/settings.json` (lists combine, as in Claude Code); re-run `scripts/setup/install.sh` after editing either. The repo owns the keys it sets: changes Claude Code makes to them (`/effort`, `/config`) are backed up and reset on install, so copy the ones you want to keep into one of these. Keys the repo doesn't set (e.g. hooks another tool added) are kept, and the install lists them; hook entries another tool added to an event the repo also hooks (`SessionStart`) are kept next to the repo's.
+- Settings: `claude/settings.json` (shared) + `claude/settings.local.json` (this machine, gitignored) are merged into `~/.claude/settings.json` (lists combine, as in Claude Code); re-run `scripts/setup/install.sh` after editing either. The repo owns the keys it sets: changes Claude Code makes to them (`/effort`, `/config`) are backed up and reset on install, so copy the ones you want to keep into one of these. Keys the repo doesn't set (e.g. hooks another tool added) are kept, and the install lists them; hook entries another tool added to an event the repo also hooks (`SessionStart`, `PostToolUse`) are kept next to the repo's.
 - Clone repos you work on into `repos/` and keep task notes in `tasks/` and articles in `kb/` (all gitignored). `scripts/setup/check-repos.sh` shows each repo's status, or offers to clone when `repos/` is empty. To back `tasks/` and `kb/` up to a private repo every day, see [Back up tasks/ and kb/ to a private repo](#back-up-tasks-and-kb-to-a-private-repo).
 - Parallel agents: an agent commits in its worktree, runs the queue's own test review of its branch (`scripts/queue/review.sh --tests`, mutation check included, one agent's at a time, at most two runs, fixing its must-fix findings in between; see `claude/rules/tests.md`) and then runs `~/code/clauderaptor/scripts/queue/pr-queue.sh add [--review high] [--tests none] [--brief <file>] <worktree> <type> "<description>"` and ends, without waiting for the queue; each fix round (a failed job) goes to a new agent for the branch, on Sonnet, or on Opus for `--review high`; the main session runs `scripts/queue/pr-queue.sh run` to merge main, review the branch's code and tests (two fresh `claude -p` sessions at the same time, `scripts/queue/review.sh`: the built-in `/code-review`, and a test review with a mutation check; when either needs changes, a judge in a third fresh session keeps only the findings that are real and worth fixing, and sends a finding it rejects that would be critical if real, a confirmed critical finding in a later judged round, or a 5th judged round with changes, to you (a later round with no critical finding goes back to a fix agent, to be re-queued with `--tests none`); a review may also ask for a sniff of a claim it doubts with `Sniff: <claim> | <where> | <why>` lines, at most `max_sniff_requests` per review, which the queue checks with `sniff.sh` at the reviewed commit before the judge, saves as `<branch>-<sha>-sniff.md` for the judge and the next round, and a hard flag in it fails the job; before the judge, the queue also checks the file references of each review that needs changes with `sniff.sh --findings` and adds the ones that aren't at the reviewed commit or its base to that file, marked `reference not found`, which fails nothing), test, open the PR, wait for CI and merge, one branch at a time. Each repo has its own queue: `run` starts a runner for every repo with jobs, side by side, and one for each repo that gets jobs while it works (`run <checkout>` runs one repo's), and only the e2e runs take turns. `wait <checkout> <branch>` ends with the result of the branch's latest job, or says why none will come and what to do (the main session runs it in the background after a branch is queued). `status` shows every queue, and `drop <checkout> <branch> "<reason>"` marks a failed branch whose task was dropped, so it no longer needs attention. Details are in the script header.
 - Brainstorming: the main session's `brainstorming` skill (`claude/skills/`, adapted from obra/superpowers) takes an unclear request through one-at-a-time questions to a design you approve, writes it as a request file, and then runs `review.sh --plan` on it.
@@ -120,6 +120,43 @@ subcommand), else `$CLAUDERAPTOR_TASKS_DIR`, else the `tasks/` folder of the mai
 which git ignores. A db with no epics never overwrites a `tasks.json` that holds a backup. The stats app's Tasks and Done pages read the
 db with `tasks.load(db)`. A version-1 db is brought up to version 2 in place by the first change (`load()`, `list`
 and `themes` only read it, and give the new fields as empty).
+
+## Artifacts list
+`private/artifacts.json` lists your claude.ai artifacts, Claude Docs included. `scripts/artifacts-hook.py` keeps it: a
+`PostToolUse` hook in `claude/settings.json` that runs in every session after a tool call that lists, creates, updates or
+deletes an artifact. It prints nothing and always exits 0, never makes the `private/` folder (without one, nothing is
+recorded), and leaves a file it can't understand as it is.
+
+    {
+      "version": 1,
+      "artifacts": [
+        {
+          "id": "id-1",
+          "title": "Example page",
+          "link": "https://claude.ai/artifact/AbC1",
+          "kind": null,
+          "updated": "2026-01-02T03:04:05Z",
+          "repo": "example",
+          "deleted": false,
+          "manual": {"topic": "examples", "tasks": ["demo/1"]}
+        }
+      ]
+    }
+
+- `id`, `title` and `link` are as claude.ai gives them. `kind` is the artifact's type (e.g. `Docs`), or null.
+- `updated` is the UTC time of the last known change, or null.
+- `repo` is the folder name of the main checkout (also from a worktree) of the session that last created or updated it, or
+  null. A list never sets it.
+- `deleted` is true when a session deleted the artifact, a list marks it deleted, or a complete list no longer has it. The
+  entry stays, so its `manual` values survive, and the mark goes when the artifact is updated or listed again. A complete
+  list has no filter or paging and holds fewer items than its limit (200 unless the call sets one).
+- `manual` holds what you set by hand, by editing the file: `repo`, `topic`, `tasks` (a list of task refs) and `link`, all
+  optional. The hook never changes it, nor a key it doesn't know.
+
+First fill: run `scripts/setup/install.sh`, then ask a new session to list your artifacts once.
+
+Limits: a change made on claude.ai shows only after the next list, and a delete there only after a complete one. An
+artifact that was only listed has no `repo`.
 
 ## Insights digest
 `scripts/insights-digest.py` builds the two files that a review of how you work with AI reads, from the stats app's db (opened read-only) and the Claude Code transcripts:

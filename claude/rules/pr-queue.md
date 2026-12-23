@@ -48,11 +48,13 @@
       proof, and a "Not proven:" line).
 - An agent ends after `pr-queue.sh add`, and its report is its last message. It doesn't wait for or poll the queue:
   no `until grep` loops, no `pr-queue.sh status` loops, no Monitor.
-- To the main session: after a branch is queued, whoever queued it, run
-  `~/code/clauderaptor/scripts/queue/pr-queue.sh wait <checkout> <branch>`, once per queued branch, with the Bash tool's
+- To the main session: after a branch is queued, whoever queued it, run `cd <main checkout> &&
+  ~/code/clauderaptor/scripts/queue/pr-queue.sh wait <checkout> <branch>`, once per queued branch, with the Bash tool's
   `run_in_background: true` and `timeout: 7200000` (2 hours; the 10-minute default would stop it). Run it also when
   another session's runner is working on the queue. It is the only watcher: write no loops of your own. Agents still
-  never wait for the queue. When it ends, go by its exit code:
+  never wait for the queue. Start `pr-queue.sh run` with the same `cd <main checkout> &&`: the merge removes the
+  branch's worktree, and the Bash tool reports exit 1 for any command whose folder is gone when it ends.
+  When `wait` ends, go by its exit code:
   - 0: merged.
   - 2: failed. Handle the line it printed as above.
   - 3: after a `pr-queue:` message, do what it says and start `wait` again. A READY or DROPPED line is the result.

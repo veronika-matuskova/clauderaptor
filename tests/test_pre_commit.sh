@@ -1,17 +1,28 @@
 # shellcheck shell=bash
 # Tests for .githooks/pre-commit: commit allowed when tests pass, blocked when they fail
-# or when stats data is staged.
+# or when stats data is staged, or gitleaks finds a secret or is missing (gitleaks is a stub here).
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/lib.sh"
 
 R="$TMP/r"; mkdir -p "$R/.githooks" "$R/tests"
 cp "$ROOT/.githooks/pre-commit" "$R/.githooks/"
 git init -q -b main "$R"; git -C "$R" config core.hooksPath .githooks
+# gitleaks stub on PATH: logs its args and pwd, exits $GL_RC (default 0), prints "leak REDACTED" when it fails
+STUBS="$TMP/stubs"; mkdir -p "$STUBS" "$TMP/home"
+cat > "$STUBS/gitleaks" <<'EOF'
+#!/usr/bin/env bash
+echo "args=$* pwd=$(pwd)" >> "$GL_LOG"
+[ "${GL_RC:-0}" -eq 0 ] || { echo "leak REDACTED"; exit "$GL_RC"; }
+EOF
+chmod +x "$STUBS/gitleaks"
+export GL_LOG="$TMP/gl.log" HOME="$TMP/home"; : > "$GL_LOG"
+PATH="$STUBS:$PATH"
 printf '#!/usr/bin/env bash\necho "suite output"\nexit 0\n' > "$R/tests/run.sh"; chmod +x "$R/tests/run.sh"
 
 out="$(git -C "$R" commit --allow-empty -m ok 2>&1)"; rc=$?
 assert "passing tests: commit made" test "$rc" -eq 0
 assert_contains "passing tests: message" "$out" "pre-commit: all tests passed"
+assert "gitleaks: args and repo top" test "$(cat "$GL_LOG")" = "args=git --pre-commit --staged --redact pwd=$(cd "$R" && pwd -P)"
 
 printf '#!/usr/bin/env bash\necho "  FAIL something"\nexit 1\n' > "$R/tests/run.sh"
 out="$(git -C "$R" commit --allow-empty -m bad 2>&1)"; rc=$?
@@ -27,7 +38,7 @@ for f in x.db x.db-journal x.db-wal x.db-shm x.sqlite x.sqlite-journal x.sqlite-
   x.sqlite3 x.sqlite3-journal x.sqlite3-wal x.sqlite3-shm events.jsonl events-old.jsonl sub/report.html sub/queue-stats.html sub/kb.html sub/tasks.html sub/done.html; do
   mkdir -p "$R/$(dirname "$f")"; echo data > "$R/$f"
   assert "$f: ignored by .gitignore" git -C "$R" check-ignore -q "$f"
-  git -C "$R" add -f "$f"
+  git -C "$R" add -f "$f"; : > "$GL_LOG"
   out="$(git -C "$R" commit -m "add $f" 2>&1)"; rc=$?
   assert "$f: commit blocked" test "$rc" -ne 0
   assert_contains "$f: names the file" "$out" "  $f"
@@ -35,6 +46,7 @@ for f in x.db x.db-journal x.db-wal x.db-shm x.sqlite x.sqlite-journal x.sqlite-
   assert_contains "$f: says how to unstage" "$out" "git rm --cached"
   assert_contains "$f: commit aborted" "$out" "commit aborted"
   assert "$f: suite not run" test ! -e "$R/ran"
+  assert "$f: gitleaks not called" test ! -s "$GL_LOG"
   git -C "$R" rm -q --cached "$f"; rm -f "$R/$f"
 done
 assert "stats data: only 1 commit" test "$(git -C "$R" rev-list --count HEAD)" = 1
@@ -75,6 +87,40 @@ out="$(git -C "$R" commit -m rename 2>&1)"; rc=$?
 assert "rename into report.html: blocked" test "$rc" -ne 0
 assert_contains "rename into report.html: names it" "$out" "  report.html"
 git -C "$R" reset -q --hard
+
+# A leak blocks the commit and the suite doesn't run (its stub leaves a marker).
+printf '#!/usr/bin/env bash\ntouch ran\nexit 0\n' > "$R/tests/run.sh"
+n="$(git -C "$R" rev-list --count HEAD)"; rm -f "$R/ran"
+out="$(GL_RC=1 git -C "$R" commit --allow-empty -m leak 2>&1)"; rc=$?
+assert "leak: commit blocked" test "$rc" -ne 0
+assert "leak: commit count unchanged" test "$(git -C "$R" rev-list --count HEAD)" = "$n"
+assert_contains "leak: shows gitleaks output" "$out" "leak REDACTED"
+assert_contains "leak: message" "$out" "pre-commit: gitleaks found secrets in the staged changes (redacted above); remove them, or allow a false alarm in .gitleaks.toml; commit aborted"
+assert "leak: suite not run" test ! -e "$R/ran"
+
+# gitleaks missing from PATH and from HOME/.local/bin: blocked with the hint
+NOGL="$TMP/nogl"; mkdir -p "$NOGL"
+for c in git bash env mktemp rm cat dirname; do ln -sf "$(command -v $c)" "$NOGL/$c"; done
+rm -f "$R/ran"
+out="$(PATH="$NOGL" git -C "$R" commit --allow-empty -m nogl 2>&1)"; rc=$?
+assert "missing: commit blocked" test "$rc" -ne 0
+assert_contains "missing: hint" "$out" "pre-commit: gitleaks not found: run scripts/setup/install.sh (it installs the pinned version)"
+assert_contains "missing: aborted" "$out" "commit aborted"
+assert "missing: suite not run" test ! -e "$R/ran"
+assert "missing: commit count unchanged" test "$(git -C "$R" rev-list --count HEAD)" = "$n"
+
+# gitleaks only in $HOME/.local/bin is found; not executable there: the hint again
+mkdir -p "$HOME/.local/bin"; : > "$GL_LOG"
+# shellcheck disable=SC2016  # the stub's text must stay literal
+printf '#!/bin/sh\necho "args=$*" >> "$GL_LOG"\n' > "$HOME/.local/bin/gitleaks"; chmod +x "$HOME/.local/bin/gitleaks"
+out="$(PATH="$NOGL" git -C "$R" commit --allow-empty -m home 2>&1)"; rc=$?
+assert "home bin: commit made" test "$rc" -eq 0
+assert "home bin: ran with the scan args" test "$(cat "$GL_LOG")" = "args=git --pre-commit --staged --redact"
+rm -f "$R/ran"; chmod -x "$HOME/.local/bin/gitleaks"
+out="$(PATH="$NOGL" git -C "$R" commit --allow-empty -m home2 2>&1)"; rc=$?
+assert "home bin not executable: blocked" test "$rc" -ne 0
+assert_contains "home bin not executable: hint" "$out" "pre-commit: gitleaks not found: run scripts/setup/install.sh"
+rm -rf "$HOME/.local"
 
 # The hook exports GIT_INDEX_FILE; tests/lib.sh must drop it, or git in a test repo writes this repo's index.
 # (lib.sh doesn't re-run here under capped.sh, which this copy lacks: TESTS_CAPPED, inherited from this test

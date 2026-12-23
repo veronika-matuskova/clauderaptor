@@ -18,7 +18,7 @@ Then:
     scripts/setup/setup.sh
 
 `scripts/setup/setup.sh` runs these steps in order and stops at the first failure (`scripts/setup/setup.sh tools docker` runs only the named ones, `-h` shows help):
-- `install` – `scripts/setup/install.sh`: link `claude/` into `~/.claude` (existing files are backed up as `*.bak.<timestamp>`), build `settings.json`, enable the pre-commit hook
+- `install` – `scripts/setup/install.sh`: link `claude/` into `~/.claude` (existing files are backed up as `*.bak.<timestamp>`), build `settings.json`, enable the pre-commit hook, install gitleaks (pinned, checksum checked)
 - `tools` – `scripts/setup/setup-tools.sh`: `gh` + login, shellcheck, SSH commit signing (with a new passphrase-less, signing-only key `~/.ssh/id_ed25519_signing`)
 - `docker` – `scripts/setup/setup-docker.sh`: Docker Engine in WSL instead of Docker Desktop (Desktop's images and volumes don't carry over). After it, open a new terminal so the `docker` group applies.
 - `caps` – `scripts/setup/setup-caps.sh`: delegate the cpu controller to systemd user managers, so `capped.sh`'s overall CPU cap applies (systemd 249 delegates only memory and pids). After it, run `wsl --shutdown` in PowerShell and open a new terminal.
@@ -261,7 +261,7 @@ The queue's stats viewer lives in a separate private repo. What it reads from th
 ## Tests
     tests/run.sh
 
-Runs before every commit via the pre-commit hook. Every script needs tests in `tests/test_<name>.sh` (or split into `tests/test_<name>_<part>.sh` files, each starting with a comment on what it covers).
+Runs before every commit via the pre-commit hook, which also scans the staged changes with gitleaks (CI scans the PR's commits). Every script needs tests in `tests/test_<name>.sh` (or split into `tests/test_<name>_<part>.sh` files, each starting with a comment on what it covers).
 
 The test files and shellcheck run in parallel, each file's output as one block when it ends. `TESTS_JOBS=<n>` sets how many run at once (default: the number of CPUs, at most 8; a value that isn't a positive whole number is warned about and the default used).
 

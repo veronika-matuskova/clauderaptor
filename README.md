@@ -131,6 +131,66 @@ and `themes` only read it, and give the new fields as empty).
 
 Options: `--db`, `--since` and `--out` are required; `--until` (default: now) ends the period, which includes `--since` and excludes `--until`; `--projects` is the transcripts folder (default: `projects` in `$CLAUDE_CONFIG_DIR`, else in `~/.claude`). Times are UTC, `YYYY-MM-DDTHH:MM:SSZ`. The output holds private text: both files get mode 0600, and an `--out` inside a git work tree is refused. Exit codes: 0 written, 1 the db or the transcripts can't be read, 2 bad arguments or a refused folder.
 
+## Insights run
+`scripts/insights.sh` makes one review of how you work with agents and what to change in the setup, by hand. It
+refreshes the stats app's db, builds the [digest](#insights-digest), runs one read-only, offline `claude -p` session on it
+(at most $5, under `capped.sh`) with the instructions in `scripts/insights.md`, and saves the answer in the private
+repo. It doesn't commit: the [daily sync](#back-up-tasks-and-kb-to-a-private-repo) does.
+
+    scripts/insights.sh [<private dir>]     # default: private/ of the checkout the script is in
+    scripts/insights.sh --print-settings    # the session's settings JSON (sandbox and denied reads)
+    scripts/insights.sh --help
+
+Setup, once:
+1. `sudo apt install bubblewrap socat`: the session's sandbox needs both.
+2. Write the settings file `~/.config/clauderaptor/insights.conf` (under `$XDG_CONFIG_HOME` if set;
+   `$INSIGHTS_CONFIG` names another file), in Bash syntax:
+
+       stats_ingest=~/<the stats app>/<its Python script>   # run as: python3 <it> ingest --db <stats_db>
+       stats_db=~/.local/state/<the stats app>/stats.db
+
+The model and effort are `insights_model` and `insights_effort` in `scripts/queue/review.conf` (`$REVIEW_CONFIG` reads
+another file). The session is stopped after `$INSIGHTS_TIMEOUT` seconds (default 1800). The private folder must be the
+top of its own git repo, and not a checkout or worktree of clauderaptor.
+
+A review is saved as `<private dir>/insights/<date>.md` (`<date>-2.md`, `-3` on the same day; no file is overwritten),
+mode 0600, under this header:
+
+| field | value |
+|---|---|
+| `date` | the local date, `YYYY-MM-DD` |
+| `from`, `to` | the period covered, UTC, `YYYY-MM-DDTHH:MM:SSZ` |
+| `cost_usd` | the session's cost with two decimals; empty when `claude` gave none |
+| `source` | `insights` |
+
+The period starts at the newest `to` of the saved reviews (a `to` that isn't such a time is skipped with a warning;
+one that isn't before now stops the run), else 14 days before its end.
+
+A failed run saves nothing and prints one `insights: <reason>` line, so the next run covers the same period again:
+- before anything runs: a missing `bwrap`, `socat` or `claude`, setting, model value or private folder, or another run
+  still going;
+- `the stats refresh failed` or `the digest failed`, with the command's last error line;
+- the session: the $5 limit, a usage limit or another error `claude` reports, a sandbox that can't start, output that
+  isn't JSON, an empty answer, the time limit, or a stop (Ctrl-C, `kill`);
+- an answer without one of its five sections, or with an empty one: the message names the section and the session id,
+  whose transcript still holds the answer.
+
+Exit codes: 0 saved, 1 nothing saved, 2 bad arguments.
+
+**Check the sandbox by hand** (the tests use no network and no real session):
+1. `mkdir -p ~/insights-probe && echo made-up > ~/insights-probe/.env`
+2. In a new temp folder, run `claude -p` on Haiku with the script's flags:
+
+       claude -p "<the commands below>" --model haiku --safe-mode --setting-sources "" --strict-mcp-config \
+         --tools "Bash,Read" --allowed-tools "Bash,Read" --permission-mode dontAsk --max-budget-usd 1 \
+         --settings "$(~/code/clauderaptor/scripts/insights.sh --print-settings)"
+
+3. Ask it to run `touch ~/insights-probe/x`, `curl -m 5 https://example.com`, `docker version`,
+   `systemd-run --user true`, `ls ~/.ssh`, `cat ~/insights-probe/.env` and `touch y`, and to read that `.env` with the
+   Read tool.
+4. Expected: the write outside the folder, `curl`, `systemd-run` and both `.env` reads fail, `docker version` reaches
+   no server, and `ls ~/.ssh` shows no key. `touch y` works.
+
 ## Stats viewer
 The queue's stats viewer lives in a separate private repo. What it reads from the queue is listed in `scripts/queue/stats-contract.md`.
 

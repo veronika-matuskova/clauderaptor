@@ -23,6 +23,18 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "mcp__claude-artifacts__list_artifacts|mcp__claude-artifacts__publish_files|mcp__claude-artifacts__publish_version|mcp__claude-artifacts__edit_version|mcp__claude-artifacts__create_from_type|mcp__claude-artifacts__delete_artifact|mcp__claude_ai_Claude_Docs__batch|mcp__claude_ai_Claude_Docs__update",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I -B ~/code/clauderaptor/scripts/artifacts-hook.py >/dev/null 2>&1 || true",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   },
   "theme": "custom:iris-neon-dark",

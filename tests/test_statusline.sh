@@ -153,4 +153,74 @@ setsf "failed 2026-11-30T00:00:00+01:00: push failed: x"
 out="$(echo "$START" | HOME="$TMP/h" XDG_STATE_HOME="$XDG_STATE_HOME" sh -c "$cmd")"
 assert "A16 the registered command prints the message" test "$out" = '{"systemMessage": "tasks sync failed 2026-11-30T00:00: push failed: x"}'
 
+
+# --- the weekly insights run's warning, next to the tasks sync's
+IF="$XDG_STATE_HOME/clauderaptor/insights-status"
+# setif <content>: the insights status file; clearif: no file
+setif() { mkdir -p "$(dirname "$IF")"; rm -rf "$IF"; printf '%s\n' "$1" > "$IF"; }
+clearif() { rm -rf "$XDG_STATE_HOME/clauderaptor"; }
+line3() { local o; o="$(json | python3 "$SL" 2>"$TMP/err" | strip)"; printf '%s' "${o##*$'\n'}"; }
+LIMITS_TEXT="7d: 10% | 5h: 70% - 2h 1m"
+clearsf; setif "failed $(date -Iseconds): made up"
+raw="$(json | python3 "$SL")"
+assert_contains "insights failed: red" "$raw" "${RED}insights failed"$'\x1b[0m'
+assert "insights failed: at the end of line 3" test "$(line3)" = "$LIMITS_TEXT | insights failed"
+assert "insights failed: still three lines" test "$(printf %s "$raw" | wc -l)" -eq 2
+setsf "failed $(date -Iseconds): x"
+assert "both failed: tasks sync first" test "$(line3)" = "$LIMITS_TEXT | tasks sync failed | insights failed"
+raw="$(json | python3 "$SL")"
+assert_contains "both failed: insights red too" "$raw" "${RED}insights failed"$'\x1b[0m'
+setsf "ok $(ago 'now - 73 hours')"
+assert "tasks stale, insights failed" test "$(line3)" = "$LIMITS_TEXT | tasks sync stale | insights failed"
+clearsf
+setif "failed $(date -Iseconds): a cut character $(printf '\303')"
+assert "a reason that isn't UTF-8 still shows" test "$(line3)" = "$LIMITS_TEXT | insights failed"
+# each file has its own stale limit
+setif "ok $(ago 'now - 73 hours')"
+assert "insights is not stale after 73 h" test "$(line3)" = "$LIMITS_TEXT"
+setif "ok $(ago 'now - 216 hours + 5 minutes')"
+assert "just under 216 h: nothing" test "$(line3)" = "$LIMITS_TEXT"
+setif "ok $(ago 'now - 216 hours - 5 minutes')"
+raw="$(json | python3 "$SL")"
+assert_contains "over 216 h: red stale" "$raw" "${RED}insights stale"$'\x1b[0m'
+assert "over 216 h: at the end of line 3" test "$(line3)" = "$LIMITS_TEXT | insights stale"
+for c in "ok $(date -Iseconds)" NOFILE garbage "" ok "ok not-a-time" "ok 2026-11-26T09:00:00" DIR; do
+  case "$c" in NOFILE) clearif ;; DIR) clearif; mkdir -p "$IF" ;; *) setif "$c" ;; esac
+  assert "insights '$c': nothing" test "$(line3)" = "$LIMITS_TEXT"
+  assert "insights '$c': no stderr" test ! -s "$TMP/err"
+  hook _ "$START"
+  assert "insights '$c': session start says nothing" test "$HRC" -eq 0 -a ! -s "$TMP/hout" -a ! -s "$TMP/herr"
+done
+clearif; mkdir -p "$HOME/.local/state/clauderaptor"
+echo "failed $(date -Iseconds): x" > "$HOME/.local/state/clauderaptor/insights-status"
+assert_contains "insights: XDG_STATE_HOME unset" "$(json | env -u XDG_STATE_HOME python3 "$SL" | strip)" "| insights failed"
+assert_contains "insights: XDG_STATE_HOME empty" "$(json | XDG_STATE_HOME="" python3 "$SL" | strip)" "| insights failed"
+assert_not_contains "insights: XDG_STATE_HOME elsewhere" "$(json | python3 "$SL")" "insights"
+rm -rf "$HOME/.local"
+# says <name> <message>: the hook prints one JSON line with exactly this message
+says() {
+  hook _ "$START"
+  assert "$1: exit 0, no stderr" test "$HRC" -eq 0 -a ! -s "$TMP/herr"
+  assert "$1" python3 -c '
+import json, sys
+t = open(sys.argv[1]).read()
+assert t.count("\n") == 1
+assert json.loads(t) == {"systemMessage": sys.argv[2]}' "$TMP/hout" "$2"
+}
+setif "failed 2026-12-28T06:12:33+01:00: the made-up reason: with a colon"
+says "insights failed message" "insights failed 2026-12-28T06:12: the made-up reason: with a colon"
+setif "failed garbage"
+says "insights, not an ISO time: as written" "insights failed garbage"
+stale_i="$(ago 'now - 216 hours - 5 minutes')"
+setif "ok $stale_i"
+says "insights stale message" "insights stale: last ok ${stale_i:0:16}"
+setif "ok $(ago 'now - 216 hours + 5 minutes')"
+hook _ "$START"
+assert "insights just under 216 h: no message" test ! -s "$TMP/hout"
+setsf "failed 2026-11-30T00:00:00+01:00: push failed: x"
+setif "failed 2026-12-28T06:12:33+01:00: made up"
+says "both failed: two lines, tasks sync first" \
+  $'tasks sync failed 2026-11-30T00:00: push failed: x\ninsights failed 2026-12-28T06:12: made up'
+clearif; says "only tasks sync, as before" "tasks sync failed 2026-11-30T00:00: push failed: x"
+
 finish

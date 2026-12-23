@@ -3,40 +3,53 @@
 import datetime, json, math, os, re, subprocess, sys, time
 
 RED = '1;38;2;206;73;73'
-STALE_HOURS = 72
+# The scheduled runs that leave a one-line status file, in the order their warnings show:
+# (label, state folder, file, hours after which the last good run is stale)
+RUNS = (('tasks sync', 'clauderaptor-tasks', 'sync-status', 72),   # scripts/tasks-sync.sh
+        ('insights', 'clauderaptor', 'insights-status', 216))      # scripts/insights.sh, weekly
 
-def sync_state():
-    """The tasks sync's one-line status file (written by scripts/tasks-sync.sh) as (kind, text), or None.
-    kind is 'failed' (text: the file's line) or 'stale' (text: the time of the last good run); None for a
-    recent good run, a missing file, or one that can't be read or parsed."""
+def run_state(folder, name, stale_hours):
+    """A status file as (kind, text), or None. kind is 'failed' (text: the file's line) or 'stale' (text: the
+    time of the last good run); None for a recent good run, a missing file, or one that can't be read or
+    parsed."""
     try:
         base = os.environ.get('XDG_STATE_HOME') or os.path.join(os.path.expanduser('~'), '.local', 'state')
-        with open(os.path.join(base, 'clauderaptor-tasks', 'sync-status')) as fh:
+        # errors='replace': a reason can quote a command's output, cut in the middle of a character
+        with open(os.path.join(base, folder, name), encoding='utf-8', errors='replace') as fh:
             line = fh.readline().rstrip('\n')
         if line.startswith('failed '):
             return ('failed', line)
         if line.startswith('ok '):
             t = datetime.datetime.fromisoformat(line[3:])
-            if t.tzinfo is not None and (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() > STALE_HOURS * 3600:
+            if t.tzinfo is not None and (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() > stale_hours * 3600:
                 return ('stale', line[3:])
     except Exception:
         pass
     return None
 
+def sync_state():
+    """(label, kind, text) of each run that needs a warning."""
+    found = []
+    for label, folder, name, stale_hours in RUNS:
+        st = run_state(folder, name, stale_hours)
+        if st is not None:
+            found.append((label, *st))
+    return found
+
 def sync_warning():
-    """The status line's warning text, or ''."""
-    st = sync_state()
-    return '' if st is None else f"tasks sync {st[0]}"
+    """The status line's warning texts."""
+    return [f"{label} {kind}" for label, kind, _ in sync_state()]
 
 def session_message():
-    """The session-start message for the user, or ''."""
-    st = sync_state()
-    if st is None:
-        return ''
-    if st[0] == 'stale':
-        return f"tasks sync stale: last ok {st[1][:16]}"
-    m = re.match(r'failed (\d{4}-\d\d-\d\dT\d\d:\d\d)\S*: (.*)', st[1])
-    return f"tasks sync failed {m.group(1)}: {m.group(2)}" if m else f"tasks sync {st[1]}"
+    """The session-start message for the user, one line per warning, or ''."""
+    lines = []
+    for label, kind, text in sync_state():
+        if kind == 'stale':
+            lines.append(f"{label} stale: last ok {text[:16]}")
+            continue
+        m = re.match(r'failed (\d{4}-\d\d-\d\dT\d\d:\d\d)\S*: (.*)', text)
+        lines.append(f"{label} failed {m.group(1)}: {m.group(2)}" if m else f"{label} {text}")
+    return '\n'.join(lines)
 
 if '--session-start' in sys.argv[1:]:
     # A SessionStart hook: stdin is ignored, and only a JSON systemMessage is printed (plain stdout would go
@@ -165,8 +178,7 @@ def limit(label, key):
     return f"{label} \x1b[{color}m{left}%\x1b[0m" + (f" - {reset}" if reset else '')
 
 out.append(limit('7d:', 'seven_day') + ' | ' + limit('5h:', 'five_hour'))
-warning = sync_warning()
-if warning:
+for warning in sync_warning():
     emit('', ' | '); emit(RED, warning)
 
 sys.stdout.write(''.join(out))

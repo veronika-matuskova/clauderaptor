@@ -27,9 +27,12 @@ check included):
    - 0 (ready): `pr-queue.sh add` the branch as it is, with no new commit. The queue reuses the saved review
      while the branch's HEAD stays that commit.
    - 1 (needs changes) after the first run: fix its must-fix findings, commit, and go back to step 1.
-   - 1 (needs changes) after the second run: `pr-queue.sh add` anyway.
+   - 1 (needs changes) after the second run: fix its must-fix findings, commit, then `pr-queue.sh add` with no
+     third run. The queue's own test review checks these fixes, so pass `--tests none` only if the queue's last
+     failure line for the branch says to.
    - Any other (2: the review didn't run): `pr-queue.sh add` anyway.
 3. Your report names each run's review file (its last line, "(saved to <file>)") and its verdict. After a
-   second run that still needs changes, it lists the must-fix findings left. For a run that didn't run, it
+   second run that needs changes, it lists each of that run's must-fix findings as "fixed" (with the commit) or
+   "left" (with the reason). For a run that didn't run, it
    says "test review didn't run: <reason>", with the reason from its `review:` line, or "the lock wait ran
    out" when it printed nothing.

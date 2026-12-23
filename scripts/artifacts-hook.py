@@ -140,7 +140,7 @@ def apply_list(entries, given, found):
     complete = not any(key in given for key in LIST_FILTERS) and len(items) < limit
     if complete and all(text(item.get("slug")) for item in items):  # an item without an id could be any of them
         for entry in entries:
-            if isinstance(entry, dict) and not any(entry is one for one in listed):
+            if text(obj(entry).get("id")) and not any(entry is one for one in listed):
                 entry["deleted"] = True
 
 

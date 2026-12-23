@@ -79,6 +79,7 @@ check "A1 create_from_type: added at the end, time of the call" '[a["id"] for a 
 for t in publish_version edit_version; do
   rm "$F"; send "$ART$t" '{}' "$A" "$(ans id-1 T AbC1)"; check "A1 $t records" 'n == 1'
 done
+rm "$F"; send "$ART"publish_files '{}' "$A" "$(ans id-1 T AbC1 | python3 -m json.tool)"; check "A1 an answer over several lines" 'n == 1 and e("id-1")["title"] == "T"'
 seed; send "$ART"read_file '{}' "$B" "$(ans id-1 New AbC1)"; same "A1 another tool changes nothing"
 
 # --- A2: a list adds and updates the user's own artifacts only
@@ -121,6 +122,13 @@ send "$ART"edit_version '{"slug": "id-1"}' "$A" '{"slug": "id-9", "version": "2-
 send "$ART"edit_version '{}' "$A" '{"slug": "id-9", "title": "T9"}'; same "A5 unknown, no link"
 send "$ART"edit_version '{}' "$A" "{\"slug\": \"id-9\", \"url\": \"$L/AbC9\"}"; same "A5 unknown, no title"
 send "$ART"list_artifacts '{"limit": 1}' "$A" '{"artifacts": [{"slug": "id-9", "title": "T9", "rel": "mine"}]}'; same "A5 listed without a link"
+NOSLUG="{\"title\": \"T9\", \"url\": \"$L/AbC9\", \"rel\": \"mine\"}"
+seed; send "$ART"publish_files '{}' "$A" "$NOSLUG"; same "A5 a title and link without an id"
+send "$ART"list_artifacts '{}' "$A" "$(list "$NOSLUG")"; same "A5 listed without an id"
+seed; send "$ART"publish_version '{}' "$A" '{"slug": "id-1", "title": "New", "url": ""}'
+check "A5 an empty link keeps the recorded one" 'e("id-1")["link"] == "'"$L"'/AbC1" and e("id-1")["title"] == "New"'
+seed; send "$ART"list_artifacts '{}' "$A" '{"artifacts": [{"slug": "id-1", "title": "New", "url": "", "rel": "mine"}]}'
+check "A5 an empty link in a list keeps the recorded one" 'e("id-1")["link"] == "'"$L"'/AbC1" and e("id-1")["title"] == "New"'
 
 # --- A6: one date format
 while read -r given want; do
@@ -214,6 +222,11 @@ EOF
 seed; send "$ART"publish_version '{}' "$TMP/nogit" "$(ans id-1 New AbC1)"; check "A9 outside git: repo stays, title updated" 'e("id-1")["repo"] == "alpha" and e("id-1")["title"] == "New"'
 seed; send "$ART"publish_version '{}' "$TMP/gone" "$(ans id-1 New AbC1)"; check "A9 deleted folder: repo stays, title updated" 'e("id-1")["repo"] == "alpha" and e("id-1")["title"] == "New"'
 send "$ART"publish_version '{}' "$TMP/nogit" "$(ans id-2 T2 AbC2)"; check "A9 outside git: null for a new one" 'e("id-2")["repo"] is None'
+cd "$B" || exit 1   # the hook's own folder is in a repo, and must not stand in for a missing cwd
+seed; send "$ART"publish_version '{}' '' "$(ans id-1 New AbC1)"; check "A9 empty cwd: repo stays, title updated" 'e("id-1")["repo"] == "alpha" and e("id-1")["title"] == "New"'
+seed; payload "$ART"publish_version '{}' '' "$(ans id-1 New AbC1)" | sed 's/"cwd": "", //' > "$TMP/stdin"; hook < "$TMP/stdin"
+check "A9 no cwd: repo stays, title updated" 'e("id-1")["repo"] == "alpha" and e("id-1")["title"] == "New"'
+cd "$ROOT" || exit 1
 seed; GIT_DIR="$A/.git" send "$ART"publish_version '{}' "$B" "$(ans id-1 New AbC1)"; check "A9 a GIT_DIR in the environment is ignored" 'e("id-1")["repo"] == "beta"'
 seed; GIT_COMMON_DIR="$A/.git" send "$ART"publish_version '{}' "$B" "$(ans id-1 New AbC1)"; check "A9 a GIT_COMMON_DIR in the environment is ignored" 'e("id-1")["repo"] == "beta"'
 # The hook gives git 3 seconds: a git that takes 1 still counts, one that takes 20 doesn't hold the hook up.
@@ -247,7 +260,7 @@ for content in '' '{"version": 1, "artifacts": [' '{"version": 2, "artifacts": [
   send "$ART"publish_files '{}' "$A" "$(ans id-1 T AbC1)"; quiet "A12 file '$content'"; same "A12 file '$content'"
 done
 echo '{"version": 1, "artifacts": ["note", {"title": "no id"}], "top": 1}' > "$F"
-send "$ART"list_artifacts '{"limit": 1}' "$A" "$(list "$(item id-1 T AbC1)")"
+send "$ART"list_artifacts '{}' "$A" "$(list "$(item id-1 T AbC1)")"   # complete: it looks for missing ones
 assert "A12 entries and keys it doesn't know are kept" python3 -c '
 import json, sys
 d = json.load(open(sys.argv[1]))

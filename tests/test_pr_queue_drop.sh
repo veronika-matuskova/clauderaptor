@@ -192,6 +192,13 @@ rm -f "$TQ/e2e_fail"
 Q add "$TMP/wt-x" fix "X once more" >/dev/null; Q run >/dev/null
 assert "A18: merged" test "$(last_of fix/x)" = MERGED
 
+# --- A2: the branch and its worktree are gone ---
+reset_pr; mkwt y; touch "$TQ/e2e_fail"
+Q add "$TMP/wt-y" fix "Y" >/dev/null; Q run >/dev/null
+git -C "$R" worktree remove --force "$TMP/wt-y" && git -C "$R" branch -q -D fix/y
+assert "A2: the branch and worktree are gone" test ! -e "$TMP/wt-y" -a -z "$(git -C "$R" branch --list fix/y)"
+accepted "A2: dropped" fix/y "$R" fix/y "task dropped"
+
 # --- A20-A22: the docs ---
 contract="$(awk '/^## / { on = ($0 == "## `results.log`") } on' "$ROOT/scripts/queue/stats-contract.md")"
 assert_contains "A20: the line's format" "$contract" 'DROPPED <branch>: <reason>'

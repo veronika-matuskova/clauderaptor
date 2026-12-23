@@ -352,7 +352,9 @@ assert_contains "A19: the command" "$rule" '~/code/clauderaptor/scripts/queue/pr
 # shellcheck disable=SC2016  # the rule's backticks
 for text in 'once per queued branch' 'run_in_background: true' 'timeout: 7200000' '10-minute default would stop it' \
   "another session's runner" '0: merged' '2: failed' '3: after a `pr-queue:` message, do what it says and start `wait` again' \
-  '1: wrong arguments or settings' 'write no loops of your own' 'never wait for the queue'; do
+  '1: wrong arguments or settings' 'write no loops of your own' 'never wait for the queue' \
+  'run `cd <main checkout> && ~/code/clauderaptor/scripts/queue/pr-queue.sh wait' \
+  'Start `pr-queue.sh run` with the same `cd <main checkout> &&`' 'reports exit 1 for any command whose folder is gone'; do
   assert_contains "A19: $text" "$(tr '\n' ' ' <<<"$rule" | tr -s ' ')" "$text"
 done
 

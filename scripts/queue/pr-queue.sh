@@ -5,7 +5,12 @@
 #   pr-queue.sh add [--review <level>] [--tests on|none] [--brief <file>|none] <worktree> <type> "<description>" [body-file]   queue a committed branch
 #   pr-queue.sh run [<checkout>]                                     work through the queues until they are empty
 #   pr-queue.sh status                                               show the queues and their last results
+#   pr-queue.sh drop <checkout> <branch> "<reason>"                  dismiss a failed branch whose task was dropped
 #   pr-queue.sh lock <command...>                                    run a command holding the e2e lock
+#
+# `drop` appends "<time> DROPPED <branch>: <reason>" to the results.log of the checkout's repo and prints the line; it
+# changes nothing else. The reason's line breaks become spaces. It refuses a folder that isn't a git checkout, a repo
+# with no queue, an empty reason, a branch with a queued or running job, and a branch whose last result isn't FAILED.
 #
 # For each job, `run` does, in order:
 #   1. merge origin/main into the branch (a conflict fails the job and is aborted);
@@ -134,17 +139,24 @@ set_repo() {
   QUEUE="$RQ/queue"; RUNNING="$RQ/running"; LOGS="$RQ/logs"; RESULTS="$RQ/results.log"
   mkdir -p "$QUEUE" "$RUNNING" "$LOGS" "$RQ/done" "$RQ/failed"
 }
-# use_repo <dir>: work on the queue of the repo that dir is a checkout of (a worktree counts as its main
-# checkout). Two repos whose folders have the same name get different queues.
-use_repo() {
+# repo_dir <dir>: for the repo that dir is a checkout of (a worktree counts as its main checkout), sets MAIN_CHECKOUT
+# and REPO_DIR, the state folder of its queue, and creates nothing. Two repos whose folders have the same name get
+# different queues.
+MAIN_CHECKOUT=""; REPO_DIR=""
+repo_dir() {
   local main name
   main="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
   main="$(dirname "$main")"; name="$(basename "$main")"
   if [ -f "$STATE/repos/$name/checkout" ] && [ "$(cat "$STATE/repos/$name/checkout")" != "$main" ]; then
     name="$name-$(printf '%s' "$main" | cksum | cut -d' ' -f1)"
   fi
-  set_repo "$STATE/repos/$name"
-  echo "$main" > "$RQ/checkout"
+  MAIN_CHECKOUT="$main"; REPO_DIR="$STATE/repos/$name"
+}
+# use_repo <dir>: work on the queue of dir's repo (see repo_dir), creating its state folder.
+use_repo() {
+  repo_dir "$1" || return 1
+  set_repo "$REPO_DIR"
+  echo "$MAIN_CHECKOUT" > "$RQ/checkout"
 }
 # migrate: moves the jobs of the old single queue to their repos' queues (a job of a runner that died to
 # failed/), unless a runner of the old version still holds its lock. A job whose worktree is gone, so its repo
@@ -921,6 +933,30 @@ run_repo() {
   echo "pr-queue: $REPO: the queue is empty"
 }
 
+# drop <checkout> <branch> <reason>: see the header. The branch is looked up in the job files and results.log only,
+# never in git: it may be deleted already.
+drop() {
+  [ $# -eq 3 ] || usage
+  local branch="$2" reason="$3" last line
+  if [ ! -d "$1" ] || ! repo_dir "$1"; then die "$1 is not a git checkout"; fi
+  [ -d "$REPO_DIR" ] || die "the repo of $1 has no queue yet; nothing to drop"
+  reason="${reason//[$'\n\r']/ }"
+  reason="${reason#"${reason%%[! ]*}"}"; reason="${reason%"${reason##*[! ]}"}"
+  [ -n "$reason" ] || die "the reason must not be empty"
+  set_repo "$REPO_DIR"
+  # queue/ before running/ before the result: a job moves from queue/ to running/, and failjob writes its result
+  # before the job leaves running/, so a job that moves meanwhile isn't missed.
+  [ -z "$(jobs_for "$QUEUE" "$branch")" ] || die "$branch has a queued job; it can't be dropped"
+  [ -z "$(jobs_for "$RUNNING" "$branch")" ] || die "$branch has a running job; it can't be dropped"
+  # The word of the branch's last "<date> <time> <WORD> <branch>: " line. A branch name has no spaces.
+  last="$(WANT="$branch:" awk '$4 == ENVIRON["WANT"] { word = $3 } END { print word }' "$RESULTS" 2>/dev/null)"
+  [ -n "$last" ] || die "$branch has no result in the queue of $REPO; nothing to drop"
+  [ "$last" = FAILED ] || die "the last result of $branch is $last, not FAILED; nothing to drop"
+  line="$(date '+%F %T') DROPPED $branch: $reason"
+  { printf '%s\n' "$line" >> "$RESULTS"; } 2>/dev/null || die "can't write $RESULTS"
+  echo "$line"
+}
+
 status() {
   local d job any=""
   migrate
@@ -939,6 +975,7 @@ case "${1:-}" in
   add) shift; add "$@" ;;
   run) shift; run "$@" ;;
   status) shift; status "$@" ;;
+  drop) shift; drop "$@" ;;
   lock) shift; [ $# -ge 1 ] || usage; exec flock "$STATE/e2e.lock" "$@" ;;
   *) usage ;;
 esac

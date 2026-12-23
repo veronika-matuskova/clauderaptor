@@ -152,7 +152,9 @@ glob picks them up too (a row without a kind).
 ## `results.log`
 
 `results.log` in each `repos/<repo>/` folder, and the old single queue's in `PR_QUEUE_DIR`. Each line is
-`<time> FAILED <branch>: <text>`, `<time> MERGED <branch>: <text>` or `<time> READY <branch>: <text>`. Two readers:
+`<time> FAILED <branch>: <text>`, `<time> MERGED <branch>: <text>`, `<time> READY <branch>: <text>` or
+`<time> DROPPED <branch>: <reason>`. A DROPPED line is written by `pr-queue.sh drop`, for a failed branch whose task
+was dropped, to a repo's log only, with no event. Two readers:
 
 - `stats.py`: for the time before a repo had events, these lines make the jobs.
   - A failed line's text gives the reason, by the first of the `REASONS` patterns it contains (for example
@@ -160,8 +162,9 @@ glob picks them up too (a row without a kind).
   - "needs your decision" in a failed line makes it a judge failure.
   - `(review: <file>)`, `(test review: <file>)` and `(judge: <file>)` parts name the review files a job found
     changes in, to link them to the job.
+  - It doesn't read DROPPED lines.
 - `report.py`, live on every render, for "Needs attention": the last FAILED line of each branch, with its time
-  and text, unless a later MERGED or READY line of the branch follows it, the branch has a queued or running job,
+  and text, unless a later MERGED, READY or DROPPED line of the branch follows it, the branch has a queued or running job,
   or a done job was queued after the line. At most 5 lines per repo, newest first. A text with "needs your
   decision" is shown as a badge. With no `results.log` the list is empty.
 

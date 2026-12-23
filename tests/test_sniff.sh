@@ -326,7 +326,8 @@ assert_contains "A4 (4d): the gate is looked up in the named commit's tree: not 
 # Not a commit's name: the sniffed commit is checked, where the tests failed (a pass at OLD would clear it).
 git -C "$R" branch deadbee1 "$OLD"
 GONE_SHA=0123456789abcdef0123456789abcdef01234567
-for name in deadbeef deadbee1 "${OLD:0:6}" "${OLD}0" "$GONE_SHA"; do
+BLOB="$(git -C "$R" rev-parse "$SHA:a.js")"
+for name in deadbeef deadbee1 "${OLD:0:6}" "${OLD}0" "$GONE_SHA" "${BLOB:0:10}"; do
   runs "All tests pass, see $name." "$(checks "$OLD" pass)" "$(checks "$SHA" fail)"
   assert_contains "A4 (4d): $name names no commit: the sniffed one" "$out" "— checks_finished result=fail at $SH"
 done

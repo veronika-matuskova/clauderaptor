@@ -476,7 +476,7 @@ for m in "like" "such as" "stubbed" "examples"; do
   assert_contains "\"$m\" isn't a fixture marker: the name is checked" "$out" "hard missing reference (line 7): c.js — c.js isn't in the tree"
 done
 bs "$(brief '- Change `export()` in `a.js`, like before.' '- A1: ok. Check: `git grep -n export`')" --commit "$C1"
-assert_contains "\"like\" doesn't turn off the left-out check of its line" "$out" "hard left out (line 7): \`export()\` — \`export()\` is also called from \`b.js:12\`"
+assert_contains "\"like\" doesn't turn off the left-out check of its line" "$out" "soft left out (line 7): 1 reference in files the brief doesn't name — \`export()\` is also called from \`b.js:12\`"
 bs "$(brief '- Nothing.' '- A1: in a fixture where `c.js` calls it. Check: `tests/test_a.sh`')"
 assert "a fixture marker before a criterion's Check: its names are known" test "$out" = "Flags: 0 hard, 0 soft"
 bs "$(brief '- Nothing.' '- A1: in a fixture where `c.js` calls it. Check: `tests/test_a.sh` runs on `c.js`')"
@@ -497,9 +497,9 @@ assert "a Check indented under a blank line is the criterion's" test "$out" = "F
 bs "$(brief '- Nothing.' $'- A1: a list:\n  - one\n\nCheck: `tests/test_a.sh`')"
 assert_contains "a line after a blank line, not indented, isn't the criterion's" "$out" "hard no real check (line 10): - A1: a list: — A1 has no Check"
 bs "$(brief $'- Before:\n  ```bash\n  # old behaviour\n  ```\n- Change `export()` in `a.js`.' '- A1: ok. Check: `git grep -n export`')" --commit "$C1"
-assert_contains "a # comment in a fenced block isn't a heading: Requirements go on after it" "$out" "hard left out (line 11): \`export()\` — \`export()\` is also called from \`b.js:12\`"
+assert_contains "a # comment in a fenced block isn't a heading: Requirements go on after it" "$out" "soft left out (line 11): 1 reference in files the brief doesn't name — \`export()\` is also called from \`b.js:12\`"
 bs "$(brief $'~~~\n```\n# not a heading\n~~~\n- Change `export()` in `a.js`.' '- A1: ok. Check: `git grep -n export`')" --commit "$C1"
-assert_contains "a ~~~ fence ends only at ~~~, not at \`\`\`" "$out" "hard left out (line 11): \`export()\`"
+assert_contains "a ~~~ fence ends only at ~~~, not at \`\`\`" "$out" "soft left out (line 11): 1 reference in files the brief doesn't name — \`export()\` is also called from"
 bs "$(brief '- Nothing.' $'- A1: a list:\n  ```\n  # a comment\n  ```\n  Check: `tests/test_a.sh`')"
 assert "a # comment in a fenced block doesn't end a criterion" test "$out" = "Flags: 0 hard, 0 soft"
 bs "$(brief '- Nothing.' $'- A1: a list:\n## Out\nCheck: `tests/test_a.sh`')"
@@ -545,9 +545,9 @@ assert_contains "A8: without --brief: weasel words" "$plain" "soft weasel words 
 
 LO="$(brief '- Change `export()` in `a.js`.' '- A1: ok. Check: `git grep -n export`')"
 bs "$LO" --commit "$C1"
-assert "A9: exactly one left-out flag, its text (and b.js:14, the same file, not flagged: A12)" test "$out" = "hard left out (line 7): \`export()\` — \`export()\` is also called from \`b.js:12\`: in scope or out?
-Flags: 1 hard, 0 soft"
-assert "A9: exit 2" test "$rc" = 2
+assert "A9: exactly one left-out flag, its text (and b.js:14, the same file, not flagged: A12)" test "$out" = "soft left out (line 7): 1 reference in files the brief doesn't name — \`export()\` is also called from \`b.js:12\`
+Flags: 0 hard, 1 soft"
+assert "A9: left out alone: exit 1" test "$rc" = 1
 bs "$(brief '- Change `export()` in `a.js`.' '- A1: ok. Check: `git grep -n export`' '- `b.js` stays as it is.')" --commit "$C1"
 assert "A9: b.js named in Out of scope: no flag" test "$out" = "Flags: 0 hard, 0 soft"
 bs "$(brief '- Change the docs.' '- A1: ok. Check: `git grep -n export`' '- `export()` in `a.js`.')" --commit "$C1"
@@ -558,25 +558,27 @@ bs "$(brief '- `export()`, for example.' '- A1: ok. Check: `git grep -n export`'
 assert "a name on a fixture line isn't a changed name" test "$out" = "Flags: 0 hard, 0 soft"
 
 bs "$LO"
-assert_contains "A10: a caller"    "$out" "hard left out (line 7): \`export()\` — \`export()\` is also called from \`b.js:12\`: in scope or out?"
-assert_contains "A10: a test, under tests/" "$out" "hard left out (line 7): \`a.js\` — \`a.js\` is also used by the test \`tests/test_a.sh:2\`: in scope or out?"
+assert_contains "A10: one line for all of them" "$out" "soft left out (line 7): 5 references in files the brief doesn't name — "
+assert "A10: exactly one left-out line" test "$(grep -c 'left out' <<<"$out")" = 1
+assert_contains "A10: a caller"    "$out" "\`export()\` is also called from \`b.js:12\`"
+assert_contains "A10: a test, under tests/" "$out" "\`a.js\` is also used by the test \`tests/test_a.sh:2\`"
 assert_contains "A10: a test, named test_*" "$out" "\`export()\` is also used by the test \`spec/test_e.js:1\`"
 assert_not_contains "A10: a name() in a doc isn't a hit (code files only)" "$out" "README.md:2"
-assert_contains "A10: a migration" "$out" "hard left out (line 7): \`export()\` — \`export()\` is also used by the migration \`db/migrations/001.sql:1\`: in scope or out?"
+assert_contains "A10: a migration" "$out" "\`export()\` is also used by the migration \`db/migrations/001.sql:1\`"
 assert_contains "a migration under tests/ is a migration (the first kind that fits)" "$out" "is also used by the migration \`tests/migrations/002.sql:1\`"
 assert_not_contains "a name() in a .md under tests/ isn't a hit either" "$out" "tests/notes.md:2"
-assert_contains "A10: five left-out flags" "$out" "Flags: 5 hard, 0 soft"
+assert_contains "A10: they count as one soft flag" "$out" "Flags: 0 hard, 1 soft"
 bs "$(brief '- Change `a.js` and `a.js:1`.' '- A1: ok. Check: `git grep -n export`')"
-assert "two spellings of a file are one changed name" test "$(grep -c 'tests/test_a.sh:2' <<<"$out")" = 1
+assert "two spellings of a file are one changed name" test "$(grep -o 'tests/test_a.sh:2' <<<"$out" | wc -l)" = 1
 
 # Request 30 part 2: the Requirements' Changes: line, and a name() matches only in code files.
 CH_CRIT='- A1: ok. Check: `git grep -n export`'
 bs "$(brief $'- Changes: `export()`\n- `a.js:3` is evidence.' "$CH_CRIT")" --commit "$C1"
-assert_contains "A1 (30b): with a Changes line, the name on it is changed" "$out" "hard left out (line 7): \`export()\` — \`export()\` is also called from \`b.js:12\`: in scope or out?"
+assert_contains "A1 (30b): with a Changes line, the name on it is changed" "$out" "soft left out (line 7): 1 reference in files the brief doesn't name — \`export()\` is also called from \`b.js:12\`"
 assert_not_contains "A1 (30b): a file cited on another line isn't changed" "$out" "\`a.js\` is also used by the test"
 bs "$(brief $'- Changes: `a.js`, export(), `c.js` (new)' "$CH_CRIT")"
 assert_contains "A2 (30b): a file on the Changes line is changed" "$out" "\`a.js\` is also used by the test \`tests/test_a.sh:2\`"
-assert_contains "A2 (30b): a bare f() on the Changes line, shown in backticks" "$out" "hard left out (line 7): \`export()\` — \`export()\` is also called from \`b.js:12\`"
+assert_contains "A2 (30b): a bare f() on the Changes line, shown in backticks" "$out" "\`export()\` is also called from \`b.js:12\`"
 assert_not_contains "A2 (30b): an added file on it is no missing reference" "$out" "missing reference"
 # Request 30 part 2, fix round 3: on a Changes line only the name right before "(new)" is known.
 bs "$(brief $'- Changes: `scripts/queue/revew.sh`, `b.sh` (new)' "$OK_CRIT")" --commit "$C1"
@@ -602,8 +604,11 @@ assert "A5 (30b): a Changes line with no names gives none" test "$out" = "Flags:
 bs "$(brief $'- Changes: the docs (not `x = export()`)' "$CH_CRIT")" --commit "$C1"
 assert "30b fix 2: a call inside a longer code span on the Changes line isn't a bare f()" test "$out" = "Flags: 0 hard, 0 soft"
 bs "$(brief $'- Changes: `export()`\n- Changes: `a.js`' "$CH_CRIT")"
-assert_contains "two Changes lines (30b fix 1): the first line's name is changed" "$out" "hard left out (line 7): \`export()\` — \`export()\` is also called from \`b.js:12\`"
-assert_contains "two Changes lines (30b fix 1): the second line's name is changed" "$out" "hard left out (line 8): \`a.js\` — \`a.js\` is also used by the test \`tests/test_a.sh:2\`"
+assert_contains "two Changes lines (30b fix 1): the first line's name is changed, the flag is at its line" "$out" "soft left out (line 7): "
+assert_contains "two Changes lines (30b fix 1): the first line's name is listed" "$out" "\`export()\` is also called from \`b.js:12\`"
+assert_contains "two Changes lines (30b fix 1): the second line's name is changed" "$out" "\`a.js\` is also used by the test \`tests/test_a.sh:2\`"
+bs "$(brief $'- Change `a.js`.\n- Change `export()`.' "$CH_CRIT")" --commit "$C1"
+assert_contains "left out: the flag is at the line of the first changed name that has a reference, not of the first name" "$out" "soft left out (line 8): 1 reference "
 bs "$(brief '- Change export().' "$CH_CRIT")" --commit "$C1"
 assert "no Changes line (30b fix 1): a bare f() isn't a changed name" test "$out" = "Flags: 0 hard, 0 soft"
 bs "$(brief $'- **Changes**: `export()`\n- Leave `a.js`' "$CH_CRIT")"
@@ -612,7 +617,7 @@ assert_not_contains "the form \"- **Changes**:\" (30b fix 1) is read: no a.js fl
 bs "$(brief '- Changes: mod.export()' "$CH_CRIT")" --commit "$C1"
 assert_contains "a dotted bare call (30b fix 1): mod.export() flags the b.js caller" "$out" "is also called from \`b.js:12\`"
 bs "$(brief '- Changes: `export()`, stub `a.js`' "$CH_CRIT")" --commit "$C1"
-assert_contains "a Changes line with a fixture word (30b fix 1) still flags export()" "$out" "hard left out (line 7): \`export()\` — \`export()\` is also called from \`b.js:12\`"
+assert_contains "a Changes line with a fixture word (30b fix 1) still flags export()" "$out" "\`export()\` is also called from \`b.js:12\`"
 
 # A name() is dropped in .md, .txt, .json, .yml, .yaml and .toml; a file name is not; "hook" has no extension.
 GR="$TMP/grepo"; git init -q -b main "$GR"; mkdir -p "$GR/tests"
@@ -630,7 +635,8 @@ for r in '- Changes: `rules()`' '- Change `rules()`.'; do
     assert_not_contains "A7 (30b): $r: n.$e isn't a hit" "$out" "n.$e"
   done
   assert_not_contains "A7 (30b): $r: an upper-case N.MD isn't a hit (the extension match ignores case)" "$out" "N.MD"
-  assert_contains "A7 (30b): $r: two flags" "$out" "Flags: 2 hard, 0 soft"
+  assert_contains "A7 (30b): $r: two references" "$out" "2 references in files the brief doesn't name"
+  assert_contains "A7 (30b): $r: one soft flag" "$out" "Flags: 0 hard, 1 soft"
 done
 gs "$(brief '- Changes: `lib.js`' "$CH_CRIT")"
 assert_contains "A8 (30b): a file name matches in a .md: a doc" "$out" "\`lib.js\` is also named in the doc \`n.md:1\`"
@@ -638,20 +644,25 @@ assert_contains "A8 (30b): a file name matches in a .json too" "$out" "\`lib.js\
 assert_contains "A8 (30b): a file hit in a .md under tests/ is a test" "$out" "\`lib.js\` is also used by the test \`tests/n2.md:1\`"
 
 bs "$(brief '- Change `load_it()` in `lib.sh`.' "$OK_CRIT")"
-assert_contains "A11: a bash call without parentheses is a caller" "$out" "hard left out (line 7): \`load_it()\` — \`load_it()\` is also called from \`run.sh:3\`: in scope or out?"
+assert_contains "A11: a bash call without parentheses is a caller" "$out" "\`load_it()\` is also called from \`run.sh:3\`"
 assert_not_contains "A11: one flag per file, at the first line" "$out" "run.sh:4"
-assert_contains "a changed file's caller" "$out" "\`lib.sh\` is also used by \`run.sh:2\`: in scope or out?"
+assert_contains "a changed file's caller" "$out" "\`lib.sh\` is also used by \`run.sh:2\`"
 
 MANY='- Change `many()` in `m0.js`.'
 bs "$(brief "$MANY" "$OK_CRIT" '- `m11.js` and `m12.js`.')"
-assert "A12: 10 left-out references: 10 flags" test "$(grep -c '^hard left out' <<<"$out")" = 10
-assert_not_contains "A12: 10: no \"more\" line" "$out" "more left-out"
+listed() { grep -o 'is also called from' <<<"$out" | wc -l; }
+assert "A12: 10 left-out references: one line" test "$(grep -c '^soft left out (line 7): 10 references ' <<<"$out")" = 1
+assert "A12: 10: all 10 listed" test "$(listed)" = 10
+assert_not_contains "A12: 10: no \"more\" text" "$out" "more"
+assert_contains "A12: 10: one soft flag" "$out" "Flags: 0 hard, 1 soft"
+assert "A12: 10: exit 1" test "$rc" = 1
 bs "$(brief "$MANY" "$OK_CRIT" '- `m12.js`.')"
-assert "A12: 11: 10 flags" test "$(grep -c '^hard left out' <<<"$out")" = 10
-assert_contains "A12: 11: one line says 1 more" "$out" "(1 more left-out reference was not listed)"
-assert_contains "A12: 11: the Flags line counts the listed ones" "$out" "Flags: 10 hard, 0 soft"
+assert_contains "A12: 11: the line counts all of them" "$out" "soft left out (line 7): 11 references in files the brief doesn't name — "
+assert "A12: 11: 10 listed" test "$(listed)" = 10
+assert_contains "A12: 11: the line ends with 1 more" "$out" $'`; and 1 more\nFlags: 0 hard, 1 soft'
 bs "$(brief "$MANY" "$OK_CRIT")"
-assert_contains "12: 2 more, plural" "$out" "(2 more left-out references were not listed)"
+assert_contains "12: the line counts all of them, past the cap" "$out" "soft left out (line 7): 12 references in files the brief doesn't name — "
+assert_contains "12: 2 more" "$out" $'`; and 2 more\nFlags: 0 hard, 1 soft'
 
 C1_CRIT='- A1: ok. Check: `git grep -n x`'
 bs "$(brief '- `b.js:12` says `export()`, and `b.js:13`: `// 13`.' "$C1_CRIT")" --commit "$C1"
@@ -1191,8 +1202,8 @@ git -C "$DF" add -A; git -C "$DF" commit -q -m two; DSHA="$(git -C "$DF" rev-par
 ds() { local t="$1"; shift; printf '%s\n' "$t" > "$TMP/dbrief.md"; out="$(bash "$S" "$TMP/dbrief.md" --brief --repo "$DF" "$@" 2>&1)"; rc=$?; }
 DF_CRIT='- A1: ok. Check: `git grep -n hook`'
 ds "$(brief '- Change `hook.sh`.' "$DF_CRIT")" --commit "$D1"
-assert "A1 (dot-files): a hit in .gitignore, not named: flagged" test "$out" = "hard left out (line 7): \`hook.sh\` — \`hook.sh\` is also used by \`.gitignore:2\`: in scope or out?
-Flags: 1 hard, 0 soft"
+assert "A1 (dot-files): a hit in .gitignore, not named: flagged" test "$out" = "soft left out (line 7): 1 reference in files the brief doesn't name — \`hook.sh\` is also used by \`.gitignore:2\`
+Flags: 0 hard, 1 soft"
 ds "$(brief '- Change `hook.sh`.' "$DF_CRIT" '- `.gitignore:2` stays as it is.')" --commit "$D1"
 assert "A1 (dot-files): .gitignore:2 in Out of scope clears the flag" test "$out" = "Flags: 0 hard, 0 soft"
 ds "$(brief $'- Change `hook.sh`.\n- Leave `.gitignore`.' "$DF_CRIT")" --commit "$D1"
@@ -1203,7 +1214,7 @@ ds "$(brief $'- Change `hook.sh`.\n- Leave `.gitattributes` and `.gitignore`.' "
 assert_not_contains "A2: .gitattributes named without its folder: no flag" "$out" "sub/.gitattributes"
 assert_not_contains "A2: hook.sh isn't flagged from any dot-file" "$out" "\`hook.sh\` is also used by"
 ds "$(brief '- Change `.gitignore`.' "$DF_CRIT")"
-assert_contains "A3: a tracked dot-file in Requirements is a changed name" "$out" "hard left out (line 7): \`.gitignore\` — \`.gitignore\` is also used by \`notes.sh:2\`: in scope or out?"
+assert_contains "A3: a tracked dot-file in Requirements is a changed name" "$out" "soft left out (line 7): 1 reference in files the brief doesn't name — \`.gitignore\` is also used by \`notes.sh:2\`"
 ds "$(brief '- Look at `.gitignore:99`.' "$DF_CRIT")"
 assert_contains "A4: --brief: .gitignore:99 is a missing reference" "$out" "hard missing reference (line 7): .gitignore:99 — .gitignore:99, but .gitignore has 2 lines at ${DSHA:0:12}"
 printf '%s\n' "$(brief '- Look at `.gitignore:99`.' "$DF_CRIT")" > "$TMP/dbrief.md"; out="$(bash "$S" "$TMP/dbrief.md" --repo "$DF" 2>&1)"

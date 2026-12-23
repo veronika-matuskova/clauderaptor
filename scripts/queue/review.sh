@@ -86,8 +86,9 @@
 # and sniff_effort; REVIEW_MODEL, REVIEW_EFFORT and REVIEW_TIMEOUT reach it too). If that session didn't run,
 # a note says why and the brief is sniffed mechanically (--brief alone) instead. If the sniff has a hard flag or
 # a "Request <n> to planner:" line, every flag (but a too-good-to-be-true one: its Request asks for the
-# evidence) and every Request go back to the planner's session, once (claude --resume, the same model, effort,
-# limit and tools): the planner answers with the whole revised brief, then a "## Answers" section with an
+# evidence; and the "left out" one: it only stays in the sniff file, for the user) and every Request go back to
+# the planner's session, once (claude --resume, the same model, effort, limit and tools): the planner answers
+# with the whole revised brief, then a "## Answers" section with an
 # "Answer <n>:" block for each Request. The part before "## Answers" (a heading of that text alone, any case)
 # replaces the brief if it passes the same checks, and is sniffed again with --brief. If there were Requests,
 # the whole answer is also checked with --answer <the first sniff's output>: a Request not answered with
@@ -565,9 +566,9 @@ if [ "$mode" = plan ]; then
     return 4
   }
   # sniff_brief: sniffs the brief, with one sniff session for the planner (mechanically only if it didn't run).
-  # On a hard flag or a Request line, one round back to the planner's session (--resume) with every flag and
-  # Request; a revised brief that passes the checks replaces the brief, and the whole answer is sniffed again
-  # (--answer, if there were Requests). Sets sfile (the <brief>-sniff.md written), snote (the notes to print)
+  # On a hard flag or a Request line, one round back to the planner's session (--resume) with every flag (but
+  # "too good to be true" and "left out") and Request; a revised brief that passes the checks replaces the
+  # brief, and the whole answer is sniffed again (--answer, if there were Requests). Sets sfile (the <brief>-sniff.md written), snote (the notes to print)
   # and left (the hard flags left).
   sniff_brief() {
     local s first reqs="" l want rid rc2 reason="" res m2 flags rq=() n aw answers="" unans="" h sn=""
@@ -584,13 +585,12 @@ if [ "$mode" = plan ]; then
     if [ "$first" -eq 2 ] || [ "${#rq[@]}" -gt 0 ]; then
       while IFS= read -r l; do
         case "$l" in
-          *" left out (line "*) want="a scope decision: name the file in Requirements (in scope) or in Out of scope (out)" ;;
           *" no size estimate (line "*|*" no review focus (line "*) want="the missing line, in the form scripts/queue/plan.md gives it" ;;
           *" no real check (line "*|*" manual check (line "*) want="a Check that names a test file, a command or a file:line that can run" ;;
           *) want="evidence: a file:line at $sha that shows it, or the reference fixed" ;;
         esac
         reqs+="- $l"$'\n'"  Wanted: $want"$'\n'
-      done < <(grep -E '^(hard|soft) ' "$scratch/first" | grep -v '^soft too good to be true (')
+      done < <(grep -E '^(hard|soft) ' "$scratch/first" | grep -vE '^soft (too good to be true|left out) \(')
       for l in "${rq[@]}"; do
         n="${l#Request }"; n="${n%% *}"; aw="the evidence it asks for"
         if [[ "$l" == *"| answer with: "* ]]; then aw="${l##*| answer with: }"; fi
@@ -605,10 +605,9 @@ print(s if isinstance(s, str) else "")' "$json" 2>/dev/null)"
       else
         rprompt="The sniffer (sniff.sh --brief) checked the brief you wrote against the repo at commit $sha, \
 mechanically. Its requests are below, one per flag: the claim, where it is (the line in the saved brief, $out, \
-which has a title line added above your text), and the answer wanted: evidence as a file:line, or a scope \
-decision. Answer each one in the brief itself. Add no new requirement or finding: change only what a request \
-needs. Then reply with the whole revised brief, in the same format, with the same sections and the Verdict line \
-last, and nothing else."
+which has a title line added above your text), and the answer wanted. Answer each one in the brief itself. \
+Add no new requirement or finding: change only what a request needs. Then reply with the whole revised brief, \
+in the same format, with the same sections and the Verdict line last, and nothing else."
         if [ "${#rq[@]}" -gt 0 ]; then
           rprompt+=" The exception: a sniff session also read the brief, and each of its \"Request <n> to planner:\" \
 lines asks for evidence for a claim. Answer each one, not in the brief, but in an \"Answer <n>:\" block (the \

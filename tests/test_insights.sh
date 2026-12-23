@@ -455,6 +455,62 @@ assert "the next run starts where the last saved review ended" test "$(field "$O
 reset; chmod 500 "$PRIV/insights"; BEFORE="$(snapshot)"; review; chmod 700 "$PRIV/insights"
 failed "can't save" "cannot save the review in $PRIV/insights: Permission denied (session sess-1)"
 
+echo "-- a session woken up again (request 47)"
+NOTE="Done, the background command ended."
+mk_earlier() { python3 -I -B -c 'import json, sys; print(json.dumps({"earlier_results": sys.argv[1:]}))' "$@"; }
+# with_field <json> <key=value python>: the json with one more field
+with_field() { python3 -I -B -c 'import json,sys; d=json.loads(sys.argv[1]); d.update(eval(sys.argv[2])); print(json.dumps(d))' "$1" "$2"; }
+rep() { good_answer | sed "s/made-up text/$1 made-up text/"; }
+reset; answer "$NOTE" "$(mk_earlier "$(good_answer)")"; FAKE_NOW=$NOW review
+SAVED="$PRIV/insights/$(today "$NOW").md"
+assert "woken: exit 0" test "$RC" -eq 0
+assert "woken: saved file" test "$(cat "$SAVED")" = "$expected"
+status_ok "woken"
+for s in "${SECTIONS[@]}"; do assert "woken: $s once" test "$(grep -c "^## $s\$" "$SAVED")" -eq 1; done
+assert "woken: the note is not saved" test "$(grep -c "$NOTE" "$SAVED")" -eq 0
+reset; answer "$NOTE" "$(mk_earlier "$(rep first)" "$(rep second)")"; review
+assert "two earlier reports: exit 0" test "$RC" -eq 0
+assert "two earlier reports: the newest" grep -q "second made-up" "$OUT"
+assert "two earlier reports: not the older" test "$(grep -c "first made-up" "$OUT")" -eq 0
+reset; answer "$(rep last)" "$(mk_earlier "$(rep older)")"; review
+assert "a full last answer wins: exit 0" test "$RC" -eq 0
+assert "a full last answer wins" grep -q "last made-up" "$OUT"
+assert "a full last answer wins: no other turn" test "$(grep -c "older made-up" "$OUT")" -eq 0
+reset; answer "$NOTE" "$(mk_earlier "$(rep older)" "$(good_answer | sed 's/^made-up text of Coverage$//')")"; review
+assert "newer turn with an empty section skipped: exit 0" test "$RC" -eq 0
+assert "newer turn with an empty section skipped" grep -q "older made-up" "$OUT"
+reset; answer "$NOTE" "$(mk_earlier "$(rep older)" "$(good_answer | grep -v 'Coverage')")"; review
+assert "newer turn with a missing section skipped: exit 0" test "$RC" -eq 0
+assert "newer turn with a missing section skipped" grep -q "older made-up" "$OUT"
+reset; answer "$NOTE" "$(mk_earlier "$(good_answer | head -6)" "$(good_answer | tail -n +7)")"
+fail_case "split across turns" 'the answer has no section "## How you work with agents" (session sess-1); nothing saved'
+reset; answer "$(good_answer | sed 's/^made-up text of Coverage$//')" "$(mk_earlier "just a note")"
+fail_case "no full turn, empty section" 'the answer'"'"'s section "## Coverage" is empty (session sess-1); nothing saved'
+reset; answer "" "$(mk_earlier "$(good_answer)")"; FAKE_NOW=$NOW review
+assert "empty last answer, earlier report: exit 0" test "$RC" -eq 0
+assert "empty last answer, earlier report: saved" test "$(cat "$OUT")" = "$expected"
+status_ok "empty last answer"
+reset; answer "" "$(mk_earlier "just a note")"
+fail_case "empty last answer, no report" "the session gave an empty answer (session sess-1); nothing saved"
+FULL="$(good_answer)"
+reset; answer $'\n\n'"$FULL"$'\n\n'; FAKE_NOW=$NOW review; PLAIN="$(cat "$OUT")"
+for extra in '{"earlier_results": []}' '{"earlier_results": null}' \
+  "$(python3 -I -B -c 'import json,sys; print(json.dumps({"earlier_results": sys.argv[1]}))' "$FULL")" \
+  "$(python3 -I -B -c 'import json,sys; print(json.dumps({"earlier_results": {"a": sys.argv[1]}}))' "$FULL")" \
+  "$(python3 -I -B -c 'import json,sys; print(json.dumps({"earlier_results": [sys.argv[1], 5]}))' "$FULL")"; do
+  reset; answer $'\n\n'"$FULL"$'\n\n' "$extra"; FAKE_NOW=$NOW review
+  assert "earlier_results ${extra:0:30}: same file as without" test "$(cat "$OUT")" = "$PLAIN"
+  case "$extra" in
+    '{"earlier_results": []}'|'{"earlier_results": null}') ;;
+    *) reset; answer "$NOTE" "$extra"
+       fail_case "not a list of strings, ${extra:0:30}" 'the answer has no section "## How you work with agents" (session sess-1); nothing saved' ;;
+  esac
+done
+reset; answer "$NOTE" "$(with_field "$(mk_earlier "$(good_answer)")" '{"is_error": True}')"
+fail_case "woken, is_error" "the session failed: $NOTE (session sess-1); nothing saved"
+reset; answer "$NOTE" "$(with_field "$(mk_earlier "$(good_answer)")" '{"is_error": True, "subtype": "error_max_budget_usd"}')"
+fail_case "woken, budget" 'the session reached the $5 limit (session sess-1); nothing saved'
+
 echo "-- the time limit (A13)"
 reset; : >"$STUB/sleep"; BEFORE="$(snapshot)"; INSIGHTS_TIMEOUT=1 review
 failed "time limit" "the session took longer than 1s (INSIGHTS_TIMEOUT) and was stopped; nothing saved"

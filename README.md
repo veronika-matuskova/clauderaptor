@@ -201,6 +201,9 @@ mode 0600, under this header:
 | `cost_usd` | the session's cost with two decimals; empty when `claude` gave none |
 | `source` | `insights` |
 
+A session woken up again after its report (a background command or Monitor ended) saves the latest earlier answer that
+has every section (`earlier_results`, Claude Code 2.1.353+), not the short last one.
+
 The period starts at the newest `to` of the saved reviews (a `to` that isn't such a time is skipped with a warning;
 one that isn't before now stops the run), else 14 days before its end.
 

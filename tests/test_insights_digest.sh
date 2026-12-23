@@ -148,6 +148,8 @@ job d2 feat/d 2026-01-14T00:00:00.000Z replaced replaced
 # inserted later-first: the last outcome and the changed lines go by the jobs' times, not the rows' order
 job e2 feat/e 2026-01-14T00:00:00.000Z merged
 job e1 feat/e 2026-01-12T00:00:00.000Z failed early
+job g1 feat/g 2026-01-14T00:00:00.000Z failed
+job h1 feat/h "2026-01-15 00:00:00" merged  # a time without a zone is UTC
 sql "insert into merged_lines values('a4','app',42); insert into merged_lines values('e2','app',20); insert into merged_lines values('e1','app',10)"
 review r1 feat/a code queue 1.25 2026-01-11T00:00:00.000Z
 review r2 feat/a tests agent 2.5 2026-01-12T00:00:00.000Z
@@ -158,6 +160,8 @@ run
 line "same branch name in another repo: its own cost" "lib | feat/a | 1 | 0 | merged | - | 5.00"
 line "failed, escalated, replaced and merged" "app | feat/a | 3 | 2: tests failed (1); needs your decision (1) | merged | 42 | 3.75"
 line "rows out of time order" "app | feat/e | 2 | 1: early (1) | merged | 20 | 0.00"
+line "failed without a reason" "app | feat/g | 1 | 1: no reason (1) | failed | - | 0.00"
+line "job time without a zone" "app | feat/h | 1 | 0 | merged | - | 0.00"
 line "only a running job" "app | feat/b | 1 | 0 | unfinished | - | 0.00"
 line "only a replaced job" "app | feat/c | 0 | 0 | replaced | - | 0.00"
 line "replaced after failed; reason on one line" "app | feat/d | 1 | 1: two lines (1) | failed | - | 0.00"
@@ -176,6 +180,7 @@ usage s2 model-a 2026-01-21 100 100
 usage s2 model-a 2026-01-15 5 null
 usage s3 model-new 2026-01-15 7 null
 usage s4 model-a 2026-01-15 1 0.25
+usage s5 model-b 2026-01-15 null 1
 run
 line "queue review sum" "code | queue | 2 | 3.25"
 line "agent review sum" "tests | agent | 1 | 0.50"
@@ -183,6 +188,7 @@ line "review with no cost" "judge | queue | 1 | -"
 line "role and model, first to last day" "agent | model-a | 2 | 12 | 3.50 | 5"
 line "null cost is not zero" "main | model-new | 1 | 7 | - | 7"
 line "usage without a session row" "- | model-a | 1 | 1 | 0.25 | 0"
+line "null message count" "- | model-b | 1 | 0 | 1.00 | 0"
 line "whole days note" "whole days, 2026-01-10 to 2026-01-20"
 
 echo "-- confirmed findings (A5)"
@@ -230,13 +236,15 @@ rec p1/s.jsonl "$NOW_DATA" MARK-compact "{$H, \"isCompactSummary\": true}"
 rec p1/s.jsonl "$NOW_DATA" MARK-meta "{$H, \"isMeta\": true}"
 rec p1/s.jsonl "$NOW_DATA" MARK-result "{$H, \"toolUseResult\": {}}"
 rec p1/s.jsonl "$NOW_DATA" x "{\"origin\": {\"kind\": \"command\"}, \"message\": {\"content\": \"MARK-command\"}}"
+# not a user record, though its line has "user" in it
+rec p1/s.jsonl "$NOW_DATA" x '{"type": "assistant", "message": {"content": [{"type": "tool_use", "input": {"role": "user"}}, {"type": "text", "text": "MARK-assistant"}]}}'
 run
 assert "messages kept, in order" test "$(grep '^- ' "$U")" = '- typed text
 - <pasted_content id="1">log</pasted_content> what is this
 - with a picture
 - (accepted suggestion) yes do that
 - <b>typed tag</b>'
-for m in task peer auto compact meta result command; do lacks "$m absent" "MARK-$m"; done
+for m in task peer auto compact meta result command assistant; do lacks "$m absent" "MARK-$m"; done
 assert_contains "typed count" "$(section "$M")" "| 5 |"
 
 echo "-- records without an origin (A8)"
@@ -302,7 +310,7 @@ qrec p1/s.jsonl 2026-01-15T00:00:01Z kept
 qrec p1/s.jsonl "$NOW_DATA" MARK-peer '{"origin": {"kind": "peer"}}'
 qrec p1/s.jsonl "$NOW_DATA" MARK-task '{"origin": {"kind": "task-notification"}}'
 qrec p1/s.jsonl "$NOW_DATA" MARK-noorigin '{"origin": null}'
-qrec p1/s.jsonl "$NOW_DATA" MARK-type '{"type": "other_attachment"}'
+qrec p1/s.jsonl "$NOW_DATA" MARK-type '{"type": "other_attachment", "commandMode": "queued_command"}'
 qrec p1/s.jsonl "$NOW_DATA" MARK-meta '{}' '{"isMeta": true}'
 qrec p1/s.jsonl "$NOW_DATA" MARK-side '{}' '{"isSidechain": true}'
 qrec p1/headless.jsonl "$NOW_DATA" MARK-headless '{}' '{"entrypoint": "sdk-cli"}'
@@ -441,10 +449,12 @@ rm -rf "$PROJ"
 rec p1/s.jsonl 2026-01-15T00:00:01Z "before the damage"
 { echo 'not json "user"'; echo '["user"]'; echo '{"type": "user", "message": "user", "timestamp": "2026-01-15T00:00:02Z"}'
   echo '{"type": "user", "timestamp": 5}'; } >>"$PROJ/p1/s.jsonl"
+python3 -I -B -c 'print("{\"type\": \"user\", \"x\": " + "[" * 100000 + "]" * 100000 + "}")' >>"$PROJ/p1/s.jsonl"  # too deep to parse
 rec p1/s.jsonl 2026-01-15T00:00:03Z "after the damage"
 printf '{"type": "user", "timestamp": "2026-01-15T00:00:04Z", "message": {"content": "half' >>"$PROJ/p1/s.jsonl"
 printf '\xc3' >>"$PROJ/p1/s.jsonl"  # cut inside a multibyte character
 mkdir "$PROJ/p1/folder.jsonl"
+echo x >"$PROJ/stray-file"  # not a project folder: not counted
 run
 assert "exit 0" test "$RC" -eq 0
 assert "good messages" test "$(grep '^- ' "$U")" = '- before the damage

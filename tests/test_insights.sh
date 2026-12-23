@@ -616,6 +616,9 @@ assert "locked: status unchanged" cmp -s "$SF" "$TMP/sf.was"
 rm "$SF"; review
 assert "locked, no status: exit 1" test "$RC" -eq 1
 assert "locked, no status: still none" test ! -e "$SF"
+run --install "$PRIV"
+assert "locked: --install goes on" test "$RC" -eq 0 -a -f "$XDG_CONFIG_HOME/systemd/user/clauderaptor-insights.timer"
+rm -rf "$XDG_CONFIG_HOME/systemd"
 : >"$TMP/letgo"; wait "$holder"
 
 echo "-- --scheduled"
@@ -730,6 +733,11 @@ tools a b a; path_is "claude and socat together: once" "$TMP/p/a:$TMP/p/b"
 reset; mkdir -p "$TMP/relbin"; cp "$BIN/claude" "$TMP/relbin/"
 (cd "$TMP" && PATH="relbin:$PATH" "$SCRIPT" --install "$PRIV" >/dev/null 2>&1)
 path_is "a relative PATH entry: absolute" "$TMP/relbin:$BIN"
+
+# the folder of the link, not of its target: a tool's target can have another name
+reset; mkdir -p "$TMP/linked" "$TMP/versions"; cp "$BIN/claude" "$TMP/versions/1.0.0"; ln -sf "$TMP/versions/1.0.0" "$TMP/linked/claude"
+PATH="$TMP/linked:$PATH" run --install "$PRIV"
+path_is "a linked tool: the link's folder" "$TMP/linked:$BIN"
 
 echo "-- quoting in the unit"
 odd='o d%h$x"q\b'; esc='o d%%h$x\"q\\b'

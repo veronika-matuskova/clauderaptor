@@ -91,6 +91,11 @@ assert "existing folder keeps its mode" test "$(stat -c %a "$OUTDIR")" = 755
 assert "old digest gets 0600" test "$(stat -c %a "$D")" = 600
 assert "link replaced" test ! -L "$U"
 assert "link's target untouched" test "$(cat "$TMP/target")" = old
+NESTED="$TMP/new/deeper"
+dg --db "$DB" --projects "$PROJ" --since "$SINCE" --until "$UNTIL" --out "$NESTED"
+assert "missing parent: exit 0" test "$RC" -eq 0
+assert "missing parent: both files" test -f "$NESTED/digest.md" -a -f "$NESTED/user-messages.md"
+assert "missing parent: folder mode 0700" test "$(stat -c %a "$NESTED")" = 700
 rm -rf "$OUTDIR"; mkdir -p "$OUTDIR/digest.md"
 dg --db "$DB" --projects "$PROJ" --since "$SINCE" --until "$UNTIL" --out "$OUTDIR"
 assert "unwritable place: exit 2" test "$RC" -eq 2
@@ -226,16 +231,18 @@ rec p1/mine.jsonl "$NOW_DATA" MARK-mine
 rec p1/mine.jsonl.bak "$NOW_DATA" MARK-backup
 rec p1/mixed.jsonl "$NOW_DATA" MARK-mixed-sdk '{"entrypoint": "sdk-cli"}'
 rec p1/mixed.jsonl "$NOW_DATA" MARK-mixed-cli
+rec p1/earlier.jsonl 2026-01-01T00:00:00Z MARK-earlier-sdk '{"entrypoint": "sdk-cli"}'
+rec p1/earlier.jsonl "$NOW_DATA" MARK-earlier-cli
 run
 assert "cli session in messages" has_line "$U" "- MARK-mine"
 assert_contains "cli session in digest" "$(section "$M")" MARK-mine
-for m in headless subagent outside mixed backup; do lacks "$m left out" "MARK-$m"; done
-assert "headless count, this period's only" test "$(section "$L")" = "headless sessions left out: 3"
+for m in headless subagent outside mixed earlier backup; do lacks "$m left out" "MARK-$m"; done
+assert "headless count, this period's only" test "$(section "$L")" = "headless sessions left out: 4"
 
 echo "-- records with an origin (A7)"
 rm -rf "$PROJ"
 H='"origin": {"kind": "human"}'
-rec p1/s.jsonl 2026-01-15T00:00:01Z "typed text" "{$H}"
+rec p1/s.jsonl 2026-01-15T00:00:01Z "typed text" "{$H, \"promptSource\": \"typed\"}"
 rec p1/s.jsonl 2026-01-15T00:00:02Z '<pasted_content id="1">log</pasted_content> what is this' "{$H}"
 rec p1/s.jsonl 2026-01-15T00:00:03Z x "{$H, \"message\": {\"content\": [{\"type\": \"image\"}, {\"type\": \"text\", \"text\": \"with a picture\"}, {\"type\": \"text\", \"text\": \"and more\"}]}}"
 rec p1/s.jsonl 2026-01-15T00:00:04Z "yes do that" "{$H, \"promptSource\": \"suggestion_accepted\"}"

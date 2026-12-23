@@ -97,7 +97,7 @@
 # - quoted line (hard): a `file:line` followed by a `snippet` (optionally after says, reads, has, holds,
 #   contains, shows or is) whose line, at the commit, doesn't have the snippet. Checked on every line of a file
 #   at the commit, also on a line that adds names; not on a line in another repo.
-# - left out (hard): the changed names are the `name()`s and files at the commit on the Requirements'
+# - left out (soft): the changed names are the `name()`s and files at the commit on the Requirements'
 #   "Changes:" line (a list marker or bold before it is fine; `f()` with or without backticks), when
 #   Requirements has one: the other Requirements lines then give no changed names, and "Changes: none" gives
 #   none. Without a Changes line (one in another section doesn't count), the changed names are those named in
@@ -106,9 +106,10 @@
 #   git grep -w at the commit finds its references (a file by its
 #   path as written or its base name) in files the brief names nowhere (any section, Out of scope included).
 #   Each hit's kind is the first that fits: migration (under a migrations/ folder), test (under tests/ or named
-#   test_*), doc (*.md), caller (any other file). One flag per name and file, at its first line, worded as the
-#   question to the planner ("`export()` is also called from `b.js:12`: in scope or out?"); at most 10 per
-#   brief, then a line "(<n> more left-out reference(s) not listed)".
+#   test_*), doc (*.md), caller (any other file). One reference per name and file, at its first line. All of a
+#   brief's references make one flag, at the line of the first changed name that has one: "<n> reference(s) in
+#   files the brief doesn't name — `export()` is also called from `b.js:12`; ...", at most 10 listed, then
+#   "; and <n> more".
 # - no size estimate (hard): at the ## Risk heading's line, when no line in Risk is "Size:" followed by a number
 #   ("Size: about 120 changed lines, ..."; a list marker or bold, "- **Size:**", is fine).
 # - no review focus (hard): at the ## Acceptance criteria heading's line, when no line in that section starts
@@ -834,10 +835,13 @@ def brief_sniff():
                 what = "is also named in the doc"
             else:
                 what = "is also called from" if kind == "fn" else "is also used by"
-            left.append((n, disp, f"{disp} {what} `{path}:{ln}`: in scope or out?"))
-    for n, disp, why in left[:LEFT_OUT_CAP]:
-        flag("hard", "left out", n, disp, why)
-    return max(0, len(left) - LEFT_OUT_CAP)
+            left.append((n, f"{disp} {what} `{path}:{ln}`"))
+    if left:   # one soft line for them all: most aren't part of the change
+        listed = [ref for _, ref in left[:LEFT_OUT_CAP]]
+        if len(left) > LEFT_OUT_CAP:
+            listed.append(f"and {len(left) - LEFT_OUT_CAP} more")
+        count = f"{len(left)} reference{'' if len(left) == 1 else 's'} in files the brief doesn't name"
+        flag("soft", "left out", left[0][0], count, "; ".join(listed))
 
 def default_branch():
     """The branch a change is measured against: origin/HEAD's, else origin/main, main, origin/master or master;
@@ -893,7 +897,8 @@ def findings_sniff():
                 continue
             flag("soft", "missing reference", n, w, f"reference not found: {why}")
 
-more = brief_sniff() if brief else 0
+if brief:
+    brief_sniff()
 if findings:
     findings_sniff()
 
@@ -1171,8 +1176,6 @@ elif answer_path:
 flags.sort(key=lambda f: f[2])
 for sev, cat, n, claim, why in flags:
     print(f"{sev} {cat} (line {n}): {claim} — {why}")
-if more:
-    print(f"({more} more left-out reference{' was' if more == 1 else 's were'} not listed)")
 for i, text in enumerate(out_requests, 1):
     print(f"Request {i} to {author}: {text}")
 hard = sum(1 for f in flags if f[0] == "hard")

@@ -951,15 +951,42 @@ pbrief() {
   printf '\n## Acceptance criteria\n- A1: export works. Check: `git grep -n export`\n\nReview focus: none found\n\n## Out of scope\n- %s\n' "$1"
   printf '\n## Risk\n- Low.\nSize: about 10 changed lines, 5 of them tests\n\n## Open questions\n- none\n\nVerdict: %s\n' "${2:-ready}"
 }
-LEFT='`export()` is also called from `b.js:12`: in scope or out?'
+# hbrief: a brief with one hard flag (a missing reference, line 10) and no left-out reference, to start a round
+hbrief() { pbrief '`b.js` stays.' "${1:-ready}" '- And `gone.js`.'; }
+HARD="gone.js — gone.js isn't in the tree at $psha"
+LEFT="soft left out (line 9): 1 reference in files the brief doesn't name — \`export()\` is also called from \`b.js:12\`"
 pv() { rv --plan "$P" "$TMP/request.md"; }
 saved_of() { sed -n 's/^(saved to \(.*\))$/\1/p' <<<"$1"; }
 arg_after() { sed -n "/^$1\$/{n;p}" "$2"; }
 rm -f "$STUB/result2" "$STUB/fail2" "$STUB/hook2" "$STUB/json2" "$STUB/nosid"
 
-pbrief nothing > "$STUB/result"; pbrief '`b.js` stays as it is.' > "$STUB/result2"
+# Left-out references alone: one soft line in the sniff file, no round (request 16-5)
+pbrief nothing > "$STUB/result"; rm -f "$STUB/result2"
+out="$(pv)"; pfile="$(saved_of "$out")"; sfile="${pfile%.md}-sniff.md"
+assert "left out alone: no answer-round call" test "$(cat "$STUB/calls/n")" = 1
+assert "left out alone: no second call's args" test ! -f "$STUB/calls/2.args"
+assert_contains "left out alone: the line in the sniff file" "$(cat "$sfile")" "$LEFT"
+assert_contains "left out alone: the sniff file: nothing sent" "$(cat "$sfile")" $'## Requests sent to the planner\n\nnone'
+assert_contains "left out alone: one soft flag" "$(cat "$sfile")" "Flags: 0 hard, 1 soft"
+assert_contains "left out alone: the line is printed" "$out" "$LEFT"
+assert_not_contains "left out alone: not unanswered" "$out" "unanswered"
+assert_not_contains "left out alone: no hard flag left" "$out" "hard flag"
+assert_contains "left out alone: exit 0" "$out" "exit=0"
+# With another hard flag there is a round, without a left-out request
+pbrief nothing ready '- And `gone.js`.' > "$STUB/result"; pbrief '`b.js` stays.' > "$STUB/result2"
+out="$(pv)"; pfile="$(saved_of "$out")"; rp="$(cat "$STUB/calls/2.args")"
+assert "a hard flag beside left out: a round" test "$(cat "$STUB/calls/n")" = 2
+assert_contains "a hard flag beside left out: it is sent" "$rp" "- hard missing reference (line 10): $HARD"
+assert_not_contains "a hard flag beside left out: left out isn't" "$rp" "left out"
+assert_not_contains "a hard flag beside left out: no scope decision asked" "$rp" "Wanted: a scope decision"
+assert_not_contains "a hard flag beside left out: not listed as sent" "$(sed -n '/^## Requests sent/,/^## Flags/p' "${pfile%.md}-sniff.md")" "left out"
+pbrief nothing ready '- And `gone.js`.' > "$STUB/result2"; out="$(pv)"; pfile="$(saved_of "$out")"
+assert_contains "after a round: the left-out line stays, not marked unanswered" "$(cat "${pfile%.md}-sniff.md")" "$LEFT"
+assert_contains "after a round: it isn't counted as hard" "$out" "the brief's sniff has 1 hard flag left"
+
+hbrief > "$STUB/result"; pbrief '`b.js` stays as it is.' > "$STUB/result2"
 out="$(pv)"; pfile="$(saved_of "$out")"; c2="$STUB/calls/2.args"
-assert "A17: a left-out flag: a second call" test "$(cat "$STUB/calls/n")" = 2
+assert "A17: a hard flag: a second call" test "$(cat "$STUB/calls/n")" = 2
 assert "A8: a round on hard flags only: one sniff session, none for the answer" test "$(cat "$STUB/sniffs/n")" = 1
 assert_contains "A1: the first sniff is a claims session" "$(cat "$STUB/sniffs/1.args")" "Mode: claims"
 assert_contains "A1: for the planner" "$(cat "$STUB/sniffs/1.args")" "Author: planner"
@@ -978,9 +1005,9 @@ assert "A17: JSON output" test "$(arg_after --output-format "$c2")" = json
 assert_contains "A17: no stdin" "$(cat "$STUB/calls/2.stdin")" "/dev/null"
 assert "A17: both calls, and the sniff session between them, under timeout -k 30 1800" test "$(cat "$STUB/timeouts")" = $'-k 30 1800\n-k 30 1800\n-k 30 1800'
 rp="$(cat "$c2")"
-assert_contains "A17: the prompt names the claim and where it is" "$rp" "- hard left out (line 9): \`export()\` — $LEFT"
-assert_contains "A17: the prompt names b.js:12 and asks in scope or out" "$rp" "\`b.js:12\`: in scope or out?"
-assert_contains "A17: the answer wanted" "$rp" "Wanted: a scope decision: name the file in Requirements (in scope) or in Out of scope (out)"
+assert_contains "A17: the prompt names the claim and where it is" "$rp" "- hard missing reference (line 10): $HARD"
+assert_contains "A17: the answer wanted" "$rp" "Wanted: evidence: a file:line at $psha that shows it, or the reference fixed"
+assert_contains "A17: the prompt asks for the answer wanted, no scope decision" "$rp" "which has a title line added above your text), and the answer wanted. Answer each one in the brief itself."
 assert_contains "A17: no new requirement or finding" "$rp" "Add no new requirement or finding"
 assert_not_contains "a round with no Request: no ## Answers asked for" "$rp" "## Answers"
 assert_contains "A17: the whole revised brief back" "$rp" "reply with the whole revised brief"
@@ -989,16 +1016,16 @@ assert_contains "A19: the answer settles it: exit 0" "$out" "exit=0"
 assert_contains "A19: the saved brief is the answer" "$(cat "$pfile")" "- \`b.js\` stays as it is."
 assert "A19: the brief file is the title and the answer" test "$(tail -n +3 "$pfile")" = "$(cat "$STUB/result2")"
 sfile="${pfile%.md}-sniff.md"
-assert_contains "A19: the sniff file lists the request sent" "$(cat "$sfile")" $'## Requests sent to the planner\n\n- hard left out (line 9): `export()` — '"$LEFT"
+assert_contains "A19: the sniff file lists the request sent" "$(cat "$sfile")" $'## Requests sent to the planner\n\n- hard missing reference (line 10): '"$HARD"
 assert_contains "A19: the sniff file: no flag left" "$(cat "$sfile")" $'## Flags\n\nFlags: 0 hard, 0 soft'
 assert_not_contains "A19: no hard flag left: no line" "$out" "hard flag"
 assert_contains "A24: the title adds up both calls" "$(head -1 "$pfile")" "# Brief for prepo at $psha (cost \$0.84, 122 s, opus at high effort)"
 assert_contains "A24: the sidecar: cost and time of both, the first session" "$(sc "${pfile%.md}.json" '[d["cost_usd"], d["duration_ms"], d["session_id"], d["exit"]]')" '[0.84, 122000, "sess-1", 0]'
 
-pbrief nothing > "$STUB/result2"; out="$(pv)"; pfile="$(saved_of "$out")"; sfile="${pfile%.md}-sniff.md"
+hbrief > "$STUB/result2"; out="$(pv)"; pfile="$(saved_of "$out")"; sfile="${pfile%.md}-sniff.md"
 assert "A21: an answer that still has flags: exactly two calls" test "$(cat "$STUB/calls/n")" = 2
-assert_contains "A20: the output marks it unanswered" "$out" "hard left out, unanswered (line 9): \`export()\` — $LEFT"
-assert_contains "A20: so does the sniff file" "$(cat "$sfile")" "hard left out, unanswered (line 9)"
+assert_contains "A20: the output marks it unanswered" "$out" "hard missing reference, unanswered (line 10): $HARD"
+assert_contains "A20: so does the sniff file" "$(cat "$sfile")" "hard missing reference, unanswered (line 10)"
 assert "A20: the brief file is the planner's text, nothing added" test "$(tail -n +3 "$pfile")" = "$(cat "$STUB/result2")"
 assert_contains "A20: exit 1" "$out" "exit=1"
 assert_contains "A20: says how many are left" "$out" "the brief's sniff has 1 hard flag left"
@@ -1044,23 +1071,23 @@ LP2=$'## Later parts\nThese parts are not part of this change.\n- Part 2: the pa
 brief_text ready | LP="$LP2" awk '/^## Risk/{print ENVIRON["LP"]} {print}' > "$STUB/result"; out="$(rv --plan "$M" "$TMP/request.md")"; lfile="$(saved_of "$out")"
 assert_contains "fix 1: a later part's Leaves: with a new function and flag: exit 0" "$out" "exit=0"
 assert_contains "fix 1: no flag" "$(cat "${lfile%.md}-sniff.md")" "Flags: 0 hard, 0 soft"
-pbrief nothing questions > "$STUB/result"; pbrief nothing questions '- And `gone.js`.' > "$STUB/result2"; out="$(pv)"
+hbrief questions > "$STUB/result"; pbrief '`b.js` stays.' questions '- And `gone.js` and `lost.js`.' > "$STUB/result2"; out="$(pv)"
 assert_contains "two hard flags left: plural" "$out" "the brief's sniff has 2 hard flags left"
 assert_contains "questions and flags left: both lines" "$out" $'the brief has open questions for the user\nthe brief\'s sniff has 2 hard flags left\nexit=1'
 
-pbrief nothing > "$STUB/result"; pbrief '`b.js` stays.' > "$STUB/result2"
+hbrief > "$STUB/result"; pbrief '`b.js` stays.' > "$STUB/result2"
 touch "$STUB/nosid"; out="$(pv)"; rm "$STUB/nosid"; pfile="$(saved_of "$out")"
 assert "A22: no session_id: one call only" test "$(cat "$STUB/calls/n")" = 1
 assert_contains "A22: no session_id: the note" "$out" "note: no session to resume; the brief's hard flags are unanswered"
-assert_contains "A22: no session_id: flags unanswered" "$out" "hard left out, unanswered (line 9)"
+assert_contains "A22: no session_id: flags unanswered" "$out" "hard missing reference, unanswered (line 10)"
 assert_contains "A22: no session_id: in the sniff file too" "$(cat "${pfile%.md}-sniff.md")" "Note: no session to resume"
-assert_contains "A22: no session_id: the request is still listed" "$(cat "${pfile%.md}-sniff.md")" "- hard left out (line 9)"
+assert_contains "A22: no session_id: the request is still listed" "$(cat "${pfile%.md}-sniff.md")" "- hard missing reference (line 10)"
 assert_contains "A22: no session_id: exit 1" "$out" "exit=1"
 touch "$STUB/fail2"; out="$(pv)"; rm "$STUB/fail2"; pfile="$(saved_of "$out")"
 assert_contains "A22: the round fails: the note" "$out" "note: the round failed (exit 1); the brief's hard flags are unanswered"
 assert "A22: the round fails: the first brief stays" test "$(tail -n +3 "$pfile")" = "$(cat "$STUB/result")"
 assert_contains "A22: the round fails: the title is the first call's" "$(head -1 "$pfile")" "(cost \$0.42, 61 s,"
-assert_contains "A22: the round fails: unanswered" "$out" "hard left out, unanswered (line 9)"
+assert_contains "A22: the round fails: unanswered" "$out" "hard missing reference, unanswered (line 10)"
 pbrief '`b.js` stays.' | sed '/^## Risk/,/^$/d' > "$STUB/result2"; out="$(pv)"; pfile="$(saved_of "$out")"
 assert_contains "A22: an answer with no Risk: the note" "$out" "note: the planner's answer has no Risk; the brief's hard flags are unanswered"
 assert "A22: an answer with no Risk: the first brief stays" test "$(tail -n +3 "$pfile")" = "$(cat "$STUB/result")"
@@ -1076,7 +1103,7 @@ assert "a round that times out: its own limit, the same value (the sniff session
 # timeout's -k kill: the round ends with 137 (the stub claude killed with SIGKILL).
 echo 'kill -9 $PPID' > "$STUB/hook2"; out="$(pv)"; rm "$STUB/hook2"
 assert_contains "a round killed (137): the note" "$out" "note: the round took longer than 1800s (REVIEW_TIMEOUT) and was stopped; the brief's hard flags are unanswered"
-assert_contains "a round killed (137): flags unanswered" "$out" "hard left out, unanswered (line 9)"
+assert_contains "a round killed (137): flags unanswered" "$out" "hard missing reference, unanswered (line 10)"
 # The answer wanted for each kind of request: a Check that can't run (hard), a manual one (soft, sent too), and
 # a missing reference.
 pbrief '`b.js` stays.' ready '- And `gone.js`.' | sed 's/Check: `git grep -n export`/Check: `nosuchcmd x`/; /^- A1:/a - A2: it looks right. Check: by hand.' > "$STUB/result"
@@ -1084,7 +1111,7 @@ out="$(pv)"; rp="$(cat "$STUB/calls/2.args")"
 assert_contains "Wanted for a Check that can't run" "$rp" $'- hard no real check (line 13): - A1: export works. Check: `nosuchcmd x` — A1\'s Check names nothing that can run\n  Wanted: a Check that names a test file, a command or a file:line that can run'
 assert_contains "Wanted for a manual Check" "$rp" $'- soft manual check (line 14): - A2: it looks right. Check: by hand. — A2\'s Check is manual: nothing runs it\n  Wanted: a Check that names a test file, a command or a file:line that can run'
 assert_contains "Wanted for a missing reference" "$rp" $'- hard missing reference (line 10): gone.js — gone.js isn\'t in the tree at '"$psha"$'\n  Wanted: evidence: a file:line at '"$psha"' that shows it, or the reference fixed'
-pbrief nothing > "$STUB/result"
+hbrief > "$STUB/result"
 
 cat > "$TMP/models.conf" <<'EOF'
 plan_model=sonnet
@@ -1114,8 +1141,8 @@ assert_contains "a repo named like a file: the title names it" "$(head -1 "$jfil
 assert_contains "a repo named like a file: no flag from the title" "$(cat "${jfile%.md}-sniff.md")" "Flags: 0 hard, 0 soft"
 assert "a repo named like a file: no round" test "$(cat "$STUB/calls/n")" = 1
 assert_contains "a repo named like a file: exit 0" "$out" "exit=0"
-pbrief nothing > "$STUB/result"; pbrief nothing > "$STUB/result2"; out="$(pv)"
-assert_contains "the title isn't sniffed, the other line numbers stay" "$out" "hard left out, unanswered (line 9): \`export()\`"
+hbrief > "$STUB/result"; hbrief > "$STUB/result2"; out="$(pv)"
+assert_contains "the title isn't sniffed, the other line numbers stay" "$out" "hard missing reference, unanswered (line 10): gone.js"
 
 pbrief nothing | sed 's/Check: `git grep -n export`/Check: by hand, manually/; s/^- nothing$/- `b.js` stays./' > "$STUB/result"
 out="$(pv)"; pfile="$(saved_of "$out")"
@@ -1178,9 +1205,14 @@ assert_contains "A6: no Answer 1: block" "$out" "Request 1 has no Answer 1: bloc
 assert_contains "A6: no Answer 1: block: 1 hard flag left" "$out" "the brief's sniff has 1 hard flag left"
 assert "A6: no ## Answers: the whole reply is the brief" test "$(tail -n +3 "$pfile")" = "$(cat "$STUB/result2")"
 assert_contains "A6: no ## Answers: the sniff file says none" "$(cat "${pfile%.md}-sniff.md")" $'## The planner\'s answers\n\nnone'
-pbrief nothing > "$STUB/result"; pbrief nothing > "$STUB/result2"; out="$(pv)"
-assert_contains "A6: the left-out flag kept and no Answer block: 2 hard flags left" "$out" "the brief's sniff has 2 hard flags left"
-assert_contains "A6: the round got both" "$(cat "$STUB/calls/2.args")" "- hard left out (line 9)"
+hbrief > "$STUB/result"; hbrief > "$STUB/result2"; out="$(pv)"
+assert_contains "A6: the hard flag kept and no Answer block: 2 hard flags left" "$out" "the brief's sniff has 2 hard flags left"
+assert_contains "A6: the round got both: the flag" "$(cat "$STUB/calls/2.args")" "- hard missing reference (line 10)"
+assert_contains "A6: the round got both: the Request" "$(cat "$STUB/calls/2.args")" "- Request 1 to planner:"
+pbrief nothing > "$STUB/result"; pbrief nothing > "$STUB/result2"; out="$(pv)"; rp="$(cat "$STUB/calls/2.args")"
+assert "a Request beside left out: a round" test "$(cat "$STUB/calls/n")" = 2
+assert_contains "a Request beside left out: the Request is sent" "$rp" "- Request 1 to planner:"
+assert_not_contains "a Request beside left out: left out isn't" "$rp" "left out"
 
 pbrief '`b.js` stays.' > "$STUB/result"
 { pbrief '`b.js` stays.'; printf '\n## Answers\n\nAnswer 1: export is defined at a.js:1.\n'; } > "$STUB/result2"
@@ -1192,12 +1224,12 @@ assert "A7: no Request line in the sniff file's Flags" test -z "$(sed -n '/^## F
 assert "A7: no Request line in the output" test -z "$(grep '^Request' <<<"$out")"
 assert_contains "A7: and the answer stands" "$out" "exit=0"
 
-# A file named only in an Answer block is no scope decision: the left-out flag of the brief stays.
+# A file named only in an Answer block is no scope decision: the brief's left-out line stays.
 printf 'Answered 1: yes — a.js:1 has it\nAnswered: 1\n' > "$STUB/answer_result"; pbrief nothing > "$STUB/result"
 { pbrief nothing; printf '\n## Answers\n\nAnswer 1: export is defined at a.js:1, and b.js:12 calls it.\n'; } > "$STUB/result2"
 out="$(pv)"; pfile="$(saved_of "$out")"
-assert_contains "b.js named only in ## Answers: the left-out flag stays" "$out" "hard left out, unanswered (line 9): \`export()\` — $LEFT"
-assert_contains "b.js named only in ## Answers: 1 hard flag left" "$out" "the brief's sniff has 1 hard flag left"
+assert_contains "b.js named only in ## Answers: the left-out line stays" "$(cat "${pfile%.md}-sniff.md")" "$LEFT"
+assert_contains "b.js named only in ## Answers: exit 0" "$out" "exit=0"
 assert_not_contains "b.js named only in ## Answers: the answer itself is fine" "$out" "unsupported after one round"
 { pbrief '`b.js` stays.'; printf '\n## Answers\n\nAnswer 1: export is defined at a.js:1, and b.js:12 calls it.\n'; } > "$STUB/result2"
 out="$(pv)"; pfile="$(saved_of "$out")"
@@ -1216,7 +1248,7 @@ assert_contains "## Answers and more: no answers in the sniff file" "$(cat "${pf
 assert_contains "## Answers and more: the Answer block is still checked" "$out" "exit=0"
 
 # A round with no Request: the whole answer is the brief, as in part 2, even with a "## Answers" section.
-mv "$STUB/sniff_result" "$TMP/sniff_result.a4"; pbrief nothing > "$STUB/result"
+mv "$STUB/sniff_result" "$TMP/sniff_result.a4"; hbrief > "$STUB/result"
 out="$(pv)"; pfile="$(saved_of "$out")"
 assert "no Request: the answer isn't split at ## Answers" test "$(tail -n +3 "$pfile")" = "$(cat "$STUB/result2")"
 pbrief '`b.js` stays.' > "$STUB/result"; mv "$TMP/sniff_result.a4" "$STUB/sniff_result"
@@ -1256,11 +1288,11 @@ assert_contains "A10: 1 hard flag left" "$out" "the brief's sniff has 1 hard fla
 
 # A11: the sniff session fails: the mechanical sniff instead, with a note
 rm -f "$STUB/sniff_result" "$STUB/answer_result"
-pbrief nothing > "$STUB/result"; pbrief '`b.js` stays.' > "$STUB/result2"
+hbrief > "$STUB/result"; pbrief '`b.js` stays.' > "$STUB/result2"
 touch "$STUB/sniff_fail"; out="$(pv)"; pfile="$(saved_of "$out")"; sfile="${pfile%.md}-sniff.md"
 assert_contains "A11: a failed session: the note and its reason" "$out" "note: the brief's sniff session didn't run: claude -p failed (exit 1)"
 assert_contains "A11: in the sniff file too" "$(cat "$sfile")" "Note: the brief's sniff session didn't run: claude -p failed (exit 1)"
-assert_contains "A11: the mechanical flags are sent" "$(cat "$sfile")" "- hard left out (line 9)"
+assert_contains "A11: the mechanical flags are sent" "$(cat "$sfile")" "- hard missing reference (line 10)"
 assert "A11: the round runs" test "$(cat "$STUB/calls/n")" = 2
 assert_contains "A11: the exit code follows the brief (answered)" "$out" "exit=0"
 touch "$STUB/nosid"; out="$(pv)"; rm "$STUB/nosid"
@@ -1271,7 +1303,7 @@ rm "$STUB/sniff_fail"
 printf 'plan_model=sonnet\nplan_effort=medium\n' > "$TMP/nosniff.conf"
 out="$(REVIEW_CONFIG="$TMP/nosniff.conf" pv)"; pfile="$(saved_of "$out")"
 assert_contains "A11: no sniff_model: the note" "$out" "note: the brief's sniff session didn't run: no sniff_model in $TMP/nosniff.conf"
-assert_contains "A11: no sniff_model: the mechanical flags are sent" "$(cat "${pfile%.md}-sniff.md")" "- hard left out (line 9)"
+assert_contains "A11: no sniff_model: the mechanical flags are sent" "$(cat "${pfile%.md}-sniff.md")" "- hard missing reference (line 10)"
 assert "A11: no sniff_model: the round runs" test "$(cat "$STUB/calls/n")" = 2
 assert_contains "A11: no sniff_model: the exit code follows the brief" "$out" "exit=0"
 pbrief nothing > "$STUB/result"

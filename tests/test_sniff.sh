@@ -659,6 +659,7 @@ assert_contains "A12: 11: the line counts all of them" "$out" "soft left out (li
 assert "A12: 11: 10 listed" test "$(listed)" = 10
 assert_contains "A12: 11: the line ends with 1 more" "$out" $'`; and 1 more\nFlags: 0 hard, 1 soft'
 bs "$(brief "$MANY" "$OK_CRIT")"
+assert_contains "12: the line counts all of them, past the cap" "$out" "soft left out (line 7): 12 references in files the brief doesn't name — "
 assert_contains "12: 2 more" "$out" $'`; and 2 more\nFlags: 0 hard, 1 soft'
 
 C1_CRIT='- A1: ok. Check: `git grep -n x`'

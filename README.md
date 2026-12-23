@@ -169,7 +169,8 @@ artifact that was only listed has no `repo`.
 Options: `--db`, `--since` and `--out` are required; `--until` (default: now) ends the period, which includes `--since` and excludes `--until`; `--projects` is the transcripts folder (default: `projects` in `$CLAUDE_CONFIG_DIR`, else in `~/.claude`). Times are UTC, `YYYY-MM-DDTHH:MM:SSZ`. The output holds private text: both files get mode 0600, and an `--out` inside a git work tree is refused. Exit codes: 0 written, 1 the db or the transcripts can't be read, 2 bad arguments or a refused folder.
 
 ## Insights run
-`scripts/insights.sh` makes one review of how you work with agents and what to change in the setup, by hand. It
+`scripts/insights.sh` makes one review of how you work with agents and what to change in the setup, by hand or
+[weekly](#weekly-timer). It
 refreshes the stats app's db, builds the [digest](#insights-digest), runs one read-only, offline `claude -p` session on it
 (at most $5, under `capped.sh`) with the instructions in `scripts/insights.md`, and saves the answer in the private
 repo. It doesn't commit: the [daily sync](#back-up-tasks-and-kb-to-a-private-repo) does.
@@ -212,7 +213,31 @@ A failed run saves nothing and prints one `insights: <reason>` line, so the next
 - an answer without one of its five sections, or with an empty one: the message names the section and the session id,
   whose transcript still holds the answer.
 
-Exit codes: 0 saved, 1 nothing saved, 2 bad arguments.
+Exit codes: 0 saved, 1 nothing saved, 2 bad arguments. 0 also after `--install`, `--uninstall` and a skipped run.
+
+### Weekly timer
+    scripts/insights.sh --install [<private dir>]   # write and enable the timer; safe to re-run
+    scripts/insights.sh --uninstall                 # disable it, remove both unit files and the status file
+
+`--install` first makes the checks a run makes before it starts (the three tools, the settings file, the prompt, the
+model and the private folder) and writes nothing when one fails. It runs no review. It writes
+`clauderaptor-insights.service` and `.timer` in `~/.config/systemd/user/` (under `$XDG_CONFIG_HOME` if set): Mondays
+at 06:00, or when the machine is next on. The unit keeps the folders of `claude`, `bwrap` and `socat` and the settings
+file as they were at install, so run `--install` again when one of them moves. `$REVIEW_CONFIG` and
+`$INSIGHTS_TIMEOUT` are not carried into it.
+
+- The timer's runs pass `--scheduled`: they are skipped when the newest review ends less than 3 days ago. Runs by hand
+  always run.
+- A failed run isn't retried by itself (each try can cost up to $5); the next one covers the same period.
+- Each review run, by hand too, writes `~/.local/state/clauderaptor/insights-status` (under `$XDG_STATE_HOME` if
+  set): `ok <time>` or `failed <time>: <reason>`. A skipped run, or one refused because another is going, leaves it
+  as it is.
+- The status line shows a red `insights failed` until a run succeeds, or `insights stale` when the last good run is
+  over 9 days old, and a new session shows a warning with the reason.
+- Next run: `systemctl --user list-timers clauderaptor-insights.timer`. Output:
+  `journalctl --user -u clauderaptor-insights`.
+- By hand after the first install: `systemctl --user start clauderaptor-insights.service` (a real review, up to $5),
+  then check in the journal that the session ran under `capped.sh` and inside the sandbox.
 
 **Check the sandbox by hand** (the tests use no network and no real session):
 1. `mkdir -p ~/insights-probe && echo made-up > ~/insights-probe/.env`

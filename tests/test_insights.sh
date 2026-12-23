@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2016  # a $ in single quotes is text
-# Tests for scripts/insights.sh: one review run. It runs a copy of the script (with the real digest script, on a
+# Tests for scripts/insights.sh: one review run, its status file, --scheduled, --install and --uninstall (with a
+# stub systemctl). It runs a copy of the script (with the real digest script, on a
 # made-up db and transcripts) next to a stub capped.sh, with stubs on PATH for claude, bwrap and socat. All data
 # is made up; no network and no real session.
 # shellcheck source=tests/lib.sh
@@ -52,6 +53,21 @@ fi
 cat "$STUB/out"
 cat "$STUB/err" >&2
 exit "$(cat "$STUB/rc")"
+EOF
+# Logs its arguments. Like systemd, enable/disable fail for a unit file that isn't there. $STUB/sc-fail holds the
+# subcommand to fail; a failure prints two lines.
+export SC_LOG="$TMP/systemctl.log"; : >"$SC_LOG"
+stub systemctl <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$SC_LOG"
+case "$2" in
+  enable|disable)
+    unit="${*: -1}"
+    [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$unit" ] || { echo "Unit file $unit does not exist."; exit 1; } ;;
+esac
+if [ -e "$STUB/sc-fail" ] && [ "$(cat "$STUB/sc-fail")" = "$2" ]; then
+  echo "Failed to connect to bus"; echo "Is the user manager running?"; exit 1
+fi
 EOF
 REAL_TIMEOUT="$(command -v timeout)"; REAL_DATE="$(command -v date)"
 export REAL_TIMEOUT REAL_DATE
@@ -117,8 +133,10 @@ d.update(json.loads(sys.argv[2]))
 print(json.dumps(d))' "$1" "${2:-{\}}" >"$STUB/out"
 }
 # reset: a good stub session and an empty private repo
+SF="$XDG_STATE_HOME/clauderaptor/insights-status"
+ISO='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-9]{2}'
 reset() {
-  rm -f "$STUB"/*; newpriv; goodconf; : >"$STUB/err"; echo 0 >"$STUB/rc"; answer "$(good_answer)"
+  rm -rf "$SF"; rm -f "$STUB"/*; : >"$SC_LOG"; newpriv; goodconf; : >"$STUB/err"; echo 0 >"$STUB/rc"; answer "$(good_answer)"
 }
 RC=0
 # run [args...]: OUT the stdout, ERR the stderr, RC the exit code
@@ -136,11 +154,23 @@ one_error() {
   assert_contains "$1: message" "$ERR" "insights: $2"
   assert "$1: one line" test "$(wc -l <"$TMP/err")" -eq 1
 }
-# refused <name> <text>: one_error, before anything ran
-refused() { one_error "$1" "$2"; no_stub "$1"; }
+# status_ok <name>: the status file is one line, ok <time>
+status_ok() {
+  assert "$1: status one line" test "$(wc -l <"$SF")" -eq 1
+  assert "$1: status ok" grep -Eqx "ok $ISO" "$SF"
+}
+# status_failed <name>: one line, failed <time>: <the run's stderr line without its prefix>
+status_failed() {
+  assert "$1: status one line" test "$(wc -l <"$SF")" -eq 1
+  assert "$1: status time" bash -c 'cut -d" " -f1,2 "$0" | grep -Eqx "failed $1:"' "$SF" "$ISO"
+  assert "$1: status reason" test "$(cut -d' ' -f3- "$SF")" = "${ERR#insights: }"
+}
+# refused <name> <text>: one_error, before anything ran, recorded in the status file
+refused() { one_error "$1" "$2"; no_stub "$1"; status_failed "$1"; }
 # failed <name> <text>: one_error, with nothing saved and no temp folder left
 failed() {
   one_error "$1" "$2"
+  status_failed "$1"
   assert "$1: nothing printed" test -z "$OUT"
   assert "$1: nothing saved" test "$(snapshot)" = "$BEFORE"
   assert "$1: temp folder removed" test -z "$(ls -A "$TMPDIR")"
@@ -452,7 +482,11 @@ assert "what a session left running doesn't hold the lock" test "$RC" -eq 0
 kill "$left"
 
 reset; : >"$TMP/a-file"; XDG_STATE_HOME="$TMP/a-file" review
-refused "a lock that can't be opened" "can't open the lock $TMP/a-file/clauderaptor/insights.lock"
+assert "a lock that can't be opened: exit 1" test "$RC" -eq 1
+assert "a lock that can't be opened: it and the unwritable status" test "$ERR" = \
+  "insights: can't open the lock $TMP/a-file/clauderaptor/insights.lock
+insights: cannot write $TMP/a-file/clauderaptor/insights-status"
+no_stub "a lock that can't be opened"
 reset; TMPDIR="$TMP/no-such-dir" review
 assert "no temp folder: exit 1" test "$RC" -eq 1
 assert_contains "no temp folder: message" "$ERR" "insights: can't create a temp folder"
@@ -473,8 +507,10 @@ done
 reset; : >"$STUB/slow-stop"
 "$SCRIPT" "$PRIV" >"$TMP/out" 2>"$TMP/err" & pid=$!
 assert "slow stop: the session waits" await "$STUB/waiting"
-kill -TERM "$pid"; wait "$pid"
+kill -TERM "$pid"; wait "$pid"; ERR="$(cat "$TMP/err")"
 assert "the script waits for the session to end" test -e "$STUB/stopped"
+assert "slow stop: the message" test "$ERR" = "insights: stopped, and so was the claude -p session; nothing saved"
+status_failed "slow stop"
 
 echo "-- the prompt (A19)"
 reset; old 2026-01-01.md "$(iso $((NOW - 7200)))"; printf 'no header\n' >"$PRIV/insights/notes.md"; FAKE_NOW=$NOW review
@@ -521,7 +557,7 @@ says "privacy" "No secrets, tokens or personal details in the answer. Quote the 
 echo "-- usage (A21)"
 run --help
 assert "--help: exit 0" test "$RC" -eq 0
-assert_contains "--help: usage" "$OUT" "scripts/insights.sh [<private dir>]"
+assert_contains "--help: usage" "$OUT" "scripts/insights.sh [--scheduled] [<private dir>]"
 assert_contains "--help: exit codes" "$OUT" "Exit codes: 0 saved, 1 nothing saved, 2 bad arguments."
 assert_not_contains "--help: no code" "$OUT" "set -uo"
 help="$OUT"; run -h
@@ -531,5 +567,288 @@ for bad in "--nope|--nope" "a b|b" "--print-settings x|x"; do
   assert "${bad%|*}: exit 2" test "$RC" -eq 2
   assert "${bad%|*}: message" test "$ERR" = "insights: unknown argument: ${bad#*|}"
   no_stub "${bad%|*}"
+done
+
+echo "-- the status file"
+reset; mkdir -p "${SF%/*}"; echo "failed 2020-01-01T00:00:00+00:00: old" >"$SF"; review
+assert "a good run by hand: exit 0" test "$RC" -eq 0
+status_ok "a good run replaces a failed line"
+reset; answer "$(good_answer)" "{\"total_cost_usd\": 1$(printf '0%.0s' {1..400})}"; BEFORE="$(snapshot)"; review
+assert "a crash while saving: exit 1" test "$RC" -eq 1
+assert "a crash while saving: the traceback stays" grep -q Traceback "$TMP/err"
+last="$(tail -1 "$TMP/err")"
+assert_contains "a crash while saving: its reason" "$last" "insights: saving the review failed (exit 1): OverflowError"
+assert "a crash while saving: status reason" test "$(cut -d' ' -f3- "$SF")" = "${last#insights: }"
+assert "a crash while saving: one status line" test "$(wc -l <"$SF")" -eq 1
+assert "a crash while saving: nothing saved" test "$(snapshot)" = "$BEFORE"
+# a reason with a line break, from a folder name
+reset; run "$TMP/two"$'\n'"lines"; refused "a line break in the folder" "no folder $TMP/two lines"
+reset; : >"$STUB/ingest-fails"; mkdir -p "$SF"; review
+assert "failed run, status unwritable: exit 1" test "$RC" -eq 1
+assert "failed run, status unwritable: both lines" test "$ERR" = \
+  "insights: the stats refresh failed (exit 1): ingest: the made-up source is gone
+insights: cannot write $SF"
+reset; mkdir -p "$SF"; review
+assert "good run, status unwritable: exit 0" test "$RC" -eq 0
+assert "good run, status unwritable: the review is saved" test -f "$OUT"
+assert "good run, status unwritable: message" test "$ERR" = "insights: cannot write $SF"
+for how in empty unset; do
+  reset; rm -rf "$HOME/.local"
+  if [ "$how" = empty ]; then XDG_STATE_HOME='' review; else
+    OUT="$(env -u XDG_STATE_HOME "$SCRIPT" "$PRIV" 2>/dev/null)"; fi
+  assert "XDG_STATE_HOME $how: ~/.local/state" grep -Eqx "ok $ISO" "$HOME/.local/state/clauderaptor/insights-status"
+  assert "XDG_STATE_HOME $how: not in the other" test ! -e "$SF"
+done
+rm -rf "$HOME/.local"
+
+echo "-- refused by the lock: the status stays"
+reset; mkdir -p "${SF%/*}"; rm -f "$TMP/held" "$TMP/letgo"
+LOCK="$XDG_STATE_HOME/clauderaptor/insights.lock"
+flock "$LOCK" bash -c ': >"$0"; while [ ! -e "$1" ]; do sleep 0.05; done' "$TMP/held" "$TMP/letgo" & holder=$!
+assert "the lock is held" await "$TMP/held"
+echo "ok 2020-01-01T00:00:00+00:00" >"$SF"; cp "$SF" "$TMP/sf.was"; review
+assert "locked: exit 1" test "$RC" -eq 1
+assert "locked: message" test "$ERR" = "insights: another run is going (lock $LOCK)"
+assert "locked: status unchanged" cmp -s "$SF" "$TMP/sf.was"
+rm "$SF"; review
+assert "locked, no status: exit 1" test "$RC" -eq 1
+assert "locked, no status: still none" test ! -e "$SF"
+: >"$TMP/letgo"; wait "$holder"
+
+echo "-- --scheduled"
+DAYS3=$((3 * 86400))
+# recent <seconds ago>: a failed status and one review ending then
+recent() {
+  reset; mkdir -p "${SF%/*}"; echo "failed 2020-01-01T00:00:00+00:00: kept" >"$SF"; cp "$SF" "$TMP/sf.was"
+  old a.md "$(iso $((NOW - $1)))"
+}
+for ago in 60 $((DAYS3 - 60)); do
+  recent "$ago"; FAKE_NOW=$NOW run --scheduled "$PRIV"
+  assert "$ago s old: exit 0" test "$RC" -eq 0
+  assert "$ago s old: the line" test "$OUT" = \
+    "insights: skipped: the newest review ends $(iso $((NOW - ago))), less than 3 days ago"
+  assert "$ago s old: no stderr" test -z "$ERR"
+  no_stub "$ago s old"
+  assert "$ago s old: status unchanged" cmp -s "$SF" "$TMP/sf.was"
+done
+for ago in "$DAYS3" $((DAYS3 + 60)); do
+  recent "$ago"; FAKE_NOW=$NOW run --scheduled "$PRIV"
+  assert "$ago s old: runs" test -f "$OUT"
+  status_ok "$ago s old"
+done
+recent $((DAYS3 - 60)); FAKE_NOW=$NOW review
+assert "by hand: a recent review still runs" test -f "$OUT"
+recent $((DAYS3 + 60)); old b.md "$(iso $((NOW - 60)))"; FAKE_NOW=$NOW run "$PRIV" --scheduled
+assert_contains "the newest counts, in the file that sorts last" "$OUT" "ends $(iso $((NOW - 60))),"
+recent 60; old b.md "$(iso $((NOW - DAYS3 - 60)))"; FAKE_NOW=$NOW run --scheduled "$PRIV"
+assert_contains "the newest counts, in the file that sorts first" "$OUT" "ends $(iso $((NOW - 60))),"
+reset; FAKE_NOW=$NOW run --scheduled "$PRIV"
+assert "no earlier review: runs" test -f "$OUT"
+reset; old a.md "$(iso $((NOW + 60)))"; FAKE_NOW=$NOW run --scheduled "$PRIV"
+refused "scheduled, to ahead" "the newest to, $(iso $((NOW + 60))) in $PRIV/insights/a.md, is not before now ($(iso "$NOW")): fix that header"
+
+echo "-- --install"
+UD="$XDG_CONFIG_HOME/systemd/user"
+SERVICE="$UD/clauderaptor-insights.service"; TIMERF="$UD/clauderaptor-insights.timer"
+# service <PATH value> <settings file> <script> <private folder>, each as written in the unit
+service() {
+  printf '%s\n' '[Unit]' 'Description=Weekly review of how you work with AI' '' '[Service]' 'Type=oneshot' \
+    "Environment=\"PATH=$1:/usr/local/bin:/usr/bin:/bin\"" "Environment=\"INSIGHTS_CONFIG=$2\"" \
+    "ExecStart=\"$3\" \"--scheduled\" \"$4\"" 'TimeoutStartSec=2h'
+}
+TIMER_TEXT='[Unit]
+Description=Weekly review of how you work with AI
+
+[Timer]
+OnCalendar=Mon *-*-* 06:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target'
+CALLS='--user daemon-reload
+--user enable --now clauderaptor-insights.timer'
+# nothing_ran <name>: no review and no status
+nothing_ran() {
+  no_stub "$1"
+  assert "$1: no status" test ! -e "$SF"
+  assert "$1: no review" test -z "$(ls -A "$PRIV/insights")"
+}
+reset; rm -rf "$UD"; run --install "$PRIV"
+assert "exit 0" test "$RC" -eq 0
+assert "no stderr" test -z "$ERR"
+assert "the service" test "$(cat "$SERVICE")" = "$(service "$BIN" "$CONF" "$SCRIPT" "$PRIV")"
+assert "the timer" test "$(cat "$TIMERF")" = "$TIMER_TEXT"
+assert "only the two files" test "$(find "$UD" -type f | wc -l)" -eq 2
+assert "systemctl calls" test "$(cat "$SC_LOG")" = "$CALLS"
+assert "output" test "$OUT" = "wrote: $SERVICE
+wrote: $TIMERF
+A failed review shows in: journalctl --user -u clauderaptor-insights"
+nothing_ran "install"
+was="$(cat "$SERVICE" "$TIMERF")"; run --install "$PRIV"
+assert "again: exit 0" test "$RC" -eq 0
+assert "again: the same files" test "$(cat "$SERVICE" "$TIMERF")" = "$was"
+
+mkdir -p "$HOME/.config/clauderaptor"
+for how in unset empty; do
+  reset; rm -rf "$HOME/.config/systemd"; cp "$CONF" "$HOME/.config/clauderaptor/insights.conf"
+  if [ "$how" = empty ]; then XDG_CONFIG_HOME='' run --install "$PRIV"; else
+    env -u XDG_CONFIG_HOME "$SCRIPT" --install "$PRIV" >/dev/null 2>&1; fi
+  assert "XDG_CONFIG_HOME $how: the service in ~/.config" test "$(cat "$HOME/.config/systemd/user/${SERVICE##*/}")" = \
+    "$(service "$BIN" "$HOME/.config/clauderaptor/insights.conf" "$SCRIPT" "$PRIV")"
+  assert "XDG_CONFIG_HOME $how: the timer too" test -f "$HOME/.config/systemd/user/${TIMERF##*/}"
+done
+rm -rf "$HOME/.config"
+
+# relative settings file and folder, a link to the script
+reset; cp "$CONF" "$TMP/rel.conf"; ln -sf "$SCRIPT" "$TMP/link.sh"; ln -sfn "$PRIV" "$TMP/link"
+(cd "$TMP" && INSIGHTS_CONFIG=rel.conf ./link.sh --install link >/dev/null 2>&1)
+assert "relative and linked paths: absolute in the unit" test "$(cat "$SERVICE")" = \
+  "$(service "$BIN" "$TMP/rel.conf" "$SCRIPT" "$PRIV")"
+reset; INSIGHTS_CONFIG='' run --install "$PRIV"
+assert "empty INSIGHTS_CONFIG: the default file" grep -qxF "Environment=\"INSIGHTS_CONFIG=$CONF\"" "$SERVICE"
+reset; rm -rf "$PRIV"; mv_to="$REPO/private"; git init -q "$mv_to"; run --install
+assert "default folder: private/ of the script's checkout" test "$(cat "$SERVICE")" = \
+  "$(service "$BIN" "$CONF" "$SCRIPT" "$mv_to")"
+rm -rf "$mv_to"
+
+echo "-- the unit's PATH"
+# tools <claude's folder> <bwrap's> <socat's>: --install with each stub in that folder
+tools() {
+  reset; rm -rf "$TMP/p"; mkdir -p "$TMP/p/$1" "$TMP/p/$2" "$TMP/p/$3"
+  cp "$BIN/claude" "$TMP/p/$1/"; cp "$BIN/bwrap" "$TMP/p/$2/"; cp "$BIN/socat" "$TMP/p/$3/"; cp "$BIN/systemctl" "$TMP/p/"
+  PATH="$TMP/p/c:$TMP/p/b:$TMP/p/a:$TMP/p:$TOOLS" run --install "$PRIV"
+}
+# path_is <name> <the folders before the system ones>
+path_is() { assert "$1" grep -qxF "Environment=\"PATH=$2:/usr/local/bin:/usr/bin:/bin\"" "$SERVICE"; }
+tools a a a; path_is "one folder: once" "$TMP/p/a"
+tools a b b; path_is "claude elsewhere: its folder first" "$TMP/p/a:$TMP/p/b"
+tools c b a; path_is "three folders: claude, bwrap, socat" "$TMP/p/c:$TMP/p/b:$TMP/p/a"
+tools a b a; path_is "claude and socat together: once" "$TMP/p/a:$TMP/p/b"
+reset; mkdir -p "$TMP/relbin"; cp "$BIN/claude" "$TMP/relbin/"
+(cd "$TMP" && PATH="relbin:$PATH" "$SCRIPT" --install "$PRIV" >/dev/null 2>&1)
+path_is "a relative PATH entry: absolute" "$TMP/relbin:$BIN"
+
+echo "-- quoting in the unit"
+odd='o d%h$x"q\b'; esc='o d%%h$x\"q\\b'
+mkdir -p "$TMP/s-$odd" "$TMP/c-$odd"
+cp -r "$REPO/scripts/." "$TMP/s-$odd/"
+cp "$BIN/claude" "$TMP/c-$odd/"
+reset; git init -q "$TMP/r-$odd"
+PATH="$TMP/c-$odd:$PATH" "$TMP/s-$odd/insights.sh" --install "$TMP/r-$odd" >/dev/null 2>"$TMP/err"; RC=$?
+assert "odd names: exit 0" test "$RC" -eq 0
+assert "odd names: ExecStart" grep -qxF \
+  "ExecStart=\"$TMP/s-$esc/insights.sh\" \"--scheduled\" \"$TMP/r-o d%%h\$\$x\\\"q\\\\b\"" "$SERVICE"
+path_is "odd names: PATH, \$ left as it is" "$TMP/c-$esc:$BIN"
+
+echo "-- --install refuses"
+# no_install <name> <text>: after a run of --install
+no_install() {
+  one_error "$1" "$2"
+  assert "$1: nothing printed" test -z "$OUT"
+  assert "$1: no unit folder" test ! -e "$UD"
+  assert "$1: no systemctl" test ! -s "$SC_LOG"
+  nothing_ran "$1"
+}
+rm -rf "$UD"
+for t in bwrap socat claude; do
+  rm -rf "$TMP/partial"; mkdir "$TMP/partial"; cp "$BIN/bwrap" "$BIN/socat" "$BIN/claude" "$BIN/systemctl" "$TMP/partial/"
+  rm "$TMP/partial/$t"; reset; PATH="$TMP/partial:$TOOLS" run --install "$PRIV"
+  case "$t" in
+    claude) no_install "no claude" "claude not found: install Claude Code" ;;
+    bwrap) no_install "no bwrap" "bwrap not found: the session's sandbox needs it (sudo apt install bubblewrap)" ;;
+    socat) no_install "no socat" "socat not found: the session's sandbox needs it (sudo apt install socat)" ;;
+  esac
+done
+reset; rm "$CONF"; run --install "$PRIV"; no_install "no settings file" "$hint"
+reset; printf 'stats_db=%q\n' "$DB" >"$CONF"; run --install "$PRIV"
+no_install "no stats_ingest" "no stats_ingest in $CONF: set it to the stats app's Python script"
+reset; printf 'stats_ingest=%q\n' "$INGEST" >"$CONF"; run --install "$PRIV"
+no_install "no stats_db" "no stats_db in $CONF: set it to the stats app's db"
+reset; printf 'stats_ingest=%q\nstats_db=%q\n' "$TMP/gone.py" "$DB" >"$CONF"; run --install "$PRIV"
+no_install "no stats script" "no file $TMP/gone.py: set stats_ingest in $CONF to the stats app's Python script"
+reset; run --install "$TMP/loose"; no_install "not a repo" "$TMP/loose is not the top of its own git repo"
+reset; run --install ""; no_install "an empty folder argument" "no folder "
+reset; run --install "$REPO"; no_install "this repo" "$REPO is a checkout of the repo this script is in"
+reset; printf 'insights_model=haiku\ninsights_effort=huge\n' >"$REVCONF"; REVIEW_CONFIG="$REVCONF" run --install "$PRIV"
+no_install "bad effort" "insights_effort in $REVCONF must be low, medium, high, xhigh or max, not 'huge'"
+reset; XDG_CONFIG_HOME="$TMP/a-file" INSIGHTS_CONFIG="$CONF" run --install "$PRIV"
+one_error "unit folder can't be made" "cannot create $TMP/a-file/systemd/user"
+assert "unit folder can't be made: no systemctl" test ! -s "$SC_LOG"
+for f in "$SERVICE" "$TIMERF"; do
+  reset; rm -rf "$UD"; mkdir -p "$f"; run --install "$PRIV"
+  one_error "${f##*.} can't be written" "cannot write $f"
+  assert "${f##*.} can't be written: no systemctl" test ! -s "$SC_LOG"
+  assert "${f##*.} can't be written: no status" test ! -e "$SF"
+done
+rm -rf "$UD"
+for call in "daemon-reload|daemon-reload" "enable|enable --now clauderaptor-insights.timer"; do
+  reset; echo "${call%|*}" >"$STUB/sc-fail"; run --install "$PRIV"
+  one_error "${call%|*} fails" \
+    "systemctl --user ${call#*|} failed: Failed to connect to bus Is the user manager running?"
+  assert "${call%|*} fails: no status" test ! -e "$SF"
+done
+
+echo "-- --uninstall"
+# installed: a fresh install with a status file
+installed() {
+  reset; rm -rf "$UD"; run --install "$PRIV"; : >"$SC_LOG"
+  mkdir -p "${SF%/*}"; echo "ok 2020-01-01T00:00:00+00:00" >"$SF"
+}
+DISABLE='--user disable --now clauderaptor-insights.timer
+--user daemon-reload'
+installed; run --uninstall
+assert "exit 0" test "$RC" -eq 0
+assert "output" test "$OUT" = "removed: $SF
+removed: $SERVICE
+removed: $TIMERF"
+assert "systemctl calls" test "$(cat "$SC_LOG")" = "$DISABLE"
+assert "all three removed" test ! -e "$SF" -a ! -e "$SERVICE" -a ! -e "$TIMERF"
+: >"$SC_LOG"; run --uninstall
+assert "again: exit 0" test "$RC" -eq 0
+assert "again: not installed" test "$OUT" = "not installed"
+assert "again: no systemctl" test ! -s "$SC_LOG"
+assert "again: no status written" test ! -e "$SF"
+echo "ok 2020-01-01T00:00:00+00:00" >"$SF"; run --uninstall
+assert "only the status file" test "$OUT" = "removed: $SF
+not installed"
+assert "only the status file: no systemctl" test ! -s "$SC_LOG"
+installed; rm "$SERVICE"; run --uninstall
+assert "service gone: output" test "$OUT" = "removed: $SF
+removed: $TIMERF"
+assert "service gone: calls" test "$(cat "$SC_LOG")" = "$DISABLE"
+installed; rm "$TIMERF"; run --uninstall
+assert "timer gone: output" test "$OUT" = "removed: $SF
+removed: $SERVICE"
+assert "timer gone: no disable" test "$(cat "$SC_LOG")" = "--user daemon-reload"
+installed; echo disable >"$STUB/sc-fail"; run --uninstall
+assert "disable fails: exit 1" test "$RC" -eq 1
+assert "disable fails: message" test "$ERR" = \
+  "insights: systemctl --user disable --now clauderaptor-insights.timer failed: Failed to connect to bus Is the user manager running?"
+assert "disable fails: units kept, no status written" test -e "$TIMERF" -a ! -e "$SF"
+rm -rf "$UD"
+
+echo "-- arguments of the modes"
+for bad in "--install --uninstall|--uninstall" "--uninstall --install|--install" \
+  "--install --print-settings|--print-settings" "--print-settings --install|--install" \
+  "--uninstall $PRIV|$PRIV" "$PRIV --uninstall|$PRIV" "--install $PRIV b|b" \
+  "--scheduled --install|--scheduled" "--uninstall --scheduled|--scheduled" "--print-settings --scheduled|--scheduled"; do
+  reset; read -ra a <<<"${bad%|*}"; run "${a[@]}"
+  assert "${bad%|*}: exit 2" test "$RC" -eq 2
+  assert "${bad%|*}: message" test "$ERR" = "insights: unknown argument: ${bad#*|}"
+  assert "${bad%|*}: no status, no units, no systemctl" test ! -e "$SF" -a ! -e "$UD" -a ! -s "$SC_LOG"
+  no_stub "${bad%|*}"
+done
+reset; rm -rf "$UD"; run --install --install "$PRIV"
+assert "a mode given twice: taken once" test "$RC" -eq 0 -a -f "$SERVICE"
+rm -rf "$UD"
+for args in --help --print-settings --uninstall; do
+  reset; run "$args"
+  assert "$args: exit 0" test "$RC" -eq 0
+  assert "$args: no status" test ! -e "$SF"
+done
+run --help
+for s in "scripts/insights.sh --install [<private dir>]" "scripts/insights.sh --uninstall" \
+  "scripts/insights.sh [--scheduled] [<private dir>]" '${XDG_STATE_HOME:-~/.local/state}/clauderaptor/insights-status'; do
+  assert_contains "--help: $s" "$OUT" "$s"
 done
 finish

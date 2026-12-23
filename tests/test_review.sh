@@ -9,6 +9,7 @@ unset REVIEW_TIMEOUT REVIEW_MODEL REVIEW_EFFORT REVIEW_CONFIG   # the documented
 unset REVIEW_SNIFF SNIFF_CONFIG SNIFF_IN_SESSION REVIEW_BY REVIEW_BRIEF   # REVIEW_BY, REVIEW_BRIEF: a test review of this repo sets them
 # The user's rules: a stand-in for ~/.claude, which the tests never touch.
 export REVIEW_DIR="$TMP/reviews" STUB="$TMP/stub" CLAUDE_CONFIG_DIR="$TMP/claude-config"
+export PR_QUEUE_DIR="$TMP/pr-queue"   # the default for what no other variable sets: never the real ~/.local/state/pr-queue
 # rules is a link, as install.sh makes ~/.claude/rules.
 mkdir -p "$CLAUDE_CONFIG_DIR" "$TMP/claude-rules"; ln -s "$TMP/claude-rules" "$CLAUDE_CONFIG_DIR/rules"
 echo "User rule: keep changes minimal." > "$CLAUDE_CONFIG_DIR/CLAUDE.md"
@@ -1359,7 +1360,6 @@ printf 'x.\nVerdict: ready\n' > "$STUB/result"; commit copy1; out="$(cv "$W")"
 assert_contains "A26: a code review in the copy runs" "$out" "exit=0"
 assert "A26: a code review never calls sniff.sh" test ! -e "$STUB/sniff-args"
 rm -f "$STUB/result2"
-unset BRIEF_DIR
 
 # --- REVIEW_BRIEF: the code and test reviews check the change against the brief; the judge doesn't get it ---
 printf '# Brief\n- A1: x\n' > "$TMP/the-brief.md"

@@ -570,6 +570,9 @@ for bad in "--nope|--nope" "a b|b" "--print-settings x|x"; do
 done
 
 echo "-- the status file"
+reset; rm -rf "${SF%/*}"; PATH="$TOOLS" run "$PRIV"
+refused "a first run that fails before the lock: the state folder is made" \
+  "bwrap not found: the session's sandbox needs it (sudo apt install bubblewrap)"
 reset; mkdir -p "${SF%/*}"; echo "failed 2020-01-01T00:00:00+00:00: old" >"$SF"; review
 assert "a good run by hand: exit 0" test "$RC" -eq 0
 status_ok "a good run replaces a failed line"
@@ -739,6 +742,12 @@ assert "odd names: exit 0" test "$RC" -eq 0
 assert "odd names: ExecStart" grep -qxF \
   "ExecStart=\"$TMP/s-$esc/insights.sh\" \"--scheduled\" \"$TMP/r-o d%%h\$\$x\\\"q\\\\b\"" "$SERVICE"
 path_is "odd names: PATH, \$ left as it is" "$TMP/c-$esc:$BIN"
+
+mkdir -p "$TMP/i-$odd"; reset; cp "$CONF" "$TMP/i-$odd/insights.conf"
+INSIGHTS_CONFIG="$TMP/i-$odd/insights.conf" run --install "$PRIV"
+assert "odd settings path: exit 0" test "$RC" -eq 0
+assert "odd settings path: INSIGHTS_CONFIG" grep -qxF \
+  "Environment=\"INSIGHTS_CONFIG=$TMP/i-$esc/insights.conf\"" "$SERVICE"
 
 echo "-- --install refuses"
 # no_install <name> <text>: after a run of --install

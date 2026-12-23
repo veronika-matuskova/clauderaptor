@@ -134,6 +134,10 @@ rm -rf "$PROJ"; rec p1/old.jsonl 2026-01-15T00:00:00Z "in an old file"
 touch -d 2026-01-09T23:59:00Z "$PROJ/p1/old.jsonl"
 run
 lacks "a file not written since --since is not read" "in an old file"
+rec p1/edge.jsonl "$SINCE" "written at since"
+touch -d "$SINCE" "$PROJ/p1/edge.jsonl"
+run
+assert "a file last written at exactly --since is read" has_line "$U" "- written at since"
 
 echo "-- branches (A3)"
 mkdb
@@ -150,6 +154,10 @@ job e2 feat/e 2026-01-14T00:00:00.000Z merged
 job e1 feat/e 2026-01-12T00:00:00.000Z failed early
 job g1 feat/g 2026-01-14T00:00:00.000Z failed
 job h1 feat/h "2026-01-15 00:00:00" merged  # a time without a zone is UTC
+for i in 1 2; do job "k$i" feat/k "2026-01-1${i}T00:00:00.000Z" failed "tests failed"; done
+job k3 feat/k 2026-01-13T00:00:00.000Z failed other
+job n1 feat/n 2026-01-14T00:00:00.000Z merged
+review r5 feat/n code queue null 2026-01-12T00:00:00.000Z
 sql "insert into merged_lines values('a4','app',42); insert into merged_lines values('e2','app',20); insert into merged_lines values('e1','app',10)"
 review r1 feat/a code queue 1.25 2026-01-11T00:00:00.000Z
 review r2 feat/a tests agent 2.5 2026-01-12T00:00:00.000Z
@@ -160,6 +168,8 @@ run
 line "same branch name in another repo: its own cost" "lib | feat/a | 1 | 0 | merged | - | 5.00"
 line "failed, escalated, replaced and merged" "app | feat/a | 3 | 2: tests failed (1); needs your decision (1) | merged | 42 | 3.75"
 line "rows out of time order" "app | feat/e | 2 | 1: early (1) | merged | 20 | 0.00"
+line "the same reason twice" "app | feat/k | 3 | 3: tests failed (2); other (1) | failed | - | 0.00"
+line "no review has a cost" "app | feat/n | 1 | 0 | merged | - | -"
 line "failed without a reason" "app | feat/g | 1 | 1: no reason (1) | failed | - | 0.00"
 line "job time without a zone" "app | feat/h | 1 | 0 | merged | - | 0.00"
 line "only a running job" "app | feat/b | 1 | 0 | unfinished | - | 0.00"
@@ -213,12 +223,13 @@ rec p1/headless2.jsonl "$NOW_DATA" MARK-headless2 '{"entrypoint": "sdk-py"}'
 rec p1/outside.jsonl 2026-01-01T00:00:00Z MARK-outside '{"entrypoint": "sdk-cli"}'
 rec p1/mine/subagents/agent-1.jsonl "$NOW_DATA" MARK-subagent '{"isSidechain": false}'
 rec p1/mine.jsonl "$NOW_DATA" MARK-mine
+rec p1/mine.jsonl.bak "$NOW_DATA" MARK-backup
 rec p1/mixed.jsonl "$NOW_DATA" MARK-mixed-sdk '{"entrypoint": "sdk-cli"}'
 rec p1/mixed.jsonl "$NOW_DATA" MARK-mixed-cli
 run
 assert "cli session in messages" has_line "$U" "- MARK-mine"
 assert_contains "cli session in digest" "$(section "$M")" MARK-mine
-for m in headless subagent outside mixed; do lacks "$m left out" "MARK-$m"; done
+for m in headless subagent outside mixed backup; do lacks "$m left out" "MARK-$m"; done
 assert "headless count, this period's only" test "$(section "$L")" = "headless sessions left out: 3"
 
 echo "-- records with an origin (A7)"
@@ -226,7 +237,7 @@ rm -rf "$PROJ"
 H='"origin": {"kind": "human"}'
 rec p1/s.jsonl 2026-01-15T00:00:01Z "typed text" "{$H}"
 rec p1/s.jsonl 2026-01-15T00:00:02Z '<pasted_content id="1">log</pasted_content> what is this' "{$H}"
-rec p1/s.jsonl 2026-01-15T00:00:03Z x "{$H, \"message\": {\"content\": [{\"type\": \"image\"}, {\"type\": \"text\", \"text\": \"with a picture\"}]}}"
+rec p1/s.jsonl 2026-01-15T00:00:03Z x "{$H, \"message\": {\"content\": [{\"type\": \"image\"}, {\"type\": \"text\", \"text\": \"with a picture\"}, {\"type\": \"text\", \"text\": \"and more\"}]}}"
 rec p1/s.jsonl 2026-01-15T00:00:04Z "yes do that" "{$H, \"promptSource\": \"suggestion_accepted\"}"
 rec p1/s.jsonl 2026-01-15T00:00:05Z "<b>typed tag</b>" "{$H}"
 rec p1/s.jsonl "$NOW_DATA" MARK-task '{"origin": {"kind": "task-notification"}}'
@@ -236,15 +247,17 @@ rec p1/s.jsonl "$NOW_DATA" MARK-compact "{$H, \"isCompactSummary\": true}"
 rec p1/s.jsonl "$NOW_DATA" MARK-meta "{$H, \"isMeta\": true}"
 rec p1/s.jsonl "$NOW_DATA" MARK-result "{$H, \"toolUseResult\": {}}"
 rec p1/s.jsonl "$NOW_DATA" x "{\"origin\": {\"kind\": \"command\"}, \"message\": {\"content\": \"MARK-command\"}}"
+rec p1/s.jsonl "$NOW_DATA" MARK-badorigin '{"origin": "x"}'
 # not a user record, though its line has "user" in it
 rec p1/s.jsonl "$NOW_DATA" x '{"type": "assistant", "message": {"content": [{"type": "tool_use", "input": {"role": "user"}}, {"type": "text", "text": "MARK-assistant"}]}}'
 run
+assert "an origin that isn't an object: exit 0" test "$RC" -eq 0
 assert "messages kept, in order" test "$(grep '^- ' "$U")" = '- typed text
 - <pasted_content id="1">log</pasted_content> what is this
-- with a picture
+- with a picture and more
 - (accepted suggestion) yes do that
 - <b>typed tag</b>'
-for m in task peer auto compact meta result command assistant; do lacks "$m absent" "MARK-$m"; done
+for m in task peer auto compact meta result command badorigin assistant; do lacks "$m absent" "MARK-$m"; done
 assert_contains "typed count" "$(section "$M")" "| 5 |"
 
 echo "-- records without an origin (A8)"

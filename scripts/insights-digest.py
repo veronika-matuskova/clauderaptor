@@ -5,7 +5,7 @@ Claude Code transcripts.
   insights-digest.py --db PATH --since TIME --out DIR [--until TIME] [--projects DIR]
 
 It writes DIR/digest.md (branches, costs, confirmed findings, the main sessions) and DIR/user-messages.md (the
-messages the user typed) and prints both paths. Times are UTC, YYYY-MM-DDTHH:MM:SSZ. The period includes --since
+messages the user typed, also while Claude was working) and prints both paths. Times are UTC, YYYY-MM-DDTHH:MM:SSZ. The period includes --since
 and excludes --until (default: now). --projects defaults to `projects` in $CLAUDE_CONFIG_DIR, else in ~/.claude.
 The output holds private text: both files get mode 0600, and a DIR inside a git work tree is refused.
 
@@ -237,27 +237,46 @@ def typed_text(record):
 
 
 def read_session(path, since, until):
-    """(headless, active in the period, [(time, text, accepted suggestion)])."""
+    """(headless, active in the period, [(time, text, accepted suggestion)]).
+
+    A message typed while Claude was working is a queued_command attachment, not a user record. It is left out when
+    a user record holds it too: one with its source_uuid as uuid, or with the same time and text."""
     headless = active = False
-    messages = []
+    messages, queued, ids = [], [], set()
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
-            if '"user"' not in line:
+            if '"user"' not in line and '"queued_command"' not in line:
                 continue
             try:
                 record = json.loads(line)
             except (ValueError, RecursionError):
                 continue
-            if not isinstance(record, dict) or record.get("type") != "user":
+            if not isinstance(record, dict):
                 continue
+            attachment = record.get("attachment") if record.get("type") == "attachment" else None
+            if not isinstance(attachment, dict) or attachment.get("type") != "queued_command":
+                attachment = None
+                if record.get("type") != "user":
+                    continue
             headless = headless or str(record.get("entrypoint") or "").startswith("sdk")
             t = when(record.get("timestamp"))
             if not t or not since <= t < until:
                 continue
             active = True
+            if attachment is not None:  # judged like a user record with its prompt and origin
+                text = typed_text(dict(record, message={"content": attachment.get("prompt")},
+                                       origin=attachment.get("origin") or {}))
+                if text is not None:
+                    queued.append((t, text, str(attachment.get("source_uuid") or "")))
+                continue
             text = typed_text(record)
             if text is not None:
                 messages.append((t, text, record.get("promptSource") == "suggestion_accepted"))
+                if record.get("uuid"):
+                    ids.add(str(record["uuid"]))
+    in_user_records = {(t, text) for t, text, _ in messages}
+    messages += [(t, text, False) for t, text, source in queued
+                 if source not in ids and (t, text) not in in_user_records]
     return headless, active, messages
 
 

@@ -152,7 +152,10 @@ sql "insert into merged_lines values('a4','app',42); insert into merged_lines va
 review r1 feat/a code queue 1.25 2026-01-11T00:00:00.000Z
 review r2 feat/a tests agent 2.5 2026-01-12T00:00:00.000Z
 review r3 feat/a tests agent 9 2026-01-25T00:00:00.000Z
+sql "insert into jobs values('f1','lib','feat/a','2026-01-12T00:00:00.000Z','2026-01-14T00:00:00.000Z','merged',null);
+  insert into reviews values('r4','lib','feat/a','code','queue',5,'2026-01-12T00:00:00.000Z')"
 run
+line "same branch name in another repo: its own cost" "lib | feat/a | 1 | 0 | merged | - | 5.00"
 line "failed, escalated, replaced and merged" "app | feat/a | 3 | 2: tests failed (1); needs your decision (1) | merged | 42 | 3.75"
 line "rows out of time order" "app | feat/e | 2 | 1: early (1) | merged | 20 | 0.00"
 line "only a running job" "app | feat/b | 1 | 0 | unfinished | - | 0.00"
@@ -188,11 +191,14 @@ review r1 feat/a code queue 1 2026-01-11T00:00:00.000Z
 for ruling in confirmed confirmed rejected downgraded ""; do finding r1 lib/x.py "$ruling"; done
 for _ in 1 2 3; do finding r1 lib/y.py confirmed; done
 finding r1 "" confirmed
+sql "insert into reviews values('r2','lib','feat/a','code','queue',1,'2026-01-11T00:00:00.000Z')"
+finding r2 lib/y.py confirmed
 run
-assert "confirmed only, most first" test "$(section "$F")" = "repo | file | confirmed findings
+assert "confirmed only, by repo and file, most first" test "$(section "$F")" = "repo | file | confirmed findings
 app | lib/y.py | 3
 app | lib/x.py | 2
-app | (no file) | 1"
+app | (no file) | 1
+lib | lib/y.py | 1"
 
 echo "-- headless sessions and agents (A6)"
 mkdb; rm -rf "$PROJ"
@@ -201,11 +207,13 @@ rec p1/headless2.jsonl "$NOW_DATA" MARK-headless2 '{"entrypoint": "sdk-py"}'
 rec p1/outside.jsonl 2026-01-01T00:00:00Z MARK-outside '{"entrypoint": "sdk-cli"}'
 rec p1/mine/subagents/agent-1.jsonl "$NOW_DATA" MARK-subagent '{"isSidechain": false}'
 rec p1/mine.jsonl "$NOW_DATA" MARK-mine
+rec p1/mixed.jsonl "$NOW_DATA" MARK-mixed-sdk '{"entrypoint": "sdk-cli"}'
+rec p1/mixed.jsonl "$NOW_DATA" MARK-mixed-cli
 run
 assert "cli session in messages" has_line "$U" "- MARK-mine"
 assert_contains "cli session in digest" "$(section "$M")" MARK-mine
-for m in headless subagent outside; do lacks "$m left out" "MARK-$m"; done
-assert "headless count, this period's only" test "$(section "$L")" = "headless sessions left out: 2"
+for m in headless subagent outside mixed; do lacks "$m left out" "MARK-$m"; done
+assert "headless count, this period's only" test "$(section "$L")" = "headless sessions left out: 3"
 
 echo "-- records with an origin (A7)"
 rm -rf "$PROJ"
@@ -249,6 +257,70 @@ assert "only the typed ones" test "$(grep '^- ' "$U")" = '- plain text
 - <pasted_content id="1">x</pasted_content> pasted message
 - <3 it works'
 for m in meta side compact result tag output interrupt; do lacks "$m absent" "MARK-$m"; done
+
+echo "-- messages typed while Claude was working (A2, A6, A7)"
+# qrec <file under PROJ> <time> <prompt> [attachment fields as JSON] [record fields as JSON]: appends the attachment
+# record of a queued message; the fields given win
+qrec() {
+  mkdir -p "$(dirname "$PROJ/$1")"
+  python3 -I -B -c 'import json, sys
+a = {"type": "queued_command", "prompt": sys.argv[3], "origin": {"kind": "human"}}
+a.update(json.loads(sys.argv[4]))
+r = {"type": "attachment", "entrypoint": "cli", "userType": "external", "timestamp": sys.argv[2], "attachment": a}
+r.update(json.loads(sys.argv[5]))
+print(json.dumps(r))' "$1" "$2" "$3" "${4:-{\}}" "${5:-{\}}" >>"$PROJ/$1"
+}
+rm -rf "$PROJ"
+qrec p1/only.jsonl 2026-01-15T00:00:01Z "only queued"
+qrec p1/only.jsonl 2026-01-15T00:00:02Z x '{"prompt": [{"type": "image"}, {"type": "text", "text": "queued with a picture"}]}'
+run
+assert "only the attachment: listed" test "$(grep '^- ' "$U")" = '- only queued
+- queued with a picture'
+assert_contains "only the attachment: counted" "$(section "$M")" "| 2 | 0.0 | only queued"
+
+rm -rf "$PROJ"
+qrec p1/s.jsonl 2026-01-15T00:00:01Z "same id" '{"source_uuid": "u1"}'
+rec p1/s.jsonl 2026-01-15T00:00:02Z "same id" '{"uuid": "u1"}'
+rec p1/s.jsonl 2026-01-15T00:00:03Z "same time"
+qrec p1/s.jsonl 2026-01-15T00:00:03Z "same time" '{"source_uuid": "u2"}'
+qrec p1/s.jsonl 2026-01-15T00:00:03Z "same time, other text"
+rec p1/s.jsonl 2026-01-15T00:00:04Z "go on" '{"uuid": "u3"}'
+qrec p1/s.jsonl 2026-01-15T00:00:05Z "go on" '{"source_uuid": "u4"}'
+rec p1/s.jsonl 2026-01-15T00:00:06Z "again"
+qrec p1/s.jsonl 2026-01-15T00:00:07Z "again"
+run
+assert "both forms once, typed twice stays twice" test "$(grep '^- ' "$U")" = '- same id
+- same time
+- same time, other text
+- go on
+- go on
+- again
+- again'
+
+rm -rf "$PROJ"
+qrec p1/s.jsonl 2026-01-15T00:00:01Z kept
+qrec p1/s.jsonl "$NOW_DATA" MARK-peer '{"origin": {"kind": "peer"}}'
+qrec p1/s.jsonl "$NOW_DATA" MARK-task '{"origin": {"kind": "task-notification"}}'
+qrec p1/s.jsonl "$NOW_DATA" MARK-noorigin '{"origin": null}'
+qrec p1/s.jsonl "$NOW_DATA" MARK-type '{"type": "other_attachment"}'
+qrec p1/s.jsonl "$NOW_DATA" MARK-meta '{}' '{"isMeta": true}'
+qrec p1/s.jsonl "$NOW_DATA" MARK-side '{}' '{"isSidechain": true}'
+qrec p1/headless.jsonl "$NOW_DATA" MARK-headless '{}' '{"entrypoint": "sdk-cli"}'
+qrec p1/mine/subagents/agent-1.jsonl "$NOW_DATA" MARK-subagent
+run
+assert "only the human queued command" test "$(grep '^- ' "$U")" = '- kept'
+for m in peer task noorigin type meta side headless subagent; do lacks "queued $m absent" "MARK-$m"; done
+assert "queued headless session counted" test "$(section "$L")" = "headless sessions left out: 1"
+
+rm -rf "$PROJ"
+i=0
+for t in 2026-01-09T23:59:59.999Z 2026-01-10T00:00:00.000Z 2026-01-19T23:59:59.999Z 2026-01-20T00:00:00.000Z; do
+  i=$((i + 1))
+  qrec p1/s.jsonl "$t" "queued$i"
+done
+run
+assert "queued: since included, until excluded" test "$(grep '^- ' "$U")" = '- queued2
+- queued3'
 
 echo "-- one line each, cut (A9)"
 rm -rf "$PROJ"
@@ -334,11 +406,24 @@ echo "-- a db being written, and never changed (A12)"
 full
 before="$(sha256sum "$DB")"; run
 assert "db unchanged" test "$(sha256sum "$DB")" = "$before"
+# A writer that died before a checkpoint: a writable connection would fold its WAL into the db.
+python3 -I -B -c 'import os, sqlite3, sys
+c = sqlite3.connect(sys.argv[1], isolation_level=None)
+c.execute("pragma journal_mode=wal")
+c.execute("pragma wal_autocheckpoint=0")
+c.execute("insert into findings values(?, ?, ?)", ("r1", "lib/wal.py", "confirmed"))
+os._exit(0)' "$DB"
+assert "WAL left behind" test -s "$DB-wal"
+before="$(sha256sum "$DB")"; run
+line "WAL db: its rows are read" "app | lib/wal.py | 1"
+assert "WAL db unchanged" test "$(sha256sum "$DB")" = "$before"
+full
+# Held for longer than sqlite's own 5 s wait.
 python3 -I -B -c 'import sqlite3, sys, time
 c = sqlite3.connect(sys.argv[1], isolation_level=None)
 c.execute("begin exclusive")
 open(sys.argv[2], "w").close()
-time.sleep(1.5)
+time.sleep(6.5)
 c.execute("commit")' "$DB" "$TMP/locked" &
 holder=$!
 for _ in $(seq 100); do [ -e "$TMP/locked" ] && break; sleep 0.05; done
@@ -358,12 +443,19 @@ rec p1/s.jsonl 2026-01-15T00:00:01Z "before the damage"
   echo '{"type": "user", "timestamp": 5}'; } >>"$PROJ/p1/s.jsonl"
 rec p1/s.jsonl 2026-01-15T00:00:03Z "after the damage"
 printf '{"type": "user", "timestamp": "2026-01-15T00:00:04Z", "message": {"content": "half' >>"$PROJ/p1/s.jsonl"
+printf '\xc3' >>"$PROJ/p1/s.jsonl"  # cut inside a multibyte character
 mkdir "$PROJ/p1/folder.jsonl"
 run
 assert "exit 0" test "$RC" -eq 0
 assert "good messages" test "$(grep '^- ' "$U")" = '- before the damage
 - after the damage'
 assert "skipped count" test "$(section "$L")" = "transcripts that could not be read, skipped: 1"
+
+rm -rf "$PROJ"
+rec p1/s.jsonl "$NOW_DATA" x '{"message": {"content": "lone \ud800 half"}}'
+run
+assert "text UTF-8 can't encode: exit 0" test "$RC" -eq 0
+assert "text UTF-8 can't encode: written" has_line "$U" "- lone ? half"
 
 rm -rf "$PROJ"
 rec p1/s.jsonl "$NOW_DATA" readable

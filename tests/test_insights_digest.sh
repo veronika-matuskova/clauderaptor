@@ -537,6 +537,16 @@ for o in "$TMP/repo" "$TMP/repo/new/deeper" "$TMP/link/new"; do
   dg "${a[@]:0:8}" --out "$o"; fails "work tree $o" 2 "--out is inside the git work tree $TMP/repo"
 done
 assert "work tree: nothing new" test "$(ls -A "$TMP/repo")" = .git
+# the two names already linking to places outside don't make the folder safe: writing replaces the links
+git init -q "$TMP/linked"
+for n in digest.md user-messages.md; do echo "kept $n" >"$TMP/target-$n"; ln -s "$TMP/target-$n" "$TMP/linked/$n"; done
+dg "${a[@]:0:8}" --out "$TMP/linked"
+fails "work tree, both names linked out" 2 "--out is inside the git work tree $TMP/linked"
+for n in digest.md user-messages.md; do
+  assert "linked $n: still the link" test "$(readlink "$TMP/linked/$n")" = "$TMP/target-$n"
+  assert "linked $n: target unchanged" test "$(cat "$TMP/target-$n")" = "kept $n"
+done
+assert "linked: nothing new" test "$(ls -A "$TMP/linked")" = $'.git\ndigest.md\nuser-messages.md'
 
 echo "-- no data (A16)"
 full

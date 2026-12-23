@@ -30,6 +30,7 @@ import re
 import sqlite3
 import sys
 import tempfile
+import uuid
 from collections import Counter
 from datetime import datetime, timezone
 from urllib.parse import quote
@@ -378,10 +379,10 @@ def run(argv):
     if not args.out:
         raise Die("--out is empty", 2)
     out = os.path.abspath(args.out)
-    for name in NAMES:
-        tree = work_tree_of(os.path.join(out, name))
-        if tree:
-            raise Die("--out is inside the git work tree %s: the output holds private text" % tree, 2)
+    # the folder itself: work_tree_of() follows a link in the last part, so it is given a name that can't be one
+    tree = work_tree_of(os.path.join(out, uuid.uuid4().hex))
+    if tree:
+        raise Die("--out is inside the git work tree %s: the output holds private text" % tree, 2)
     if os.path.exists(out) and not os.path.isdir(out):
         raise Die("--out is not a folder: %s" % out, 2)
     projects = args.projects or os.path.join(

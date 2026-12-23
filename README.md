@@ -121,6 +121,16 @@ which git ignores. A db with no epics never overwrites a `tasks.json` that holds
 db with `tasks.load(db)`. A version-1 db is brought up to version 2 in place by the first change (`load()`, `list`
 and `themes` only read it, and give the new fields as empty).
 
+## Insights digest
+`scripts/insights-digest.py` builds the two files that a review of how you work with AI reads, from the stats app's db (opened read-only) and the Claude Code transcripts:
+
+    scripts/insights-digest.py --db <the stats app's db> --since 2026-01-01T00:00:00Z --out <dir>
+
+- `digest.md`: branches and their failed rounds, review cost, estimated cost by session role and model, confirmed findings by file, the main sessions and what was left out.
+- `user-messages.md`: the messages you typed, one per line, cut at 600 characters. Headless sessions and agents are not counted as you.
+
+Options: `--db`, `--since` and `--out` are required; `--until` (default: now) ends the period, which includes `--since` and excludes `--until`; `--projects` is the transcripts folder (default: `projects` in `$CLAUDE_CONFIG_DIR`, else in `~/.claude`). Times are UTC, `YYYY-MM-DDTHH:MM:SSZ`. The output holds private text: both files get mode 0600, and an `--out` inside a git work tree is refused. Exit codes: 0 written, 1 the db or the transcripts can't be read, 2 bad arguments or a refused folder.
+
 ## Stats viewer
 The queue's stats viewer lives in a separate private repo. What it reads from the queue is listed in `scripts/queue/stats-contract.md`.
 

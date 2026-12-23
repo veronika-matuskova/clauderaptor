@@ -1196,6 +1196,15 @@ assert_contains "A5: the sniff file keeps the planner's answers" "$(cat "$sfile"
 assert_contains "A5: the sniff file lists the Request sent" "$(cat "$sfile")" "- Request 1 to planner: export works | missing: a measurement"
 assert_contains "A5: the answer sniffed is the whole reply, title blank" "$(cat "$STUB/sniffs/2.args")" "Answer 1: export is defined at a.js:1."
 
+# The answer names a file outside the repo and the session says yes (request 16-6).
+{ pbrief '`b.js` stays.'; printf '\n## Answers\n\nAnswer 1: the timing is in notes/absent.log, from `absent_fn()`.\n'; } > "$STUB/result2"
+out="$(pv)"; pfile="$(saved_of "$out")"
+assert "A5 (16-6): the round ran" test "$(cat "$STUB/sniffs/n")" = 2
+assert_contains "A5 (16-6): a file outside the repo: exit 0" "$out" "exit=0"
+assert_not_contains "A5 (16-6): not unsupported" "$out" "unsupported after one round"
+assert_contains "A5 (16-6): no flag left" "$(cat "${pfile%.md}-sniff.md")" $'## Flags\n\nFlags: 0 hard, 0 soft'
+{ pbrief '`b.js` stays.'; printf '\n## Answers\n\nAnswer 1: export is defined at a.js:1.\n'; } > "$STUB/result2"
+
 printf 'Answered 1: no — it argues\nAnswered: 1\n' > "$STUB/answer_result"
 out="$(pv)"; n=$(( $(grep -n '^Answer 1:' "$STUB/result2" | cut -d: -f1) + 2 ))
 assert_contains "A6: the session says no: unanswered, with its reason" "$out" "hard unsupported after one round, unanswered (line $n): export works — the session found the evidence missing in Answer 1: it argues"
@@ -1589,6 +1598,9 @@ assert_contains "--sniff: the prompt asks for the Claims count line" "$prompt" "
 assert_contains "--sniff: the prompt asks for the Requests count line" "$prompt" "Then print one line \`Requests: <n>\`, the number of \`Request\` lines you printed"
 assert_contains "--sniff: the prompt asks for the Answered count line" "$prompt" "Last, print one line \`Answered: <n>\`, the number of \`Answered\` lines you printed"
 assert "--sniff: sniff.md has no git command without -C" test -z "$(grep -E '\`git (show|grep|log)' "$ROOT/scripts/queue/sniff.md")"
+assert_contains "--sniff: answer mode takes quoted evidence from outside the repo" "$prompt" "Evidence from outside the repo must be quoted in the block"
+assert_contains "--sniff: a soft missing reference alone is no reason for no" "$prompt" "a soft \`missing reference\` flag on it is no reason for \`no\`"
+assert_contains "--sniff: an outside file only named is still no" "$prompt" "when it only names a file outside the"
 assert_contains "--sniff: the input is in the prompt"    "$prompt" "BUNDLE-CANARY"
 assert_contains "A18: --sniff: the prompt asks only for evidence" "$prompt" "Ask only for evidence: no suggested fix, and no new finding."
 printf 'Request to developer: x' > "$STUB/result"

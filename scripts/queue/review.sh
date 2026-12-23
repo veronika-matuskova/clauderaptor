@@ -100,6 +100,12 @@
 # requests, the planner's answers and the flags are saved as <brief>-sniff.md, printed after the brief with
 # "(sniff saved to <file>)". A sniff that didn't run (sniff.sh missing, or exit 4) only adds a note. A round's
 # cost and time add up in the brief's title and its sidecar (not the sniff sessions').
+# A session that leftover background work wakes after its report gives a last answer without the report; Claude
+# Code (2.1.353 and later) then lists the answers before it in "earlier_results". A code or test review, judge or
+# audit is saved with all the answers, oldest first, one blank line between them; the last verdict line counts.
+# A plan (each of its two calls) and a sniff use one answer alone: the last whole brief (else the last answer with
+# one of its sections), and the last with a line sniff.sh reads (else the last with a count line); with neither,
+# the session's last answer. The others are dropped. The title's and the sidecar's numbers are claude's, as always.
 set -uo pipefail
 die() { echo "review: $*" >&2; exit 2; }
 # verdict <file>: "ready", "needs changes", "escalate" (a judge only), "questions" (a plan only) or "failed",
@@ -107,6 +113,39 @@ die() { echo "review: $*" >&2; exit 2; }
 verdict() {
   grep -oiE 'verdict:[[:space:]*_`]*(ready|needs changes|escalate|questions|failed)' "$1" 2>/dev/null | tail -1 \
     | grep -oiE 'ready|needs changes|escalate|questions|failed' | tr '[:upper:]' '[:lower:]'
+}
+# result_text <mode> <file>: the answer in claude's JSON output. When the session was woken up again
+# ("earlier_results": the answers before "result", oldest first), a plan and a sniff take one answer, the others
+# all of them joined (the header says which). A plan's sections and A1 are the ones brief_missing asks for, a
+# sniff's lines the ones sniff.sh matches.
+result_text() {
+  python3 -I -c '
+import json, re, sys
+mode = sys.argv[1]
+d = json.load(sys.stdin)
+if not isinstance(d, dict): d = {}
+text = d.get("result") or ""
+if not isinstance(text, str): text = "" if mode == "sniff" else str(text)
+earlier = d.get("earlier_results")
+if not isinstance(earlier, list) or not all(isinstance(t, str) for t in earlier): earlier = []
+if any(t.strip() for t in earlier):
+    turns = [t for t in earlier + [text] if t.strip()]
+    def last(*tests): return next((t for test in tests for t in reversed(turns) if test(t)), text)
+    if mode == "plan":
+        S = r"[ \t\r\f\v]"
+        heads = [re.compile(rf"^##{S}+{h}{S}*$", re.I | re.M) for h in
+                 ("Request", "Requirements", "Acceptance criteria", "Out of scope", "Risk", "Open questions")]
+        a1 = re.compile(rf"^{S}*[-*]{S}+(\*\*)?A1\b", re.M)
+        text = last(lambda t: a1.search(t) and all(h.search(t) for h in heads), lambda t: any(h.search(t) for h in heads))
+    elif mode == "sniff":
+        P = r"^[\s>*_\x60\-]*"
+        row = re.compile(P + r"(?:\d+[.)][\s*_\x60]*)?(?:Claim \(line \d+\)|Request(?: \d+)? to [\w-]+|(?i:Answered) \d+):")
+        count = re.compile(P + r"(?:Claims|Answered):[\s*_\x60]*\d+[\s*_\x60]*$")
+        text = last(*(lambda t, r=r: any(r.match(l) for l in t.splitlines()) for r in (row, count)))
+    else:
+        text = "\n\n".join(re.sub(r"\A(?:[^\S\n]*\n)+", "", t).rstrip() for t in turns)
+print(text, end="" if text.endswith("\n") else "\n")
+' "$1" <"$2"
 }
 # state: what must not change during a review: the worktree's HEAD and files, and where the main checkout is
 # (its files may change: someone may be working there). An audit or a plan may run in a checkout someone works in.
@@ -474,13 +513,7 @@ trap - INT TERM HUP
 if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then die "the review took longer than ${limit}s (REVIEW_TIMEOUT) and was stopped"; fi
 [ "$rc" -eq 0 ] || die "claude -p failed (exit $rc)"
 if [ "$mode" = sniff ]; then   # only the result: no file, no sidecar
-  python3 -I -c '
-import json, sys
-d = json.load(sys.stdin)
-r = d.get("result") if isinstance(d, dict) else None
-r = r if isinstance(r, str) else ""
-print(r, end="" if r.endswith("\n") else "\n")
-' <"$json" || die "couldn't read claude's output"
+  result_text sniff "$json" || die "couldn't read claude's output"
   exit 0
 fi
 note=""
@@ -496,8 +529,7 @@ review="$(python3 -I -c '
 import json, sys
 d = json.load(sys.stdin)
 print("cost $%.2f, %.0f s" % (d.get("total_cost_usd") or 0, (d.get("duration_ms") or 0) / 1000))
-print(d.get("result") or "")
-' <"$json")" || die "couldn't read claude's output"
+' <"$json" && result_text "$mode" "$json")" || die "couldn't read claude's output"
 body=""
 if [[ "$review" == *$'\n'* ]]; then body="${review#*$'\n'}"; fi
 printf '# %s%s, %s at %s effort)\n\n%s\n' "$title" "${review%%$'\n'*}" "$model" "$effort" "$body" > "$out"
@@ -642,8 +674,7 @@ for k in ("total_cost_usd", "duration_ms", "num_turns"):
         a[k] = (a[k] if num(a.get(k)) else 0) + (b[k] if num(b.get(k)) else 0)
 with open(sys.argv[1], "w") as f: json.dump(a, f)
 print("cost $%.2f, %.0f s" % (a.get("total_cost_usd") or 0, (a.get("duration_ms") or 0) / 1000))
-print(b.get("result") or "")
-' "$json" "$scratch/round.json")"; then
+' "$json" "$scratch/round.json" && result_text plan "$scratch/round.json")"; then
           reason="couldn't read the round's output"
         else
           body=""; if [[ "$res" == *$'\n'* ]]; then body="${res#*$'\n'}"; fi

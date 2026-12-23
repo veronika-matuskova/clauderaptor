@@ -1685,4 +1685,135 @@ out="$(cv --sniff "$SN" "$SN1" "$TMP/bundle.md")"
 assert_contains "--sniff: a missing sniff.md is named"   "$out" "missing $TMP/copy/queue/sniff.md"
 assert_contains "--sniff: a missing sniff.md -> exit 2"  "$out" "exit=2"
 
+# --- a session woken up again: the answers before "result" are in "earlier_results" (request 23) ---
+rm -f "$STUB"/{hook,hook2,json,json2,fail,fail2,nosid,result2,sniff_result,answer_result,sniff_plain}
+# woken <file> <result> [<earlier answer>...]: claude's JSON; a result of NULL is null, no earlier answer: no field.
+# WOKEN_RAW: the earlier_results as JSON, instead of the arguments.
+woken() {
+  python3 -I -c 'import json, sys
+d = {"result": None if sys.argv[3] == "NULL" else sys.argv[3], "total_cost_usd": 0.42, "duration_ms": 61000, "session_id": "sess-w"}
+if sys.argv[1]: d["earlier_results"] = json.loads(sys.argv[1])
+elif sys.argv[4:]: d["earlier_results"] = sys.argv[4:]
+json.dump(d, open(sys.argv[2], "w"))' "${WOKEN_RAW:-}" "$@"
+}
+below() { tail -n +3 "$1"; }   # a saved file without its title
+REPORT=$'important: a.js:3: WOKEN-FINDING.\n\nVerdict: needs changes'; NOTE='The leftover task ended; WOKEN-NOTE.'
+code_file() { echo "$REVIEW_DIR/feat-notes-$sha-medium.md"; }
+
+git -C "$W" checkout -q feat/notes
+commit w1; woken "$STUB/json" "$NOTE" "$REPORT"; out="$(rv "$W")"
+assert_contains "A1 (23): the earlier report's verdict -> exit 1" "$out" "exit=1"
+assert "A1 (23): the report and the note are saved" test "$(below "$(code_file)")" = "$REPORT"$'\n\n'"$NOTE"
+assert_contains "A1 (23): the title's cost and time as before" "$(head -1 "$(code_file)")" "cost \$0.42, 61 s"
+assert "A1 (23): the sidecar's fields as before" test "$(sc "${REVIEW_DIR}/feat-notes-$sha-medium.json" '[sorted(d), d["verdict"], d["cost_usd"], d["session_id"]]')" = "[$keys, \"needs changes\", 0.42, \"sess-w\"]"
+
+woken "$STUB/json" $'\nThree.\nVerdict: needs changes\n' $'  One.\n\nVerdict: ready\n\n' $' \n\nTwo.  \n'; out="$(rv "$W")"
+assert_contains "A2 (23): earlier ready, last needs changes -> exit 1" "$out" "exit=1"
+assert "A2 (23): all answers, in order, one blank line between them" test "$(below "$(code_file)")" = $'  One.\n\nVerdict: ready\n\nTwo.\n\nThree.\nVerdict: needs changes'
+woken "$STUB/json" $'Three.\nVerdict: ready' $'One.\nVerdict: needs changes' Two.
+assert_contains "A2 (23): earlier needs changes, last ready -> exit 0" "$(rv "$W")" "exit=0"
+
+commit w3; woken "$STUB/json" "$NOTE" 'One.' 'Two.'; out="$(rv "$W")"
+assert_contains "A3 (23): no verdict in any answer: says so" "$out" "no verdict in the review"
+assert_contains "A3 (23): no verdict in any answer -> exit 2" "$out" "exit=2"
+
+woken "$STUB/json" $'\nLast.  \nVerdict: needs changes\n\n'; rv "$W" >/dev/null; cp "$(code_file)" "$TMP/woken-plain.md"
+assert_contains "A4 (23): without the field" "$(cat "$TMP/woken-plain.md")" $'\n\n\nLast.  \nVerdict: needs changes'
+for raw in '[]' '"Verdict: ready"' null '{"a": "EARLIER"}' '["EARLIER", 5, "EARLIER"]' '["", " \n\t"]'; do
+  WOKEN_RAW="$raw" woken "$STUB/json" $'\nLast.  \nVerdict: needs changes\n\n'; rm -f "$(code_file)"; out="$(rv "$W")"
+  assert_contains "A4 (23): earlier_results $raw: exit 1" "$out" "exit=1"
+  assert "A4 (23): earlier_results $raw: saved as without the field" cmp -s "$(code_file)" "$TMP/woken-plain.md"
+done
+WOKEN_RAW='[" ", "One."]' woken "$STUB/json" $'Verdict: needs changes'; rv "$W" >/dev/null
+assert "A4 (23): a blank answer among others is skipped" test "$(below "$(code_file)")" = $'One.\n\nVerdict: needs changes'
+echo '["earlier_results"]' > "$STUB/json"; out="$(rv "$W")"
+assert_contains "23: output that isn't an object: the message as before" "$out" "couldn't read claude's output"
+assert_contains "23: output that isn't an object -> exit 2" "$out" "exit=2"
+
+woken "$STUB/json" "$NOTE"$'\nVerdict: needs changes' "$REPORT"
+assert_contains "A5 (23): --tests -> exit 1" "$(rv --tests "$W")" "exit=1"
+assert "A5 (23): --tests keeps the report" test "$(below "$REVIEW_DIR/feat-notes-$sha-tests-agent.md")" = "$REPORT"$'\n\n'"$NOTE"$'\nVerdict: needs changes'
+assert_contains "A5 (23): --judge -> exit 1" "$(rv --judge "$W" "$TMP/code-review.md")" "exit=1"
+jf="$REVIEW_DIR/feat-notes-$sha-judge.md"
+assert_contains "A5 (23): --judge keeps the report" "$(cat "$jf")" "$REPORT"$'\n\n'"$NOTE"$'\nVerdict: needs changes'
+assert_contains "A5 (23): the judge's file still ends with its reviews" "$(tail -1 "$jf")" "Judged reviews: "
+
+woken "$STUB/json" "$NOTE" $'Suite audit: WOKEN-SUMMARY\nCounts: mutation 1, missing 0\n\n1. [mutation] a.js:3: WOKEN-FINDING.'
+out="$(rv --suite "$M")"
+assert_contains "A6 (23): --suite -> exit 0" "$out" "exit=0"
+assert_contains "A6 (23): --suite prints the summary" "$out" $'Suite audit: WOKEN-SUMMARY\nCounts: mutation 1, missing 0'
+assert_contains "A6 (23): --suite saves the findings" "$(cat "$REVIEW_DIR/repo-suite-$(git -C "$M" rev-parse --short=12 HEAD).md")" "WOKEN-FINDING"
+
+brief="$(pbrief '`b.js` stays.')"
+for v in ready questions; do
+  woken "$STUB/json" "$NOTE"$'\nVerdict: '"$v" "$brief"; out="$(pv)"
+  assert_contains "A7 (23): a woken plan, a note with verdict $v: exit 0" "$out" "exit=0"
+  assert "A7 (23): a woken plan, a note with verdict $v: the brief alone" test "$(below "$(saved_of "$out")")" = "$brief"
+done
+bold="$(sed -e 's/^- A1:/ * **A1:**/' -e 's/^## Risk$/##  RISK /' <<<"$brief")"
+woken "$STUB/json" $'## Risk\nnone' "$bold"; out="$(pv)"
+assert "A7 (23): the headings and A1 in the forms brief_missing takes" test "$(below "$(saved_of "$out")")" = "$bold"
+woken "$STUB/json" "${brief/A1:/A10:}" "$brief"; out="$(pv)"
+assert "A7 (23): a later brief without A1 isn't whole" test "$(below "$(saved_of "$out")")" = "$brief"
+woken "$STUB/json" "$(brief_text ready Risk)" "$brief"; out="$(pv)"
+assert "A7 (23): a later brief without Risk isn't whole" test "$(below "$(saved_of "$out")")" = "$brief"
+woken "$STUB/json" NULL "$brief"; out="$(pv)"
+assert "A7 (23): a null result: the earlier brief" test "$(below "$(saved_of "$out")")" = "$brief"
+
+woken "$STUB/json" "$NOTE" "$(hbrief)"
+printf '%s\n' 'Claim (line 7): export works | evidence named: none | found: no | too good to be true: no' \
+  'Request to planner: export works | missing: a measurement | answer with: a measurement' 'Claims: 1' 'Requests: 1' > "$STUB/sniff_result"
+printf 'Answered 1: yes\nAnswered: 1\n' > "$STUB/answer_result"
+woken "$STUB/json2" "$NOTE" "$brief"$'\n\n## Answers\n\nAnswer 1: export is defined at a.js:1.'; out="$(pv)"; pfile="$(saved_of "$out")"
+assert "A8 (23): there was an answer round" test "$(cat "$STUB/calls/n")" = 2
+assert_contains "A8 (23): a woken answer round: exit 0" "$out" "exit=0"
+assert "A8 (23): the brief is the part before ## Answers" test "$(below "$pfile")" = "$brief"
+assert_contains "A8 (23): the sniff file has the Answer block alone" "$(cat "${pfile%.md}-sniff.md")" \
+  $'## The planner\'s answers\n\nAnswer 1: export is defined at a.js:1.\n\n## Flags'
+assert_not_contains "A8 (23): the note is nowhere" "$out$(cat "$pfile" "${pfile%.md}-sniff.md")" "WOKEN-NOTE"
+rm "$STUB/json2" "$STUB/sniff_result" "$STUB/answer_result"
+
+second="$(pbrief '`b.js` stays, SECOND.')"; woken "$STUB/json" "$second" "$brief"; out="$(pv)"
+assert "A9 (23): two whole briefs: the last one alone" test "$(below "$(saved_of "$out")")" = "$second"
+woken "$STUB/json" "$NOTE" "$brief" "$second"; out="$(pv)"
+assert "A9 (23): two whole briefs, both earlier: the last one alone" test "$(below "$(saved_of "$out")")" = "$second"
+
+norisk="$(brief_text ready Risk)"; woken "$STUB/json" "$NOTE" "$norisk"; out="$(pv)"
+assert_contains "A10 (23): no whole brief: names what is missing" "$out" "the brief has no Risk (saved to"
+assert_contains "A10 (23): no whole brief -> exit 2" "$out" "exit=2"
+assert "A10 (23): no whole brief: that brief is saved" test "$(below "$(sed -n 's/.*the brief has no Risk (saved to \(.*\))$/\1/p' <<<"$out")")" = "$norisk"
+woken "$STUB/json" "$NOTE" 'I am still reading.'; out="$(pv)"
+assert "A10 (23): no section in any answer: the result is saved" test "$(below "$(sed -n 's/.*the brief has no .*(saved to \(.*\))$/\1/p' <<<"$out")")" = "$NOTE"
+assert_contains "A10 (23): no section in any answer -> exit 2" "$out" "exit=2"
+
+touch "$STUB/sniff_plain"; sn() { rv --sniff "$P" "$psha" "$TMP/request.md"; }
+claims=$'Claim (line 1): x. | evidence named: none | found: no | too good to be true: no\nRequest to developer: x | missing: y\nClaims: 1\nRequests: 1'
+answered=$'Answered 1: yes — a.js:1\nAnswered 2: no — nothing\nAnswered: 2'
+for t in "$claims" "$answered" $'- **Claim (line 1):** x\nClaims: 1\nRequests: 0' $'> 1. Request 2 to the-planner: x\nClaims: 0\nRequests: 1' \
+  $'2) `answered 1: yes`\nAnswered: 1'; do
+  for r in "$NOTE" "$(grep -E '^(Claims|Requests|Answered):' <<<"$t")" "$t"; do
+    woken "$STUB/json" "$r" 'Claims: 0' "$t"
+    assert "A11, A12 (23): a woken sniff: the list once and alone: ${t%%$'\n'*} / ${r%%$'\n'*}" test "$(sn)" = "$t"$'\nexit=0'
+  done
+done
+for t in $'Claims: 0\nRequests: 0' '**Answered:** 0'; do
+  for r in 'Claims: see above. Answered: all.' $'Claims: 0, as listed above.\nAnswered: 0, as listed above.'; do
+    woken "$STUB/json" "$r" "$t"
+    assert "A12 (23): an empty list is kept: ${t%%$'\n'*} / ${r@Q}" test "$(sn)" = "$t"$'\nexit=0'
+  done
+done
+woken "$STUB/json" "$NOTE" 'I am still reading.'
+assert "A11 (23): no list in any answer: the result" test "$(sn)" = "$NOTE"$'\nexit=0'
+for j in '{"result": 5}' '["result"]'; do
+  echo "$j" > "$STUB/json"; assert "23: --sniff: $j prints an empty line, as before" test "$(sn)" = $'\nexit=0'
+done
+rm "$STUB/sniff_plain"
+
+for r in NULL '' $' \n'; do
+  commit w13; woken "$STUB/json" "$r" $'No findings.\nVerdict: ready'; out="$(rv "$W")"
+  assert_contains "A13 (23): result ${r@Q}, an earlier ready report: exit 0" "$out" "exit=0"
+  assert "A13 (23): result ${r@Q}: the report alone is saved" test "$(below "$(code_file)")" = $'No findings.\nVerdict: ready'
+done
+rm "$STUB/json"
+
 finish

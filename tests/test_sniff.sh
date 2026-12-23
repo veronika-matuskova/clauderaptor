@@ -1236,6 +1236,16 @@ assert_contains "A4 (16-6): two hard, one soft" "$out" "Flags: 2 hard, 1 soft"
 ss $'Answer 1: the criterion:\n- A1: ok, proven by absent.md' --answer "$TMP/earlier.txt"
 assert_contains "another hard flag in a block still blocks: a missing proof" "$out" "hard missing proof (line 2): "
 assert_contains "and it is the reason" "$out" "— Answer 1 has a hard flag (line 2); the session said yes: ok"
+printf 'Answered 1: yes — ok\nAnswered 2: yes — ok\nAnswered: 2\n' > "$TMP/session-result"
+ss $'Answer 1: see absent.md.\nAnswer 2: see other.md.' --answer "$TMP/earlier2.txt"
+assert "two blocks: soft from the first one on, neither unsupported" test "$out" = "soft missing reference (line 1): absent.md — absent.md isn't in the tree at $AT
+soft missing reference (line 2): other.md — other.md isn't in the tree at $AT
+Flags: 0 hard, 2 soft"
+assert "two blocks: exit 1" test "$rc" = 1
+printf 'Answered 1: yes — ok\nAnswered: 1\n' > "$TMP/session-result"
+ss 'No answers here, see absent.md.' --answer "$TMP/earlier.txt"
+assert_contains "no Answer block at all: a missing file stays hard" "$out" "hard missing reference (line 1): absent.md — absent.md isn't in the tree at $AT"
+assert_contains "no Answer block at all: two hard flags" "$out" "Flags: 2 hard, 0 soft"
 ss $'Read absent.md and `absent_fn()`, test_absent.\nAnswer 1: a.js:100.' --answer "$TMP/earlier.txt"
 assert_contains "A6 (16-6): before the first block: a file is hard" "$out" "hard missing reference (line 1): absent.md"
 assert_contains "A6 (16-6): before the first block: a name() is hard" "$out" "hard missing reference (line 1): absent_fn() — "

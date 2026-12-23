@@ -1125,7 +1125,7 @@ assert_contains "the answer's bundle: mode answer" "$(cat "$TMP/session-prompt")
 assert_contains "the answer's bundle: the earlier requests" "$(cat "$TMP/session-prompt")" "Request 1 to reviewer: Made it 10x faster."
 assert_contains "the answer's author defaults to the requests' author" "$(cat "$TMP/session-prompt")" "Author: reviewer"
 ss $'Intro.\nAnswer 1: the measurement is at a.js:500.' --answer "$TMP/earlier.txt"
-assert_contains "A16: an answer citing a line past the end: hard, naming the claim" "$out" "hard unsupported after one round (line 2): Made it 10x faster. — Answer 1 has a hard flag (line 2)"
+assert_contains "A16: an answer citing a line past the end: hard, naming the claim" "$out" "hard unsupported after one round (line 2): Made it 10x faster. — Answer 1 has a hard flag (line 2); the session said yes: a.js:100 has the measurement"
 assert "A16: past the end: exit 2" test "$rc" = 2
 ss 'No answers here.' --answer "$TMP/earlier.txt"
 assert_contains "A16: no Answer 1: hard, naming the claim" "$out" "hard unsupported after one round (line 1): Made it 10x faster. — Request 1 has no Answer 1: block"
@@ -1156,10 +1156,10 @@ printf '%s\n' 'Request 1 to reviewer: A. | missing: a | answer with: a file:line
 printf 'Answered 1: yes — ok\nAnswered 2: yes — ok\nAnswered: 2\n' > "$TMP/session-result"
 ss $'Answer 1: a.js:100.\nAnswer 2: a.js:500.' --answer "$TMP/earlier2.txt"
 assert_not_contains "a block ends at the next one: Answer 1 is clear" "$out" "(line 1): A."
-assert_contains "and Answer 2 has its own hard flag" "$out" "hard unsupported after one round (line 2): B. — Answer 2 has a hard flag (line 2)"
+assert_contains "and Answer 2 has its own hard flag" "$out" "hard unsupported after one round (line 2): B. — Answer 2 has a hard flag (line 2); the session said yes: ok"
 printf 'Answered 1: yes — ok\nAnswered: 1\n' > "$TMP/session-result"
 ss $'Answer 1: the measurement is below.\nIt is at a.js:500.' --answer "$TMP/earlier.txt"
-assert_contains "a hard flag on a later line of the block counts" "$out" "hard unsupported after one round (line 1): Made it 10x faster. — Answer 1 has a hard flag (line 2)"
+assert_contains "a hard flag on a later line of the block counts" "$out" "hard unsupported after one round (line 1): Made it 10x faster. — Answer 1 has a hard flag (line 2); the session said yes: ok"
 printf 'Answered 1: yes — ok\nRequest to reviewer: More? | missing: m | answer with: a file:line\nAnswered: 1\n' > "$TMP/session-result"
 ss 'Answer 1: a.js:100.' --answer "$TMP/earlier.txt" --author developer
 assert_not_contains "A17: an answer run prints no Request line" "$out" "Request"
@@ -1187,6 +1187,79 @@ assert_contains "--answer: a missing earlier output is named" "$out" "sniff: no 
 assert "--answer: a missing file: exit 4" test "$rc" = 4
 sn 'Plain.' --answer
 assert_contains "--answer with no value" "$out" "sniff: --answer needs the earlier sniff output"
+
+echo "-- an Answer block naming what isn't in the repo (request 16-6)"
+AT="${SHA:0:12}"
+OUTSIDE=$'Answer 1: see absent.md.\nAlso other/tool.py and elsewhere.py:12.\nIt calls `absent_fn()`, covered by test_absent.'
+# soft_five <name>: the five references of OUTSIDE, each soft, with its text
+soft_five() {
+  assert_contains "$1: a bare file" "$out" "soft missing reference (line 1): absent.md — absent.md isn't in the tree at $AT"
+  assert_contains "$1: a file with a folder" "$out" "soft missing reference (line 2): other/tool.py — other/tool.py isn't in the tree at $AT"
+  assert_contains "$1: a file:line" "$out" "soft missing reference (line 2): elsewhere.py:12 — elsewhere.py isn't in the tree at $AT"
+  assert_contains "$1: a name()" "$out" "soft missing reference (line 3): absent_fn() — git grep doesn't find absent_fn at $AT"
+  assert_contains "$1: a test_<word>" "$out" "soft missing reference (line 3): test_absent — git grep doesn't find test_absent at $AT"
+}
+printf 'Answered 1: yes — the log has it\nAnswered: 1\n' > "$TMP/session-result"
+ss "$OUTSIDE" --answer "$TMP/earlier.txt"
+soft_five "A1 (16-6)"
+assert_not_contains "A1 (16-6): the session says yes: not unsupported" "$out" "unsupported after one round"
+assert_contains "A1 (16-6): five soft flags, none hard" "$out" "Flags: 0 hard, 5 soft"
+assert "A1 (16-6): exit 1" test "$rc" = 1
+assert_contains "the session gets the flag as soft" "$(cat "$TMP/session-prompt")" "soft missing reference (line 1): absent.md"
+assert_not_contains "the session gets no hard flag" "$(cat "$TMP/session-prompt")" "hard missing reference"
+printf 'Answered 1: no — only a log says so\nAnswered: 1\n' > "$TMP/session-result"
+ss "$OUTSIDE" --answer "$TMP/earlier.txt"
+soft_five "A2 (16-6)"
+assert_contains "A2 (16-6): the session says no: hard, with its reason" "$out" "hard unsupported after one round (line 1): Made it 10x faster. — the session found the evidence missing in Answer 1: only a log says so"
+assert_contains "A2 (16-6): one hard flag" "$out" "Flags: 1 hard, 5 soft"
+assert "A2 (16-6): exit 2" test "$rc" = 2
+# past <session result> <reason's ending> <name>: a.js has 120 lines, the block cites one past them
+past() {
+  printf '%b' "$1" > "$TMP/session-result"
+  ss 'Answer 1: a.js:121.' --answer "$TMP/earlier.txt"
+  assert_contains "A3 (16-6): $3: the line past the end stays hard" "$out" "hard missing reference (line 1): a.js:121 — a.js:121, but a.js has 120 lines at $AT"
+  assert "A3 (16-6): $3: blocked, with the verdict" test "$(grep 'unsupported after' <<<"$out")" = "hard unsupported after one round (line 1): Made it 10x faster. — Answer 1 has a hard flag (line 1); $2"
+  assert "A3 (16-6): $3: exit 2" test "$rc" = 2
+}
+past 'Answered 1: yes — it is there\nAnswered: 1\n' 'the session said yes: it is there' "yes with a reason"
+past 'Answered 1: no — it argues\nAnswered: 1\n' 'the session said no: it argues' "no with a reason"
+past 'Answered 1: yes\nAnswered: 1\n' 'the session said yes' "yes without a reason"
+past 'Answered 1: no\nAnswered: 1\n' 'the session said no' "no without a reason"
+past 'Answered: 0\n' "the session didn't answer for it" "no verdict"
+printf 'Answered 1: yes — ok\nAnswered: 1\n' > "$TMP/session-result"
+ss 'Answer 1: a.js:120.' --answer "$TMP/earlier.txt"
+assert "A3 (16-6): the last line itself: no flag" test "$out" = "Flags: 0 hard, 0 soft"
+ss $'Answer 1: see absent.md.\nAnd a.js:121.' --answer "$TMP/earlier.txt"
+assert_contains "A4 (16-6): the file not in the tree is soft" "$out" "soft missing reference (line 1): absent.md"
+assert_contains "A4 (16-6): the reason names only the line past the end" "$out" "— Answer 1 has a hard flag (line 2); the session said yes: ok"
+assert_contains "A4 (16-6): two hard, one soft" "$out" "Flags: 2 hard, 1 soft"
+ss $'Answer 1: the criterion:\n- A1: ok, proven by absent.md' --answer "$TMP/earlier.txt"
+assert_contains "another hard flag in a block still blocks: a missing proof" "$out" "hard missing proof (line 2): "
+assert_contains "and it is the reason" "$out" "— Answer 1 has a hard flag (line 2); the session said yes: ok"
+ss $'Read absent.md and `absent_fn()`, test_absent.\nAnswer 1: a.js:100.' --answer "$TMP/earlier.txt"
+assert_contains "A6 (16-6): before the first block: a file is hard" "$out" "hard missing reference (line 1): absent.md"
+assert_contains "A6 (16-6): before the first block: a name() is hard" "$out" "hard missing reference (line 1): absent_fn() — "
+assert_contains "A6 (16-6): before the first block: a test_<word> is hard" "$out" "hard missing reference (line 1): test_absent"
+assert_contains "A6 (16-6): before the first block: none soft" "$out" "Flags: 3 hard, 0 soft"
+assert "A6 (16-6): before the first block: exit 2" test "$rc" = 2
+sn "$OUTSIDE"
+assert_contains "A6 (16-6): without --answer, an Answer line changes nothing" "$out" "Flags: 5 hard, 0 soft"
+assert "A6 (16-6): without --answer: exit 2" test "$rc" = 2
+printf 'Claims: 0\nRequests: 0\n' > "$TMP/session-result"
+ss "$OUTSIDE" --session --author developer
+assert_contains "A6 (16-6): a --session run neither" "$out" "Flags: 5 hard, 0 soft"
+# --brief with --answer, as review.sh --plan checks a planner's answer
+printf 'Answered 1: yes — ok\nAnswered: 1\n' > "$TMP/session-result"
+BRIEF_OK="$(brief '- Change `a.js`.' '- A1: it runs. Check: `git grep -n load`')"
+ss "$BRIEF_OK"$'\n\n## Answers\n\n'"$OUTSIDE" --brief --answer "$TMP/earlier.txt"
+assert_contains "--brief --answer: a file not in the tree is soft" "$out" "absent.md isn't in the tree at $AT"
+assert_contains "--brief --answer: a name() is soft" "$out" "git grep doesn't find absent_fn at $AT"
+assert_not_contains "--brief --answer: none hard" "$out" "hard "
+assert "--brief --answer: exit 1" test "$rc" = 1
+ss "$BRIEF_OK"$'\n\n## Answers\n\nAnswer 1: a.js:121.' --brief --answer "$TMP/earlier.txt"
+assert_contains "--brief --answer: a line past the end blocks" "$out" "Answer 1 has a hard flag"
+ss "$(brief '- Change `absent.md`.' '- A1: it runs. Check: `git grep -n load`')"$'\n\n## Answers\n\nAnswer 1: a.js:100.' --brief --answer "$TMP/earlier.txt"
+assert_contains "--brief --answer: before the first block still hard" "$out" "hard missing reference"
 
 echo "-- tracked dot-files (.gitignore) are files"
 # DF: commit D1 has hook.sh and a .gitignore whose line 2 is a comment naming hook.sh (a comment, so that the

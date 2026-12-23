@@ -1196,6 +1196,15 @@ assert_contains "A5: the sniff file keeps the planner's answers" "$(cat "$sfile"
 assert_contains "A5: the sniff file lists the Request sent" "$(cat "$sfile")" "- Request 1 to planner: export works | missing: a measurement"
 assert_contains "A5: the answer sniffed is the whole reply, title blank" "$(cat "$STUB/sniffs/2.args")" "Answer 1: export is defined at a.js:1."
 
+# The answer names a file outside the repo and the session says yes (request 16-6).
+{ pbrief '`b.js` stays.'; printf '\n## Answers\n\nAnswer 1: the timing is in notes/absent.log, from `absent_fn()`.\n'; } > "$STUB/result2"
+out="$(pv)"; pfile="$(saved_of "$out")"
+assert "A5 (16-6): the round ran" test "$(cat "$STUB/sniffs/n")" = 2
+assert_contains "A5 (16-6): a file outside the repo: exit 0" "$out" "exit=0"
+assert_not_contains "A5 (16-6): not unsupported" "$out" "unsupported after one round"
+assert_contains "A5 (16-6): no flag left" "$(cat "${pfile%.md}-sniff.md")" $'## Flags\n\nFlags: 0 hard, 0 soft'
+{ pbrief '`b.js` stays.'; printf '\n## Answers\n\nAnswer 1: export is defined at a.js:1.\n'; } > "$STUB/result2"
+
 printf 'Answered 1: no — it argues\nAnswered: 1\n' > "$STUB/answer_result"
 out="$(pv)"; n=$(( $(grep -n '^Answer 1:' "$STUB/result2" | cut -d: -f1) + 2 ))
 assert_contains "A6: the session says no: unanswered, with its reason" "$out" "hard unsupported after one round, unanswered (line $n): export works — the session found the evidence missing in Answer 1: it argues"

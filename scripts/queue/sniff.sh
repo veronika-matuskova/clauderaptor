@@ -12,13 +12,13 @@
 # files left behind.
 #
 # What it checks, each flag with a severity (hard or soft) and a category:
-# - missing reference (hard): a file reference that isn't in the commit's tree. That is a token with a slash
-#   and an extension (dir/x.sh), a slash and a first folder that is at the commit's top level (scripts/queue),
-#   or no slash and a common file extension (a.js, README.md; not Node.js and the like),
-#   or a dot-file tracked at the commit (.gitignore; .env or .venv, if not tracked, are not). A token without a slash
-#   matches a file of that name anywhere in the tree, one with a slash a path that ends with it (of path#anchor,
-#   the path; Markdown emphasis around a token is dropped). A file:line (a.js:120, a.js:10-20) past the file's
-#   last line. A backticked `name()`, or a test_<word> token, that
+# - missing reference (hard; in an --answer run's Answer blocks some are soft, see One answer round): a file
+#   reference that isn't in the commit's tree. That is a token with a slash and an extension (dir/x.sh), a slash
+#   and a first folder that is at the commit's top level (scripts/queue), or no slash and a common file extension
+#   (a.js, README.md; not Node.js and the like), or a dot-file tracked at the commit (.gitignore; .env or .venv, if
+#   not tracked, are not). A token without a slash matches a file of that name anywhere in the tree, one with a
+#   slash a path that ends with it (of path#anchor, the path; Markdown emphasis around a token is dropped). A
+#   file:line (a.js:120, a.js:10-20) past the file's last line. A backticked `name()`, or a test_<word> token, that
 #   git grep doesn't find at the commit.
 # - missing proof (hard): a criterion line (A<n>: ... proven by X, or A<n>: ... X) whose proof X isn't found at
 #   the commit: after "proven by", up to the end of its clause, every "quoted name", test_<word>, file:line (checked
@@ -69,9 +69,14 @@
 # author defaults as above, else to the one the requests name). Request <n> is cleared only if the answer has an
 # "Answer <n>:" block (up to the next one; also **Answer <n>**:, **Answer <n>:** or "1. Answer <n>:"), no line
 # of that block has a hard flag, and the session says "Answered <n>: yes" (its result ends with "Answered: <n>",
-# checked like "Claims: <n>"). Each one not cleared is a hard "unsupported after one round" flag naming its claim. It prints no Request lines: there is never a second
-# round. sniff.sh doesn't deliver requests or collect answers itself: review.sh --plan does, for the planner (its
-# brief's sniff is a --session run, and the planner's answer is checked with --answer).
+# checked like "Claims: <n>"). Each one not cleared is a hard "unsupported after one round" flag naming its claim;
+# one with a hard flag also gives the session's verdict. In a block (from the first "Answer <n>:" line on), a
+# missing reference is soft when the file isn't in the commit's tree, or git grep doesn't find the name() or
+# test_<word>, so it doesn't block: evidence may be outside the repo, and the session decides. A file:line past
+# the last line of a file in the tree stays hard. The session gets the flags with these severities. It prints no
+# Request lines: there is never a second round. sniff.sh doesn't deliver requests or collect answers itself:
+# review.sh --plan does, for the planner (its brief's sniff is a --session run, and the planner's answer is
+# checked with --answer).
 # References it leaves alone (never flagged): absolute paths, ~/ paths, $VAR or ${...} paths, ../ paths, URLs;
 # tokens with a placeholder or glob (<...>, ..., *); git ranges (main..HEAD); options (-x); ~~struck-out~~ text;
 # and every reference on a line whose prose (not its code spans or paths) says it is new or to be added ("new",
@@ -462,6 +467,16 @@ def claim_of(line):
     s = line.strip()
     return s if len(s) <= 120 else s[:117] + "..."
 
+# The first line of the first "Answer <n>:" block of an --answer run (past the end without one): every line from
+# it on is in a block.
+ANSWER_RE = re.compile(r"^[\s>*_`\-]*(?:\d+[.)][\s*_`]*)?Answer (\d+)[\s*_`]*:")
+answer_from = next((i for i, line in enumerate(lines, 1) if answer_path and ANSWER_RE.match(line)), len(lines) + 1)
+
+def missing(n, claim, why, absent=True):
+    """A missing reference. absent: the file isn't in the tree, or git grep doesn't find the name. In an Answer
+    block that is soft, as evidence may be outside the repo: the session's verdict decides."""
+    flag("soft" if absent and n >= answer_from else "hard", "missing reference", n, claim, why)
+
 # Run records from the queue's events file (one JSON object per line), by their commit's sha, each commit's in
 # the file's order. --findings reads none.
 records = {}
@@ -740,18 +755,18 @@ def brief_sniff():
             if m and file_like(m.group(1)):
                 why = fileline_problem(w)
                 if why:
-                    flag("hard", "missing reference", n, w, why)
+                    missing(n, w, why, longest_at(m.group(1)) is None)
                 continue
             if file_like(w) and not matches(w):
-                flag("hard", "missing reference", n, w, f"{w} isn't in the tree at {short}")
+                missing(n, w, f"{w} isn't in the tree at {short}")
         if not crit_line:
             for t in TEST_RE.findall(text):
                 if t not in known and not found(t):
-                    flag("hard", "missing reference", n, t, f"git grep doesn't find {t} at {short}")
+                    missing(n, t, f"git grep doesn't find {t} at {short}")
             for sp in spans:
                 fm = FUNC_RE.match(sp.strip())
                 if fm and "fn:" + fm.group(1) not in known and not found(fm.group(1)):
-                    flag("hard", "missing reference", n, sp.strip(), f"git grep doesn't find {fm.group(1)} at {short}")
+                    missing(n, sp.strip(), f"git grep doesn't find {fm.group(1)} at {short}")
         for loc, snip in quoted_pairs(check_text[i] if crit_line else text):
             lm = LOC_RE.match(loc)
             path, a, b = lm.group(1), int(lm.group(2)), int(lm.group(3) or lm.group(2))
@@ -939,17 +954,17 @@ for n, line in enumerate(lines if not (brief or findings) else [], 1):
             if m and file_like(m.group(1)):
                 why = fileline_problem(w)
                 if why:
-                    flag("hard", "missing reference", n, w, why)
+                    missing(n, w, why, longest_at(m.group(1)) is None)
                 continue
             if file_like(w) and not matches(w):
-                flag("hard", "missing reference", n, w, f"{w} isn't in the tree at {short}")
+                missing(n, w, f"{w} isn't in the tree at {short}")
         for t in TEST_RE.findall(line):
             if t not in proof_flagged and not found(t):
-                flag("hard", "missing reference", n, t, f"git grep doesn't find {t} at {short}")
+                missing(n, t, f"git grep doesn't find {t} at {short}")
         for s in spans:
             fm = FUNC_RE.match(s.strip())
             if fm and not found(fm.group(1)):
-                flag("hard", "missing reference", n, s.strip(), f"git grep doesn't find {fm.group(1)} at {short}")
+                missing(n, s.strip(), f"git grep doesn't find {fm.group(1)} at {short}")
 
     # runs that didn't happen
     if E2E_RE.search(line):
@@ -1066,7 +1081,6 @@ CLAIM_RE_S = re.compile(r"^[\s>*_`\-]*(?:\d+[.)][\s*_`]*)?Claim \(line (\d+)\):\
 TOO_GOOD_RE = re.compile(r"\|\s*too good to be true:\s*(.*?)\s*[*_`]*$", re.I)
 REQ_OUT_RE = re.compile(r"^[\s>*_`\-]*(?:\d+[.)][\s*_`]*)?Request(?: \d+)? to [\w-]+:[\s*_`]*(.*?)[\s*_`]*$")
 ANSWERED_RE = re.compile(r"^[\s>*_`\-]*(?:\d+[.)][\s*_`]*)?Answered (\d+):[*_`\s]*(yes|no)\b[\s—–-]*(.*?)\s*$", re.I)
-ANSWER_RE = re.compile(r"^[\s>*_`\-]*(?:\d+[.)][\s*_`]*)?Answer (\d+)[\s*_`]*:")
 # A "no" verdict, bare or with a reason after it ("no — just a rename", "no: n/a", "no, ..."), is no flag;
 # "no measurement" is one.
 NOT_TOO_GOOD_RE = re.compile(r"no\s*(?:$|[.:,;—–]|-\s)", re.I)
@@ -1167,8 +1181,9 @@ elif answer_path:
         bad = sorted(h for h in hard_lines if start <= h <= end)
         ok, why = said.get(n, (False, "the session didn't answer for it"))
         if bad:
+            verdict = why if n not in said else f"the session said {'yes' if ok else 'no'}" + (f": {why}" if why else "")
             flag("hard", "unsupported after one round", start, claim,
-                 f"Answer {n} has a hard flag (line {', line '.join(map(str, bad))})")
+                 f"Answer {n} has a hard flag (line {', line '.join(map(str, bad))}); {verdict}")
         elif not ok:
             flag("hard", "unsupported after one round", start, claim,
                  f"the session found the evidence missing in Answer {n}: {why or 'no reason given'}")

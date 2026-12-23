@@ -120,6 +120,12 @@ for i in 1 4; do
   assert_not_contains "finding $i out" "$(section "$F")" "file$i |"
   lacks "message $i out" "message$i"
 done
+# A branch's row, its review cost included: reviews at the ends of the period don't add to a branch with a job in it.
+review r5 feat/2 kind2 queue 10 2026-01-09T23:59:59.999Z
+review r6 feat/3 kind3 queue 10 2026-01-20T00:00:00.000Z
+run
+line "review cost at exactly since counts" "app | feat/2 | 1 | 0 | merged | - | 1.00"
+line "review cost 1 ms before until counts, not at until" "app | feat/3 | 1 | 0 | merged | - | 1.00"
 rec p1/s1.jsonl "$(date -u -d '1 minute ago' +%Y-%m-%dT%H:%M:%S.000Z)" "a minute ago"
 rm -rf "$OUTDIR"; dg --db "$DB" --projects "$PROJ" --since "$SINCE" --out "$OUTDIR"
 assert "no --until: up to now" has_line "$U" "- a minute ago"
@@ -139,12 +145,16 @@ job b1 feat/b "" ""
 job c1 feat/c 2026-01-14T00:00:00.000Z replaced replaced
 job d1 feat/d 2026-01-13T00:00:00.000Z failed $'two\nlines'
 job d2 feat/d 2026-01-14T00:00:00.000Z replaced replaced
-sql "insert into merged_lines values('a4','app',42)"
+# inserted later-first: the last outcome and the changed lines go by the jobs' times, not the rows' order
+job e2 feat/e 2026-01-14T00:00:00.000Z merged
+job e1 feat/e 2026-01-12T00:00:00.000Z failed early
+sql "insert into merged_lines values('a4','app',42); insert into merged_lines values('e2','app',20); insert into merged_lines values('e1','app',10)"
 review r1 feat/a code queue 1.25 2026-01-11T00:00:00.000Z
 review r2 feat/a tests agent 2.5 2026-01-12T00:00:00.000Z
 review r3 feat/a tests agent 9 2026-01-25T00:00:00.000Z
 run
 line "failed, escalated, replaced and merged" "app | feat/a | 3 | 2: tests failed (1); needs your decision (1) | merged | 42 | 3.75"
+line "rows out of time order" "app | feat/e | 2 | 1: early (1) | merged | 20 | 0.00"
 line "only a running job" "app | feat/b | 1 | 0 | unfinished | - | 0.00"
 line "only a replaced job" "app | feat/c | 0 | 0 | replaced | - | 0.00"
 line "replaced after failed; reason on one line" "app | feat/d | 1 | 1: two lines (1) | failed | - | 0.00"
@@ -256,6 +266,21 @@ assert "no forged heading" test "$(grep -c '^## Branches' "$D" "$U" | cut -d: -f
 line "first message of 160 whole" "$PROJ/p2/s2.jsonl | 2026-01-15T00:00:04Z | 2026-01-15T00:00:04Z | 1 | 0.0 | $b160"
 line "first message of 161 cut" "$PROJ/p3/s3.jsonl | 2026-01-15T00:00:05Z | 2026-01-15T00:00:05Z | 1 | 0.0 | $b160…"
 
+echo "-- main sessions: order, last message and size"
+rm -rf "$PROJ"
+rec p1/a.jsonl 2026-01-15T00:00:05Z "a second"
+rec p1/b.jsonl 2026-01-15T00:00:09Z "b later"
+rec p1/b.jsonl 2026-01-15T00:00:01Z "b earlier"
+printf '%250000s\n' "" >>"$PROJ/p1/b.jsonl"
+run
+assert "sessions and their messages by time" test "$(grep -E '^(- |## )' "$U")" = "## $PROJ/p1/b.jsonl (2026-01-15T00:00:01Z)
+- b earlier
+- b later
+## $PROJ/p1/a.jsonl (2026-01-15T00:00:05Z)
+- a second"
+assert "session rows: first, last, count and MB" test "$(section "$M" | tail -n +2)" = "$PROJ/p1/b.jsonl | 2026-01-15T00:00:01Z | 2026-01-15T00:00:09Z | 2 | 0.3 | b earlier
+$PROJ/p1/a.jsonl | 2026-01-15T00:00:05Z | 2026-01-15T00:00:05Z | 1 | 0.0 | a second"
+
 echo "-- a lost table or column (A10)"
 full() {
   mkdb
@@ -299,6 +324,11 @@ assert "not SQLite: unchanged" test "$(sha256sum "$DB")" = "$sum"
 DB="$TMP/other.db"; sql "create table meta(key text, value text); create table unrelated(a)"
 run; fails "no section readable" 1 "cannot read db $DB: no such table: jobs; no such table: reviews; no such table: usage_daily; no such table: findings"
 rm "$TMP/text.db" "$TMP/other.db"; DB="$keep"
+# Errors that aren't a lost table or column fail the run, also when other sections could be read.
+full; sql "update findings set path = cast(x'ff' as text)"
+run; fails "text that isn't UTF-8" 1 "cannot read db $DB: "
+full; sql "update usage_daily set msgs = 'many'"
+run; fails "a value of the wrong type" 1 "cannot read db $DB: "
 
 echo "-- a db being written, and never changed (A12)"
 full
@@ -334,6 +364,16 @@ assert "exit 0" test "$RC" -eq 0
 assert "good messages" test "$(grep '^- ' "$U")" = '- before the damage
 - after the damage'
 assert "skipped count" test "$(section "$L")" = "transcripts that could not be read, skipped: 1"
+
+rm -rf "$PROJ"
+rec p1/s.jsonl "$NOW_DATA" readable
+rec p2/s.jsonl "$NOW_DATA" locked-away
+chmod 000 "$PROJ/p2"; run; chmod 700 "$PROJ/p2"
+assert "unlistable project folder: exit 0" test "$RC" -eq 0
+assert "unlistable project folder: the others read" test "$(grep '^- ' "$U")" = "- readable"
+assert "unlistable project folder: counted" test "$(section "$L")" = "transcripts that could not be read, skipped: 1"
+rm -rf "$OUTDIR"; chmod 000 "$PROJ"; dg --db "$DB" --projects "$PROJ" --since "$SINCE" --until "$UNTIL" --out "$OUTDIR"; chmod 700 "$PROJ"
+fails "unlistable transcripts folder" 1 "cannot read transcripts folder $PROJ: Permission denied"
 
 echo "-- the transcripts folder (A14)"
 rm -rf "$PROJ" "$OUTDIR"

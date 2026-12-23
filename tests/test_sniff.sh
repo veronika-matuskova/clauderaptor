@@ -271,6 +271,8 @@ runs "$E" "$(e2e_ok "$SHA")" "$(e e2e_finished "$SHA" '"rc": 1')"
 assert_contains "A1 (4d): a later rc 1 alone: hard" "$out" "hard $NORUN $E — e2e_finished rc 1 at $SH"
 runs "$E" "$(e2e_bad "$SHA")" "$(e job_failed "$SHA" '"step": "e2e", "reason": "moved"')"
 assert_contains "A5 (4d): moved after a failure isn't a result: still hard" "$out" "hard $NORUN $E — job_failed e2e/full_failed at $SH"
+runs "$E" "$(e2e_ok "$SHA")" "$(e job_failed "$SHA" '"step": "checks", "reason": "x"')"
+assert_contains "A1 (4d): a job_failed from another step leaves an e2e pass alone: no flag" "$out" "$NONE"
 
 runs "$T" "$(checks "$SHA" pass)" "$(checks "$SHA" fail)"
 assert_contains "A2 (4d): checks pass, then fail: hard" "$out" "hard $NORUN $T — checks_finished result=fail at $SH"

@@ -1,10 +1,21 @@
 #!/usr/bin/env bash
-# insights.sh: one review of how the user works with AI, by hand, saved in the private repo's insights/ folder.
+# insights.sh: one review of how the user works with AI, by hand or weekly by a timer, saved in the private
+# repo's insights/ folder.
 #
 # Usage:
-#   scripts/insights.sh [<private dir>]   refresh the stats, build the digest (insights-digest.py), run one
+#   scripts/insights.sh [--scheduled] [<private dir>]
+#                                         refresh the stats, build the digest (insights-digest.py), run one
 #                                         read-only, offline claude -p session on it ($5 limit) and save its
 #                                         answer as <private dir>/insights/<date>.md (-2, -3, ... on the same day)
+#                                         --scheduled (the timer's runs): skipped when the newest saved
+#                                         review ends less than 3 days ago
+#   scripts/insights.sh --install [<private dir>]
+#                                         check what a run needs, then write and enable the user units
+#                                         clauderaptor-insights.service and .timer (Mondays 06:00, catches up
+#                                         after the machine was off) in
+#                                         ${XDG_CONFIG_HOME:-~/.config}/systemd/user/; safe to re-run
+#   scripts/insights.sh --uninstall       disable the timer, remove both unit files, the status file and the
+#                                         timer's stamp (${XDG_DATA_HOME:-~/.local/share}/systemd/timers/)
 #   scripts/insights.sh --print-settings  print the session's settings JSON (sandbox and denied reads)
 #   scripts/insights.sh -h | --help       this text
 #
@@ -15,8 +26,14 @@
 # insights_model and insights_effort in scripts/queue/review.conf ($REVIEW_CONFIG: another file). The session is
 # stopped after $INSIGHTS_TIMEOUT seconds (1800). It needs claude, bwrap and socat.
 # The period runs from the newest "to" in the headers of the saved reviews (none: 14 days before its end) to now.
-# A failure saves nothing and prints one "insights: <reason>" line on stderr.
-# Exit codes: 0 saved, 1 nothing saved, 2 bad arguments.
+# A failure saves nothing and prints one "insights: <reason>" line on stderr; run by the timer, it shows in:
+# journalctl --user -u clauderaptor-insights. A stop (Ctrl-C, kill) is such a failure; one that comes while the
+# review is being saved is ignored.
+# Status file: each review run replaces ${XDG_STATE_HOME:-~/.local/state}/clauderaptor/insights-status with one
+# line: "ok <time>" or "failed <time>: <reason>" (not a skipped run, or one refused because another is going).
+# claude/statusline.py shows a red "insights failed" (until a run succeeds) or "insights stale" (last good run
+# over 9 days ago) at the end of line 3, and a new Claude Code session shows a warning with the reason.
+# Exit codes: 0 saved, 1 nothing saved, 2 bad arguments. 0 also after --install, --uninstall and a skipped run.
 # More: README.md, "Insights run".
 set -uo pipefail
 
@@ -24,7 +41,24 @@ SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 HERE="$(dirname "$SELF")"
 ROOT="$(dirname "$HERE")"
 
-die() { echo "insights: $*" >&2; exit 1; }
+UNIT=clauderaptor-insights
+state="${XDG_STATE_HOME:-$HOME/.local/state}"
+STATUS_FILE="$state/clauderaptor/insights-status"
+# oneline <text>: without line breaks and trailing space (a command's output)
+oneline() { local s="${1//[$'\n\r']/ }"; echo "${s%"${s##*[![:space:]]}"}"; }
+# write_status <line>: replaces the status file; if it can't, says so and goes on
+write_status() {
+  { mkdir -p "$(dirname "$STATUS_FILE")" && printf '%s\n' "$1" > "$STATUS_FILE"; } 2>/dev/null ||
+    echo "insights: cannot write $STATUS_FILE" >&2
+}
+# die <reason>: a review run records it in the status file
+die() {
+  local reason="$*"
+  reason="${reason//[$'\n\r']/ }"   # one line
+  echo "insights: $reason" >&2
+  if [ "${mode:-}" = run ]; then write_status "failed $(date -Iseconds): $reason"; fi
+  exit 1
+}
 usage_die() { echo "insights: $*" >&2; exit 2; }
 # last_line <file>: its last line that isn't blank
 last_line() { LC_ALL=C grep -v '^[[:space:]]*$' "$1" | tail -1; }
@@ -36,20 +70,108 @@ SETTINGS='{"sandbox": {"enabled": true, "failIfUnavailable": true, "allowUnsandb
   "permissions": {"deny": ["Read(~/.ssh/**)", "Read(~/.claude/.credentials.json)", "Read(~/**/.env)",
   "Read(~/**/.env.*)"]}}'
 
-dir="$ROOT/private"; have_dir=0; print=0
+mode=run dir="$ROOT/private" have_dir=0 scheduled=0
 for arg in "$@"; do
   case "$arg" in
     -h|--help) sed -n '2,/^set -uo/p' "$SELF" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
-    --print-settings) print=1 ;;
+    --scheduled) scheduled=1 ;;
+    --print-settings|--install|--uninstall)
+      [ "$mode" = run ] || [ "$mode" = "${arg#--}" ] || usage_die "unknown argument: $arg"
+      mode="${arg#--}" ;;
     -*) usage_die "unknown argument: $arg" ;;
     *) [ "$have_dir" = 0 ] || usage_die "unknown argument: $arg"
        dir="$arg"; have_dir=1 ;;
   esac
 done
-if [ "$print" = 1 ]; then
-  [ "$have_dir" = 0 ] || usage_die "unknown argument: $dir"
-  printf '%s\n' "$SETTINGS"; exit 0
-fi
+[ "$mode" = run ] || [ "$scheduled" = 0 ] || usage_die "unknown argument: --scheduled"
+case "$mode" in
+  print-settings|uninstall) [ "$have_dir" = 0 ] || usage_die "unknown argument: $dir" ;;
+esac
+if [ "$mode" = print-settings ]; then printf '%s\n' "$SETTINGS"; exit 0; fi
+
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+SERVICE="$UNIT_DIR/$UNIT.service"
+TIMER="$UNIT_DIR/$UNIT.timer"
+# Where systemd notes a Persistent timer's last run: left behind, a later --install could start a run at once
+STAMP="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/timers/stamp-$UNIT.timer"
+
+# unit_arg <s> [prog]: s as one quoted ExecStart argument (systemd quoting: \ and " escaped, % as %%, $ as $$;
+# not $ in the program path, where systemd expands nothing and "$$" would be part of the name)
+unit_arg() {
+  local a="$1"
+  a="${a//\\/\\\\}"; a="${a//\"/\\\"}"; a="${a//%/%%}"
+  [ "${2:-}" = prog ] || a="${a//\$/\$\$}"
+  printf '"%s"' "$a"
+}
+
+# unit_env <name> <value>: one quoted Environment= assignment (\ and " escaped, % as %%; $ means nothing there)
+unit_env() {
+  local a="$2"
+  a="${a//\\/\\\\}"; a="${a//\"/\\\"}"; a="${a//%/%%}"
+  printf '"%s=%s"' "$1" "$a"
+}
+
+sysctl_user() {
+  local out
+  out="$(systemctl --user "$@" 2>&1)" || die "systemctl --user $* failed: $(oneline "$out")"
+}
+
+# do_install: after section 1's checks, which set priv and local_conf
+do_install() {
+  local tool found path="" conf_path
+  for tool in claude bwrap socat; do
+    found="$(realpath -s "$(dirname "$(command -v "$tool")")")"
+    case ":$path" in
+      *":$found:"*) ;;
+      *) path="$path$found:" ;;
+    esac
+  done
+  conf_path="$(realpath -s "$local_conf")"
+  mkdir -p "$UNIT_DIR" 2>/dev/null || die "cannot create $UNIT_DIR"
+  { cat > "$SERVICE" <<UNITEOF
+[Unit]
+Description=Weekly review of how you work with AI
+
+[Service]
+Type=oneshot
+Environment=$(unit_env PATH "${path}/usr/local/bin:/usr/bin:/bin")
+Environment=$(unit_env INSIGHTS_CONFIG "$conf_path")
+ExecStart=$(unit_arg "$SELF" prog) $(unit_arg --scheduled) $(unit_arg "$priv")
+TimeoutStartSec=2h
+UNITEOF
+  } 2>/dev/null || die "cannot write $SERVICE"
+  { cat > "$TIMER" <<UNITEOF
+[Unit]
+Description=Weekly review of how you work with AI
+
+[Timer]
+OnCalendar=Mon *-*-* 06:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNITEOF
+  } 2>/dev/null || die "cannot write $TIMER"
+  sysctl_user daemon-reload
+  sysctl_user enable --now "$UNIT.timer"
+  echo "wrote: $SERVICE"
+  echo "wrote: $TIMER"
+  echo "A failed review shows in: journalctl --user -u $UNIT"
+}
+
+do_uninstall() {
+  if [ -e "$STATUS_FILE" ]; then rm -f "$STATUS_FILE" && echo "removed: $STATUS_FILE"; fi
+  if [ ! -e "$SERVICE" ] && [ ! -e "$TIMER" ]; then rm -f "$STAMP"; echo "not installed"; return; fi
+  # disable --now on a unit file that is gone fails in systemd
+  if [ -e "$TIMER" ]; then sysctl_user disable --now "$UNIT.timer"; fi
+  rm -f "$STAMP"
+  local f
+  for f in "$SERVICE" "$TIMER"; do
+    if [ -e "$f" ]; then rm -f "$f" && echo "removed: $f"; fi
+  done
+  sysctl_user daemon-reload
+}
+if [ "$mode" = uninstall ]; then do_uninstall; exit 0; fi
 
 # --- 1. the tools, the settings, the prompt, the model and the private folder ---
 command -v bwrap >/dev/null || die "bwrap not found: the session's sandbox needs it (sudo apt install bubblewrap)"
@@ -101,13 +223,15 @@ fi
 reviews="$priv/insights"
 if [ -e "$reviews" ] && [ ! -d "$reviews" ]; then die "$reviews is not a folder"; fi
 
+if [ "$mode" = install ]; then do_install; exit 0; fi
+
 # --- 2. the lock ---
-state="${XDG_STATE_HOME:-$HOME/.local/state}"
 lock="$state/clauderaptor/insights.lock"
 if ! mkdir -p "$(dirname "$lock")" 2>/dev/null || ! { exec 9>"$lock"; } 2>/dev/null; then
   die "can't open the lock $lock"
 fi
-flock -n 9 || die "another run is going (lock $lock)"
+# not die: the run that is going writes the status
+flock -n 9 || { echo "insights: another run is going (lock $lock)" >&2; exit 1; }
 
 # --- 3. the period: its end is taken before the refresh ---
 FORMAT=+%Y-%m-%dT%H:%M:%SZ
@@ -131,6 +255,15 @@ for f in "$reviews"/*.md; do
   fi
   if [[ "$t" > "$from" ]]; then from="$t"; from_file="$f"; fi
 done
+# A catch-up run right after a run by hand would cover next to nothing
+if [ "$scheduled" = 1 ] && [ -n "$from" ] && [[ "$from" < "$until" ]] &&
+   [ $((now - $(date -u -d "$from" +%s))) -lt $((3 * 86400)) ]; then
+  echo "insights: skipped: the newest review ends $from, less than 3 days ago"
+  exit 0
+fi
+# A stop from here on is a failed run (not before the skip: a skipped run leaves the status). Bash runs the
+# trap once the command in the foreground has ended.
+trap 'die "stopped; nothing saved"' INT TERM HUP
 if [ -z "$from" ]; then
   from="$(date -u -d "@$((now - 14 * 86400))" "$FORMAT")"
 elif [[ ! "$from" < "$until" ]]; then
@@ -192,14 +325,16 @@ timeout -k 30 "$limit" "$HERE/capped.sh" claude -p "$prompt" --output-format jso
   </dev/null >"$own/out" 2>"$own/err" 9>&- &
 session=$!
 wait "$session"; rc=$?; session=""
-trap - INT TERM HUP
+# Ignored while the review is saved, also by the commands that save it (they inherit that): a stop can't then
+# leave a saved review with no status, or with one that says nothing was saved.
+trap '' INT TERM HUP
 cd / || die "can't leave $scratch/session"
 if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
   die "the session took longer than ${limit}s (INSIGHTS_TIMEOUT) and was stopped; nothing saved"
 fi
 
 # Checks the answer and saves it, never over another file; prints the saved path.
-python3 -I - "$own/out" "$own/err" "$rc" "$reviews" "$today" "$from" "$until" <<'PY'
+python3 -I - "$own/out" "$own/err" "$rc" "$reviews" "$today" "$from" "$until" 2>"$own/save" <<'PY'
 import json
 import os
 import sys
@@ -286,3 +421,10 @@ finally:
         os.unlink(temp)
 print(path)
 PY
+rc=$?
+cat "$own/save" >&2
+if [ "$rc" -eq 0 ]; then write_status "ok $(date -Iseconds)"; exit 0; fi
+reason="$(LC_ALL=C sed -n 's/^insights: //p' "$own/save" | tail -1)"
+[ -n "$reason" ] || die "saving the review failed (exit $rc): $(last_line "$own/save")"
+write_status "failed $(date -Iseconds): $reason"
+exit 1

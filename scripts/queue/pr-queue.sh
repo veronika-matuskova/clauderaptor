@@ -6,11 +6,22 @@
 #   pr-queue.sh run [<checkout>]                                     work through the queues until they are empty
 #   pr-queue.sh status                                               show the queues and their last results
 #   pr-queue.sh drop <checkout> <branch> "<reason>"                  dismiss a failed branch whose task was dropped
+#   pr-queue.sh wait <checkout> <branch>                             wait for the result of the branch's latest job
 #   pr-queue.sh lock <command...>                                    run a command holding the e2e lock
 #
 # `drop` appends "<time> DROPPED <branch>: <reason>" to the results.log of the checkout's repo and prints the line; it
 # changes nothing else. The reason's line breaks become spaces. It refuses a folder that isn't a git checkout, a repo
 # with no queue, an empty reason, a branch with a queued or running job, and a branch whose last result isn't FAILED.
+#
+# `wait` follows the latest job of the branch in the checkout's repo until it has a result, and prints that line of
+# results.log. It only reads, and starts no runner. It exits 0 for MERGED only, 2 for FAILED, 1 for wrong arguments
+# or settings, and 3 for anything else: a READY or DROPPED line, or one of these lines, when no result will come:
+#   - "<branch> has no job in the queue of <repo>";
+#   - "<branch> is queued, but no runner has worked on the queue of <repo> for <n> s", after
+#     $PR_QUEUE_WAIT_NO_RUNNER seconds (default 120) without a runner;
+#   - "the job of <branch> died without a result";
+#   - "<branch> is still <queued|running> after <n> s", after $PR_QUEUE_WAIT_MAX seconds (default 6600).
+# Each says what to do. It looks every PR_QUEUE_POLL seconds (default 5). Both limits are whole seconds.
 #
 # For each job, `run` does, in order:
 #   1. merge origin/main into the branch (a conflict fails the job and is aborted);
@@ -898,6 +909,16 @@ awake_stop() {
   AWAKE_PID=""
 }
 
+# runner_alive: whether any process has the lock file of the current repo's runner open. It looks in /proc and never
+# takes the lock, not even for a moment: a runner that starts just then would find it held and give up.
+runner_alive() {
+  local fd
+  for fd in /proc/[0-9]*/fd/*; do
+    if [ "$fd" -ef "$RQ/run.lock" ]; then return 0; fi
+  done
+  return 1
+}
+
 # run_repo: works through the queue of the current repo until it is empty.
 run_repo() {
   exec 9>"$RQ/run.lock"
@@ -909,6 +930,7 @@ run_repo() {
     echo "pr-queue: $REPO: $(field branch "$job") was left unfinished by an earlier runner; moved to failed/"
     EV_REPO="$REPO" EV_BRANCH="$(field branch "$job")" EV_JOB_ID="$(basename "${job%.job}")" \
       EV_SHA="$(git -C "$(field worktree "$job")" rev-parse HEAD 2>/dev/null)" emit job_failed step=start reason=abandoned
+    echo abandoned=1 >> "$job"   # for wait: there is no result line for this job
     mv "${job%.job}".* "$RQ/failed/"
   done
   while job="$(find "$QUEUE" -name '*.job' | sort | head -1)"; [ -n "$job" ]; do
@@ -926,6 +948,7 @@ run_repo() {
       echo "pr-queue: $REPO: $name did not finish; moved to failed/"
       EV_REPO="$REPO" EV_BRANCH="$(field branch "$RUNNING/$name.job")" EV_JOB_ID="$name" \
         EV_SHA="$(git -C "$(field worktree "$RUNNING/$name.job")" rev-parse HEAD 2>/dev/null)" emit job_failed step=unknown reason=abandoned
+      echo abandoned=1 >> "$RUNNING/$name.job"
       mv "$RUNNING/$name".* "$RQ/failed/"
     fi
   done
@@ -957,6 +980,84 @@ drop() {
   echo "$line"
 }
 
+# look <branch>: what there is to say about the branch's latest job. Sets JOB_FILE (empty without a job) and SEEN:
+# none, queued, running, died, or "result <its line of results.log>".
+look() {
+  local d job line
+  JOB_FILE=""
+  # The folders in the order jobs move, so that one that moves meanwhile isn't missed. By file name first: reading
+  # every finished job is slow. The latest has the highest name, which starts with the time it was queued.
+  for d in queue running "done" failed; do
+    for job in "$RQ/$d"/*-"${1//\//-}".job; do
+      [[ "${job##*/}" < "${JOB_FILE##*/}" ]] && continue
+      if [ -f "$job" ] && [ "$(field branch "$job" 2>/dev/null)" = "$1" ]; then JOB_FILE="$job"; fi
+    done
+  done
+  case "$JOB_FILE" in
+    "") SEEN=none ;;
+    "$RQ"/queue/*) SEEN=queued ;;
+    "$RQ"/running/*) if runner_alive; then SEEN=running; else SEEN=died; fi ;;
+    *)
+      # A repo runs one job at a time and writes its line before it moves the job, so the branch's last line is
+      # this job's. An abandoned job has none, and the last line is an earlier job's.
+      line=""
+      if ! grep -qx 'abandoned=1' "$JOB_FILE" 2>/dev/null; then
+        line="$(WANT="$1:" awk '$4 == ENVIRON["WANT"] { last = $0 } END { print last }' "$RQ/results.log" 2>/dev/null)"
+      fi
+      if [ -n "$line" ]; then SEEN="result $line"; else SEEN=died; fi ;;
+  esac
+}
+
+# wait_for <checkout> <branch>: `wait`, see the header. (Not named wait: that is bash's own.)
+wait_for() {
+  [ $# -eq 2 ] || usage
+  local branch="$2" poll="${PR_QUEUE_POLL:-5}" idle="${PR_QUEUE_WAIT_NO_RUNNER:-120}" max="${PR_QUEUE_WAIT_MAX:-6600}"
+  [[ "$poll" =~ ^[0-9]*\.?[0-9]+$ && "$poll" =~ [1-9] ]] || die "PR_QUEUE_POLL must be a number of seconds above 0, not '$poll'"
+  [[ "$idle" =~ ^[0-9]+$ ]] || die "PR_QUEUE_WAIT_NO_RUNNER must be a whole number of seconds, not '$idle'"
+  [[ "$max" =~ ^[0-9]+$ ]] || die "PR_QUEUE_WAIT_MAX must be a whole number of seconds, not '$max'"
+  # Once, at the start: the merge removes the worktree. Nothing is created (no use_repo).
+  if [ ! -d "$1" ] || ! repo_dir "$1"; then die "$1 is not a git checkout"; fi
+  RQ="$REPO_DIR"; REPO="${RQ##*/}"
+  # Times in microseconds. start: of this wait; seen: the last look that saw a runner, or start.
+  local again start seen now sure="" word
+  again="$(awk -v p="$poll" 'BEGIN { print (p < 1 ? p : 1) }')"
+  start="${EPOCHREALTIME//[.,]/}"; seen="$start"
+  while :; do
+    look "$branch"
+    now="${EPOCHREALTIME//[.,]/}"
+    case "$SEEN" in
+      queued|running)
+        sure=""
+        if [ "$SEEN" = running ] || runner_alive; then
+          seen="$now"
+        elif [ $((now - seen)) -ge $((10#$idle * 1000000)) ]; then
+          echo "pr-queue: $branch is queued, but no runner has worked on the queue of $REPO for $(((now - seen) / 1000000)) s; start pr-queue.sh run, then run wait again"
+          return 3
+        fi
+        if [ $((now - start)) -ge $((10#$max * 1000000)) ]; then
+          echo "pr-queue: $branch is still $SEEN after $(((now - start) / 1000000)) s; run wait again"
+          return 3
+        fi
+        sleep "$poll" ;;
+      *)
+        # An end only if a second look finds the same: add removes the old queued job before it writes the new
+        # one, and a runner that finishes lets go of the lock.
+        [ "$JOB_FILE $SEEN" != "$sure" ] || break
+        sure="$JOB_FILE $SEEN"
+        sleep "$again" ;;
+    esac
+  done
+  case "$SEEN" in
+    none) echo "pr-queue: $branch has no job in the queue of $REPO; check the name, or queue it with pr-queue.sh add" ;;
+    died) echo "pr-queue: the job of $branch died without a result; check $RQ/logs/$branch.log, queue the branch again with pr-queue.sh add, start pr-queue.sh run, then run wait again" ;;
+    *)
+      printf '%s\n' "${SEEN#result }"
+      read -r _ _ _ word _ <<<"$SEEN"
+      case "$word" in MERGED) return 0 ;; FAILED) return 2 ;; esac ;;
+  esac
+  return 3
+}
+
 status() {
   local d job any=""
   migrate
@@ -976,6 +1077,7 @@ case "${1:-}" in
   run) shift; run "$@" ;;
   status) shift; status "$@" ;;
   drop) shift; drop "$@" ;;
+  wait) shift; wait_for "$@" ;;
   lock) shift; [ $# -ge 1 ] || usage; exec flock "$STATE/e2e.lock" "$@" ;;
   *) usage ;;
 esac

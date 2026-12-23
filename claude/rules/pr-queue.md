@@ -48,6 +48,15 @@
       proof, and a "Not proven:" line).
 - An agent ends after `pr-queue.sh add`, and its report is its last message. It doesn't wait for or poll the queue:
   no `until grep` loops, no `pr-queue.sh status` loops, no Monitor.
+- To the main session: after a branch is queued, whoever queued it, run
+  `~/code/clauderaptor/scripts/queue/pr-queue.sh wait <checkout> <branch>`, once per queued branch, with the Bash tool's
+  `run_in_background: true` and `timeout: 7200000` (2 hours; the 10-minute default would stop it). Run it also when
+  another session's runner is working on the queue. It is the only watcher: write no loops of your own. Agents still
+  never wait for the queue. When it ends, go by its exit code:
+  - 0: merged.
+  - 2: failed. Handle the line it printed as above.
+  - 3: after a `pr-queue:` message, do what it says and start `wait` again. A READY or DROPPED line is the result.
+  - 1: wrong arguments or settings; fix them and start it again.
 - When you start a developing or fixing agent, set the Agent tool's `model`. If the brief's `Queue:` line includes
   `--review high` or above (`xhigh`), set `opus`, for that branch's fixing agents too. If it doesn't, set `sonnet`.
   A small fix with no brief goes by the flags it will be queued with. Planners, sniffs and the queue's reviews keep

@@ -225,6 +225,11 @@ clear_q; job queue 1-fix-x fix/x
 PR_QUEUE_WAIT_MAX=600 PR_QUEUE_POLL='' clocked
 ends "default PR_QUEUE_WAIT_NO_RUNNER" 3 "$(m_norunner fix/x 120)"
 assert "default PR_QUEUE_POLL is 5" test "$(slept)" = "24x5 "
+# 08 is no octal number: PR_QUEUE_WAIT_MAX is read as decimal.
+hold "$RQ/run.lock"
+PR_QUEUE_WAIT_MAX=08 PR_QUEUE_POLL=8 clocked
+ends "PR_QUEUE_WAIT_MAX is decimal" 3 "$(m_still fix/x queued 8)"
+release
 unset PR_QUEUE_WAIT_MAX
 hold "$RQ/run.lock"
 PR_QUEUE_POLL=600 clocked

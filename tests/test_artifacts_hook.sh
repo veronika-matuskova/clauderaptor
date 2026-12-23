@@ -112,6 +112,7 @@ seed; send "$ART"edit_version '{}' "$A" '{"slug": "id-1", "version": "2-b"}'; ch
 for id in id-1 "$L/AbC1" AbC1; do
   seed; send "$DOC"update "{\"container\": {\"kind\": \"project\", \"id\": \"$id\"}}" "$A" '{"verdict": "allow", "rev": 2}'
   check "A5 by container.id $id" "$MOVED"
+  check "A5 by container.id $id: kind kept" 'e("id-1")["kind"] == "Page"'
 done
 seed; send "$ART"edit_version "{\"slug\": \"$L/AbC1\"}" "$A" '{"version": "2-b"}'; check "A5 by the input's slug" "$MOVED"
 seed; send "$DOC"update '{"ref": {"object": "project", "id": "id-1"}}' "$A" '{"verdict": "allow"}'; check "A5 by a project ref" "$MOVED"
@@ -204,6 +205,8 @@ done <<'EOF'
 2 {"cursor": "c"}
 2 {"paged": true}
 EOF
+seed; send "$ART"list_artifacts '{"limit": 2}' "$A" "$(list "$(item id-2 T2 AbC2)" "{\"slug\": \"id-3\", \"title\": \"T3\", \"url\": \"$L/AbC3\", \"rel\": \"shared\"}")"
+check "A8 not complete: someone else's item counts towards the limit" 'e("id-1") == json.load(open("'"$TMP/snap"'"))["artifacts"][0] and n == 2'
 seed; send "$ART"list_artifacts '{}' "$A" '{"artifacts": [{"title": "no id", "rel": "mine"}]}'; same "A8 an item without an id: nothing is marked"
 send "$ART"list_artifacts '{}' "$A" '{"error": "x"}'; same "A8 an answer that is no list"
 

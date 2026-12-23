@@ -14,7 +14,8 @@
 #                                         clauderaptor-insights.service and .timer (Mondays 06:00, catches up
 #                                         after the machine was off) in
 #                                         ${XDG_CONFIG_HOME:-~/.config}/systemd/user/; safe to re-run
-#   scripts/insights.sh --uninstall       disable the timer, remove both unit files and the status file
+#   scripts/insights.sh --uninstall       disable the timer, remove both unit files, the status file and the
+#                                         timer's stamp (${XDG_DATA_HOME:-~/.local/share}/systemd/timers/)
 #   scripts/insights.sh --print-settings  print the session's settings JSON (sandbox and denied reads)
 #   scripts/insights.sh -h | --help       this text
 #
@@ -26,7 +27,8 @@
 # stopped after $INSIGHTS_TIMEOUT seconds (1800). It needs claude, bwrap and socat.
 # The period runs from the newest "to" in the headers of the saved reviews (none: 14 days before its end) to now.
 # A failure saves nothing and prints one "insights: <reason>" line on stderr; run by the timer, it shows in:
-# journalctl --user -u clauderaptor-insights.
+# journalctl --user -u clauderaptor-insights. A stop (Ctrl-C, kill) is such a failure; one that comes while the
+# review is being saved is ignored.
 # Status file: each review run replaces ${XDG_STATE_HOME:-~/.local/state}/clauderaptor/insights-status with one
 # line: "ok <time>" or "failed <time>: <reason>" (not a skipped run, or one refused because another is going).
 # claude/statusline.py shows a red "insights failed" (until a run succeeds) or "insights stale" (last good run
@@ -90,6 +92,8 @@ if [ "$mode" = print-settings ]; then printf '%s\n' "$SETTINGS"; exit 0; fi
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 SERVICE="$UNIT_DIR/$UNIT.service"
 TIMER="$UNIT_DIR/$UNIT.timer"
+# Where systemd notes a Persistent timer's last run: left behind, a later --install could start a run at once
+STAMP="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/timers/stamp-$UNIT.timer"
 
 # unit_arg <s> [prog]: s as one quoted ExecStart argument (systemd quoting: \ and " escaped, % as %%, $ as $$;
 # not $ in the program path, where systemd expands nothing and "$$" would be part of the name)
@@ -157,9 +161,10 @@ UNITEOF
 
 do_uninstall() {
   if [ -e "$STATUS_FILE" ]; then rm -f "$STATUS_FILE" && echo "removed: $STATUS_FILE"; fi
-  if [ ! -e "$SERVICE" ] && [ ! -e "$TIMER" ]; then echo "not installed"; return; fi
+  if [ ! -e "$SERVICE" ] && [ ! -e "$TIMER" ]; then rm -f "$STAMP"; echo "not installed"; return; fi
   # disable --now on a unit file that is gone fails in systemd
   if [ -e "$TIMER" ]; then sysctl_user disable --now "$UNIT.timer"; fi
+  rm -f "$STAMP"
   local f
   for f in "$SERVICE" "$TIMER"; do
     if [ -e "$f" ]; then rm -f "$f" && echo "removed: $f"; fi
@@ -256,6 +261,9 @@ if [ "$scheduled" = 1 ] && [ -n "$from" ] && [[ "$from" < "$until" ]] &&
   echo "insights: skipped: the newest review ends $from, less than 3 days ago"
   exit 0
 fi
+# A stop from here on is a failed run (not before the skip: a skipped run leaves the status). Bash runs the
+# trap once the command in the foreground has ended.
+trap 'die "stopped; nothing saved"' INT TERM HUP
 if [ -z "$from" ]; then
   from="$(date -u -d "@$((now - 14 * 86400))" "$FORMAT")"
 elif [[ ! "$from" < "$until" ]]; then
@@ -317,7 +325,9 @@ timeout -k 30 "$limit" "$HERE/capped.sh" claude -p "$prompt" --output-format jso
   </dev/null >"$own/out" 2>"$own/err" 9>&- &
 session=$!
 wait "$session"; rc=$?; session=""
-trap - INT TERM HUP
+# Ignored while the review is saved, also by the commands that save it (they inherit that): a stop can't then
+# leave a saved review with no status, or with one that says nothing was saved.
+trap '' INT TERM HUP
 cd / || die "can't leave $scratch/session"
 if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
   die "the session took longer than ${limit}s (INSIGHTS_TIMEOUT) and was stopped; nothing saved"

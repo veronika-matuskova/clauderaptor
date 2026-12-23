@@ -209,7 +209,9 @@ A failed run saves nothing and prints one `insights: <reason>` line, so the next
   still going;
 - `the stats refresh failed` or `the digest failed`, with the command's last error line;
 - the session: the $5 limit, a usage limit or another error `claude` reports, a sandbox that can't start, output that
-  isn't JSON, an empty answer, the time limit, or a stop (Ctrl-C, `kill`);
+  isn't JSON, an empty answer or the time limit;
+- a stop (Ctrl-C, `kill`) during the refresh, the digest or the session (one that comes while the review is being
+  saved is ignored);
 - an answer without one of its five sections, or with an empty one: the message names the section and the session id,
   whose transcript still holds the answer.
 
@@ -217,7 +219,7 @@ Exit codes: 0 saved, 1 nothing saved, 2 bad arguments. 0 also after `--install`,
 
 ### Weekly timer
     scripts/insights.sh --install [<private dir>]   # write and enable the timer; safe to re-run
-    scripts/insights.sh --uninstall                 # disable it, remove both unit files and the status file
+    scripts/insights.sh --uninstall                 # disable it, remove both unit files, the status file and the timer's stamp
 
 `--install` first makes the checks a run makes before it starts (the three tools, the settings file, the prompt, the
 model and the private folder) and writes nothing when one fails. It runs no review. It writes

@@ -7,7 +7,7 @@
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/lib.sh"
 
-export HOME="$TMP/home" XDG_STATE_HOME="$TMP/state" XDG_CONFIG_HOME="$TMP/config" TMPDIR="$TMP/tmpdir"
+export HOME="$TMP/home" XDG_STATE_HOME="$TMP/state" XDG_CONFIG_HOME="$TMP/config" XDG_DATA_HOME="$TMP/data" TMPDIR="$TMP/tmpdir"
 unset CLAUDE_CONFIG_DIR PR_QUEUE_DIR REVIEW_CONFIG INSIGHTS_CONFIG INSIGHTS_TIMEOUT
 export STUB="$TMP/stub"
 mkdir -p "$HOME/.claude/projects/p1" "$TMPDIR" "$STUB" "$TMP/bin" "$XDG_CONFIG_HOME/clauderaptor"
@@ -81,6 +81,18 @@ stub date <<'EOF'
 #!/usr/bin/env bash
 if [ -n "${FAKE_NOW:-}" ] && [ "$*" = +%s ]; then echo "$FAKE_NOW"; else exec "$REAL_DATE" "$@"; fi
 EOF
+# $STUB/py-hold holds "digest" (before the digest runs) or "save" (after the save step has run)
+REAL_PYTHON="$(command -v python3)"
+export REAL_PYTHON
+stub python3 <<'EOF'
+#!/usr/bin/env bash
+held() { : >"$STUB/holding"; while [ ! -e "$STUB/release" ]; do sleep 0.05; done; }
+case "$(cat "$STUB/py-hold" 2>/dev/null)|$*" in
+  "digest|"*insights-digest.py*) held ;;
+  "save|-I - "*) "$REAL_PYTHON" "$@"; rc=$?; held; exit "$rc" ;;
+esac
+exec "$REAL_PYTHON" "$@"
+EOF
 export PATH="$BIN:$PATH"
 
 # The stats app's stand-in: logs its arguments, adds a job to the db, can fail
@@ -94,6 +106,10 @@ if os.path.exists(stub + "/ingest-slow"):
     with open(stub + "/ingest-at", "w") as f:
         f.write(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     time.sleep(1.1)
+if os.path.exists(stub + "/ingest-hold"):
+    open(stub + "/holding", "w").close()
+    while not os.path.exists(stub + "/release"):
+        time.sleep(0.05)
 if os.path.exists(stub + "/ingest-fails"):
     print("Traceback (made up)")
     sys.exit("ingest: the made-up source is gone\n")
@@ -512,6 +528,47 @@ assert "the script waits for the session to end" test -e "$STUB/stopped"
 assert "slow stop: the message" test "$ERR" = "insights: stopped, and so was the claude -p session; nothing saved"
 status_failed "slow stop"
 
+echo "-- stopped outside the session (A11)"
+# held_run: a run in a process group of its own (as a unit's is), until a stub holds it
+held_run() {
+  set -m   # a background job would ignore INT
+  "$SCRIPT" "$PRIV" >"$TMP/out" 2>"$TMP/err" & pid=$!
+  set +m
+  assert "$1: held" await "$STUB/holding"
+}
+# ended: RC, OUT and ERR of the held run
+ended() { wait "$pid"; RC=$?; OUT="$(cat "$TMP/out")"; ERR="$(cat "$TMP/err")"; }
+for at in refresh digest; do
+  for sig in INT TERM HUP; do
+    reset; echo "ok 2020-01-01T00:00:00+00:00" >"$SF"
+    if [ "$at" = refresh ]; then : >"$STUB/ingest-hold"; else echo digest >"$STUB/py-hold"; fi
+    BEFORE="$(snapshot)"; held_run "$at, $sig"
+    kill -"$sig" -- "-$pid"; : >"$STUB/release"; ended
+    assert "$at, $sig: exit 1" test "$RC" -eq 1
+    # the shell and the held command may add lines of their own about the signal
+    ERR="$(grep '^insights: ' "$TMP/err")"
+    assert "$at, $sig: message" test "$ERR" = "insights: stopped; nothing saved"
+    status_failed "$at, $sig"
+    assert "$at, $sig: no session" test ! -e "$STUB/args"
+    assert "$at, $sig: nothing saved" test "$(snapshot)" = "$BEFORE"
+    assert "$at, $sig: temp folder removed" test -z "$(ls -A "$TMPDIR")"
+  done
+done
+reset; : >"$STUB/ingest-hold"; held_run "the script alone"
+kill -TERM "$pid"; : >"$STUB/release"; ended
+failed_text="insights: stopped; nothing saved"
+assert "the script alone: exit 1" test "$RC" -eq 1
+assert "the script alone: message" test "$ERR" = "$failed_text"
+status_failed "the script alone"
+for sig in INT TERM HUP; do
+  reset; echo save >"$STUB/py-hold"; held_run "saving, $sig"
+  kill -"$sig" -- "-$pid"; sleep 0.2; : >"$STUB/release"; ended
+  assert "saving, $sig: exit 0" test "$RC" -eq 0
+  assert "saving, $sig: no stderr" test -z "$ERR"
+  assert "saving, $sig: saved" test -f "$OUT"
+  status_ok "saving, $sig"
+done
+
 echo "-- the prompt (A19)"
 reset; old 2026-01-01.md "$(iso $((NOW - 7200)))"; printf 'no header\n' >"$PRIV/insights/notes.md"; FAKE_NOW=$NOW review
 mapfile -d '' args <"$STUB/args"; PROMPT="${args[1]}"; session="$(cat "$STUB/cwd")"
@@ -805,6 +862,11 @@ for call in "daemon-reload|daemon-reload" "enable|enable --now clauderaptor-insi
   assert "${call%|*} fails: no status" test ! -e "$SF"
 done
 
+reset; rm -rf "$UD"; rmdir "$PRIV/insights"; : >"$PRIV/insights"; run --install "$PRIV"
+one_error "install, insights is a file" "$PRIV/insights is not a folder"
+no_stub "install, insights is a file"
+assert "install, insights is a file: no units, no systemctl, no status" test ! -e "$UD" -a ! -s "$SC_LOG" -a ! -e "$SF"
+
 echo "-- --uninstall"
 # installed: a fresh install with a status file
 installed() {
@@ -843,6 +905,34 @@ assert "disable fails: message" test "$ERR" = \
   "insights: systemctl --user disable --now clauderaptor-insights.timer failed: Failed to connect to bus Is the user manager running?"
 assert "disable fails: units kept, no status written" test -e "$TIMERF" -a ! -e "$SF"
 rm -rf "$UD"
+
+# The timer's stamp: systemd's note of its last run
+STAMPS="$XDG_DATA_HOME/systemd/timers"
+stamped() {
+  mkdir -p "$1"; : >"$1/stamp-clauderaptor-insights.timer"; : >"$1/stamp-clauderaptor-tasks-sync.timer"
+}
+# stamp_gone <name> <folder>: ours only
+stamp_gone() {
+  assert "$1: stamp removed" test ! -e "$2/stamp-clauderaptor-insights.timer"
+  assert "$1: another timer's stamp stays" test -e "$2/stamp-clauderaptor-tasks-sync.timer"
+}
+installed; stamped "$STAMPS"; run --uninstall
+stamp_gone "stamp" "$STAMPS"
+assert "stamp: not in the output" test "$OUT" = "removed: $SF
+removed: $SERVICE
+removed: $TIMERF"
+stamped "$STAMPS"; run --uninstall
+stamp_gone "stamp, no units" "$STAMPS"
+assert "stamp, no units: output" test "$OUT" = "not installed"
+installed; stamped "$STAMPS"; echo disable >"$STUB/sc-fail"; run --uninstall
+assert "stamp, disable fails: kept" test -e "$STAMPS/stamp-clauderaptor-insights.timer"
+for how in unset empty; do
+  installed; stamped "$HOME/.local/share/systemd/timers"
+  if [ "$how" = empty ]; then XDG_DATA_HOME='' run --uninstall; else
+    env -u XDG_DATA_HOME "$SCRIPT" --uninstall >/dev/null 2>&1; fi
+  stamp_gone "XDG_DATA_HOME $how" "$HOME/.local/share/systemd/timers"
+done
+rm -rf "$UD" "$HOME/.local"
 
 echo "-- arguments of the modes"
 for bad in "--install --uninstall|--uninstall" "--uninstall --install|--install" \

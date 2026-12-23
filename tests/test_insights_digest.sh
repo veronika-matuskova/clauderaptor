@@ -162,6 +162,9 @@ job h1 feat/h "2026-01-15 00:00:00" merged  # a time without a zone is UTC
 for i in 1 2; do job "k$i" feat/k "2026-01-1${i}T00:00:00.000Z" failed "tests failed"; done
 job k3 feat/k 2026-01-13T00:00:00.000Z failed other
 job n1 feat/n 2026-01-14T00:00:00.000Z merged
+job m1 feat/m 2026-01-12T00:00:00.000Z merged
+job m2 feat/m 2026-01-13T00:00:00.000Z merged
+sql "insert into merged_lines values('m1','app',7); insert into merged_lines values('m2','app',null)"
 review r5 feat/n code queue null 2026-01-12T00:00:00.000Z
 sql "insert into merged_lines values('a4','app',42); insert into merged_lines values('e2','app',20); insert into merged_lines values('e1','app',10)"
 review r1 feat/a code queue 1.25 2026-01-11T00:00:00.000Z
@@ -175,6 +178,7 @@ line "failed, escalated, replaced and merged" "app | feat/a | 3 | 2: tests faile
 line "rows out of time order" "app | feat/e | 2 | 1: early (1) | merged | 20 | 0.00"
 line "the same reason twice" "app | feat/k | 3 | 3: tests failed (2); other (1) | failed | - | 0.00"
 line "no review has a cost" "app | feat/n | 1 | 0 | merged | - | -"
+line "the latest job's lines are null: the earlier number" "app | feat/m | 2 | 0 | merged | 7 | 0.00"
 line "failed without a reason" "app | feat/g | 1 | 1: no reason (1) | failed | - | 0.00"
 line "job time without a zone" "app | feat/h | 1 | 0 | merged | - | 0.00"
 line "only a running job" "app | feat/b | 1 | 0 | unfinished | - | 0.00"
@@ -471,15 +475,19 @@ rec p1/s.jsonl 2026-01-15T00:00:01Z "before the damage"
   echo '{"type": "user", "timestamp": 5}'; } >>"$PROJ/p1/s.jsonl"
 python3 -I -B -c 'print("{\"type\": \"user\", \"x\": " + "[" * 100000 + "]" * 100000 + "}")' >>"$PROJ/p1/s.jsonl"  # too deep to parse
 rec p1/s.jsonl 2026-01-15T00:00:03Z "after the damage"
+echo '{"type": "attachment", "timestamp": "2026-01-15T00:00:03Z", "attachment": "queued_command"}' >>"$PROJ/p1/s.jsonl"
+rec p1/s.jsonl 2026-01-15T00:00:03Z x '{"message": {"content": ["a bare string", {"type": "text", "text": "in a mixed list"}]}}'
 printf '{"type": "user", "timestamp": "2026-01-15T00:00:04Z", "message": {"content": "half' >>"$PROJ/p1/s.jsonl"
 printf '\xc3' >>"$PROJ/p1/s.jsonl"  # cut inside a multibyte character
 mkdir "$PROJ/p1/folder.jsonl"
+ln -s "$PROJ/gone" "$PROJ/p1/gone.jsonl"  # as when a transcript is deleted after it was listed
 echo x >"$PROJ/stray-file"  # not a project folder: not counted
 run
 assert "exit 0" test "$RC" -eq 0
 assert "good messages" test "$(grep '^- ' "$U")" = '- before the damage
-- after the damage'
-assert "skipped count" test "$(section "$L")" = "transcripts that could not be read, skipped: 1"
+- after the damage
+- in a mixed list'
+assert "skipped count" test "$(section "$L")" = "transcripts that could not be read, skipped: 2"
 
 rm -rf "$PROJ"
 rec p1/s.jsonl "$NOW_DATA" x '{"message": {"content": "lone \ud800 half"}}'

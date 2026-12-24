@@ -11,3 +11,16 @@ jobs:
       # shellcheck is preinstalled on the runner; fail if it ever isn't, instead of skipping the lint
       - run: command -v shellcheck
       - run: tests/run.sh
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: scripts/setup/install-gitleaks.sh
+        env:
+          GITLEAKS_BIN_DIR: ${{ runner.temp }}/gitleaks
+      - run: '"$RUNNER_TEMP/gitleaks/gitleaks" git --redact --log-opts="$BASE..$HEAD"'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}

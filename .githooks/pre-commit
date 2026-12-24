@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Runs the test suite before every commit (enabled by scripts/setup/install.sh via core.hooksPath).
+# Also scans the staged changes with gitleaks (pinned by scripts/setup/install-gitleaks.sh; looked up on PATH, then
+# in ~/.local/bin) and refuses the commit when it finds a secret or gitleaks is missing.
 # Skip once with: git commit --no-verify
 cd "$(git rev-parse --show-toplevel)" || exit 1
 # Stats data (db, events, report) lives in the state dir, never in the repo: refuse it even when force-added.
@@ -15,6 +17,17 @@ if [ "${#bad[@]}" -gt 0 ]; then
   echo "pre-commit: refusing to commit stats data (it stays in ~/.local/state, never in the repo):"
   printf '  %s\n' "${bad[@]}"
   echo "pre-commit: unstage them (git rm --cached <file>), commit aborted"
+  exit 1
+fi
+gl="$(command -v gitleaks || true)"
+[ -n "$gl" ] || { [ -x "$HOME/.local/bin/gitleaks" ] && gl="$HOME/.local/bin/gitleaks"; }
+if [ -z "$gl" ]; then
+  echo "pre-commit: gitleaks not found: run scripts/setup/install.sh (it installs the pinned version)"
+  echo "commit aborted"; exit 1
+fi
+if ! gl_out="$("$gl" git --pre-commit --staged --redact 2>&1)"; then
+  echo "$gl_out"
+  echo "pre-commit: gitleaks found secrets in the staged changes (redacted above); remove them, or allow a false alarm in .gitleaks.toml; commit aborted"
   exit 1
 fi
 log="$(mktemp)"; trap 'rm -f "$log"' EXIT

@@ -29,7 +29,19 @@ if [ -n "${SC_FAIL:-}" ] || [ "${SC_FAIL_ON:-}" = "$2" ]; then echo "Failed to c
 exit 0
 EOF2
 chmod +x "$BIN/systemctl"
+# gitleaks stub (the secret scan): logs its folder and the staged files, prints $GL_OUT and exits $GL_RC
+export GL_LOG="$TMP/gitleaks.log"; : > "$GL_LOG"
+cat > "$BIN/gitleaks" <<'EOF2'
+#!/usr/bin/env bash
+echo "pwd=$(pwd -P) staged=$(git diff --cached --name-only | tr '\n' ' ')" >> "$GL_LOG"
+[ -z "${GL_OUT:-}" ] || printf '%s\n' "$GL_OUT" >&2   # like gitleaks, which reports on stderr
+exit "${GL_RC:-0}"
+EOF2
+chmod +x "$BIN/gitleaks"
+OLDPATH="$PATH"
 export PATH="$BIN:$PATH"
+# hook_into <root>: the secret scan hook next to a copy of the script in <root>/scripts
+hook_into() { mkdir -p "$1/.githooks/private"; cp "$ROOT/.githooks/private/pre-commit" "$1/.githooks/private/"; }
 
 # run <script> [args]: sets OUT, ERR, RC
 run() {
@@ -170,7 +182,7 @@ assert_contains "A5 missing: message" "$ERR" "tasks-sync: no folder $TMP/nonexis
 # --- A6, A6b: the repo the script is in, its worktree and its clones are refused
 R="$TMP/R6"; mkdir -p "$R/scripts"; git init -q -b main "$R"
 git init -q --bare -b main "$TMP/rem/O6.git"; git -C "$R" remote add origin "$TMP/rem/O6.git"
-cp "$S" "$R/scripts/tasks-sync.sh"; git -C "$R" add -A; git -C "$R" commit -q -m script; git -C "$R" push -q -u origin main 2>/dev/null
+cp "$S" "$R/scripts/tasks-sync.sh"; hook_into "$R"; git -C "$R" add -A; git -C "$R" commit -q -m script; git -C "$R" push -q -u origin main 2>/dev/null
 git -C "$R" worktree add -q "$TMP/W6" -b wt
 rcount="$(count "$R")"; rstat="$(git -C "$R" status --porcelain)"
 echo more > "$R/untracked.txt"; rstat="$(git -C "$R" status --porcelain)"
@@ -236,7 +248,7 @@ assert "A8 commit: remote unchanged" test "$(git -C "$TMP/rem/a8b.git" rev-parse
 
 # --- A9: no <dir>: private/ next to the script's checkout (a copy in a folder that is not a git repo), with the
 # tasks and kb links into it
-D="$TMP/R9"; mkdir -p "$D/scripts"; cp "$S" "$D/scripts/tasks-sync.sh"
+D="$TMP/R9"; mkdir -p "$D/scripts"; cp "$S" "$D/scripts/tasks-sync.sh"; hook_into "$D"
 U="$D/scripts/tasks-sync.sh"
 mk a9; mv "$TMP/t/a9" "$D/private"; mkdir -p "$D/private/tasks" "$D/private/kb"
 ln -s private/tasks "$D/tasks"; ln -s private/kb "$D/kb"
@@ -476,6 +488,121 @@ SC_FAIL_ON=daemon-reload run "$U" --uninstall
 assert "A15 last daemon-reload fails: exit 1" test "$RC" = 1
 assert_contains "A15 last daemon-reload fails: message" "$ERR" "tasks-sync: systemctl --user daemon-reload failed: Failed to connect to bus"
 assert "A15 last daemon-reload fails: files were removed" test ! -e "$UD/clauderaptor-tasks-sync.timer"
+
+# --- secret scan (46d). Its A-numbers are 46d's: named "scan A<n>"
+LEAK="secret scan: pre-commit: leaks found in the staged changes (redacted); remove them, or allow a false alarm in .gitleaks.toml at the top of this repo; commit aborted"
+NOTFOUND="secret scan: pre-commit: gitleaks not found: run clauderaptor's scripts/setup/install.sh (it installs the pinned version); commit aborted"
+rhead() { git -C "$TMP/rem/$1.git" rev-parse main; }
+
+# scan A10: a clean sync scans in the repo's folder, with the changes staged
+mk s10; echo c > "$TMP/t/s10/new.txt"; echo d > "$TMP/t/s10/a.txt"; : > "$GL_LOG"
+run "$S" "$TMP/t/s10"
+assert "scan A10 exit 0" test "$RC" = 0
+assert "scan A10 folder and staged files" test "$(cat "$GL_LOG")" = "pwd=$(cd "$TMP/t/s10" && pwd -P) staged=a.txt new.txt "
+assert "scan A10 pushed" test "$(rhead s10)" = "$(git -C "$TMP/t/s10" rev-parse HEAD)"
+status_ok "scan A10"
+
+# scan A6, A12: a leak stops the sync before the commit, with no hook set in the repo
+mk s6; printf 'one\nmade-up-secret\n' > "$TMP/t/s6/a.txt"
+before="$(count "$TMP/t/s6")"; remote_before="$(rhead s6)"
+assert "scan A6 no hooksPath set" test -z "$(git -C "$TMP/t/s6" config core.hooksPath)"
+GL_RC=1 GL_OUT="WRN leaks found: 1" run "$S" "$TMP/t/s6"
+assert "scan A6 exit 1" test "$RC" = 1
+assert "scan A6 stderr" test "$ERR" = "tasks-sync: $LEAK"
+assert "scan A6 no commit" test "$(count "$TMP/t/s6")" = "$before"
+assert "scan A6 remote unchanged" test "$(rhead s6)" = "$remote_before"
+assert "scan A6 stays staged" test "$(git -C "$TMP/t/s6" diff --cached --name-only)" = a.txt
+status_failed "scan A6"
+assert_contains "scan A6 status text" "$(cat "$SF")" ": $LEAK"
+printf 'one\nfixed\n' > "$TMP/t/s6/a.txt"
+run "$S" "$TMP/t/s6"
+assert "scan A12 exit 0" test "$RC" = 0
+assert "scan A12 one new commit" test "$(count "$TMP/t/s6")" = "$((before + 1))"
+assert "scan A12 commit without the secret" test "$(git -C "$TMP/t/s6" show HEAD:a.txt)" = "$(printf 'one\nfixed')"
+assert "scan A12 secret in no commit" test -z "$(git -C "$TMP/t/s6" log -p --all | grep made-up-secret)"
+assert "scan A12 pushed" test "$(rhead s6)" = "$(git -C "$TMP/t/s6" rev-parse HEAD)"
+status_ok "scan A12"
+
+# scan A7: gitleaks' banner, colour codes and the secret it prints stay out of every output
+mk s7; echo c > "$TMP/t/s7/new.txt"
+banner="$(printf '    o\n    |\\  gitleaks-banner\n\033[90m9:00AM\033[0m FAKE-SECRET-1234\n\033[33mWRN\033[0m leaks found: 1')"
+GL_RC=1 GL_OUT="$banner" run "$S" "$TMP/t/s7"
+assert "scan A7 exit 1" test "$RC" = 1
+assert "scan A7 one stderr line" test "$(wc -l < "$TMP/err")" = 1
+assert "scan A7 it is the reason" test "$ERR" = "tasks-sync: $LEAK"
+# shellcheck disable=SC2016  # $1 and $2 are for the inner bash
+for f in "$SF" "$TMP/out" "$TMP/err"; do
+  for text in gitleaks-banner FAKE-SECRET-1234 $'\033' 9:00AM; do
+    assert "scan A7 ${f##*/} has no ${text@Q}" bash -c '! grep -qF -e "$1" "$2"' _ "$text" "$f"
+  done
+done
+# a failed scan that is not a leak
+GL_RC=2 GL_OUT="$banner" run "$S" "$TMP/t/s7"
+assert "scan failed: stderr" test "$ERR" = "tasks-sync: secret scan: pre-commit: gitleaks failed (exit 2) without finishing the scan; commit aborted"
+status_failed "scan failed"
+
+# scan A8: gitleaks neither on PATH nor in HOME; then only in HOME, as for the timer
+NOGL="$TMP/nogl"; mkdir -p "$NOGL"
+for c in bash env git grep sed date wc tr dirname readlink head cut mkdir cat; do
+  ln -sf "$(PATH="$OLDPATH" command -v $c)" "$NOGL/$c"
+done
+mk s8; echo c > "$TMP/t/s8/new.txt"; before="$(count "$TMP/t/s8")"; remote_before="$(rhead s8)"
+assert "scan A8 no home copy" test ! -e "$HOME/.local/bin/gitleaks"
+PATH="$NOGL" run "$S" "$TMP/t/s8"
+assert "scan A8 exit 1" test "$RC" = 1
+assert "scan A8 stderr" test "$ERR" = "tasks-sync: $NOTFOUND"
+assert "scan A8 no commit" test "$(count "$TMP/t/s8")" = "$before"
+assert "scan A8 remote unchanged" test "$(rhead s8)" = "$remote_before"
+status_failed "scan A8"
+mkdir -p "$HOME/.local/bin"; cp "$BIN/gitleaks" "$HOME/.local/bin/gitleaks"; : > "$GL_LOG"
+PATH="$NOGL" run "$S" "$TMP/t/s8"
+assert "scan A8 home copy: exit 0" test "$RC" = 0
+assert "scan A8 home copy: it ran" test "$(wc -l < "$GL_LOG")" = 1
+assert "scan A8 home copy: committed" test "$(count "$TMP/t/s8")" = "$((before + 1))"
+assert "scan A8 home copy: pushed" test "$(rhead s8)" = "$(git -C "$TMP/t/s8" rev-parse HEAD)"
+status_ok "scan A8 home copy"
+rm -r "$HOME/.local"
+
+# scan A9: no hook file next to the script
+N="$TMP/R46"; mkdir -p "$N/scripts"; cp "$S" "$N/scripts/tasks-sync.sh"
+mk s9; echo c > "$TMP/t/s9/new.txt"; before="$(count "$TMP/t/s9")"
+run "$N/scripts/tasks-sync.sh" "$TMP/t/s9"
+want="secret scan: no $N/.githooks/private/pre-commit; nothing committed"
+assert "scan A9 exit 1" test "$RC" = 1
+assert "scan A9 stderr" test "$ERR" = "tasks-sync: $want"
+assert "scan A9 no commit" test "$(count "$TMP/t/s9")" = "$before"
+status_failed "scan A9"
+assert_contains "scan A9 status text" "$(cat "$SF")" ": $want"
+
+# scan A11: nothing staged: no scan, and a waiting commit still goes out
+mk s11; echo c > "$TMP/t/s11/new.txt"; git -C "$TMP/t/s11" add -A; git -C "$TMP/t/s11" commit -q -m waiting
+PATH="$NOGL" run "$S" "$TMP/t/s11"
+assert "scan A11 exit 0" test "$RC" = 0
+assert_contains "scan A11 nothing to commit" "$OUT" "tasks-sync: nothing to commit"
+assert "scan A11 pushed" test "$(rhead s11)" = "$(git -C "$TMP/t/s11" rev-parse HEAD)"
+status_ok "scan A11"
+
+# scan A17: --help and the README name the scan
+run "$S" --help
+assert_contains "scan A17 help: the scan" "$OUT" "Secret scan: before the commit, .githooks/private/pre-commit"
+assert_contains "scan A17 help: its failure" "$OUT" "tasks-sync: secret scan: <reason>"
+# shellcheck disable=SC2016  # literal text on purpose
+section="$(sed -n '/^### Back up tasks\/ and kb\/ to a private repo/,/^## Task store/p' "$ROOT/README.md")"
+# shellcheck disable=SC2016  # literal text on purpose
+for pat in 'every commit in `private/` is scanned' "re-run it after you make \`private/\` or move the checkout" \
+           "hooks in the private repo's \`.git/hooks\` no longer run" '- `secret scan: ...`'; do
+  assert_contains "scan A17 README section has: $pat" "$section" "$pat"
+done
+# shellcheck disable=SC2016  # literal text on purpose
+# an allowlist-only .gitleaks.toml turns the default rules off: both places that advise it say so
+for pat in '**Secret scan:**' '- `secret scan: ...`'; do
+  assert_contains "scan A17 README $pat says useDefault" "$(grep -F -e "$pat" <<<"$section")" 'useDefault = true'
+done
+assert "scan A17 README example extends the default rules" \
+  test "$(grep -A1 -xE ' +\[extend\]' <<<"$section" | tail -n1 | tr -d ' ')" = 'useDefault=true'
+# shellcheck disable=SC2016  # literal text on purpose
+assert "scan A17 README install bullet" grep -qE '^- `install` .*secret scan of the private repo' "$ROOT/README.md"
+assert "scan A17 setup.sh install line" grep -qE "^#   install .*the private repo's secret scan" "$ROOT/scripts/setup/setup.sh"
 
 # --- A17: the README documents it
 for pat in '### Back up tasks/ and kb/ to a private repo' 'tasks-sync.sh --install' 'tasks-sync.sh --uninstall' 'gh repo create' \

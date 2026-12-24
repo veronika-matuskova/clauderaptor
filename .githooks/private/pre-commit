@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Scans the staged changes of the private repo (private/: tasks/ and kb/) with gitleaks before every commit, and
+# refuses the commit on a secret, a missing gitleaks or a failed scan. scripts/setup/install.sh points that repo's
+# core.hooksPath at this folder, and scripts/tasks-sync.sh also runs this file before its own commit.
+# The last line of a refusal is the whole reason (tasks-sync.sh shows only that line).
+cd "$(git rev-parse --show-toplevel)" || exit 1
+gl="$(command -v gitleaks || true)"
+[ -n "$gl" ] || { [ -x "$HOME/.local/bin/gitleaks" ] && gl="$HOME/.local/bin/gitleaks"; }
+if [ -z "$gl" ]; then
+  echo "pre-commit: gitleaks not found: run clauderaptor's scripts/setup/install.sh (it installs the pinned version); commit aborted"
+  exit 1
+fi
+out="$("$gl" git --pre-commit --staged --redact 2>&1)"; rc=$?
+[ "$rc" -ne 0 ] || exit 0
+echo "$out"
+# gitleaks exits 1 for a leak and also for e.g. a broken .gitleaks.toml: only a leak prints "leaks found: <n>"
+if [ "$rc" -eq 1 ] && grep -q 'leaks found: [0-9]' <<<"$out"; then
+  echo "pre-commit: leaks found in the staged changes (redacted); remove them, or allow a false alarm in .gitleaks.toml at the top of this repo; commit aborted"
+else
+  echo "pre-commit: gitleaks failed (exit $rc) without finishing the scan; commit aborted"
+fi
+exit 1

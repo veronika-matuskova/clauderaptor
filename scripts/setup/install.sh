@@ -111,5 +111,21 @@ if [ -d "$REPO/.githooks" ] && git -C "$REPO" rev-parse --git-dir >/dev/null 2>&
   echo "enabled pre-commit tests (core.hooksPath=.githooks)"
 fi
 
+# The private repo (private/, holding tasks/ and kb/) gets a secret scan before every commit. Only when private/ is
+# the top of its own repo: for a plain folder, git -C would change this checkout's config. Before the gitleaks
+# install, so a failed install leaves a hook that refuses commits.
+PRIVATE="$REPO/private"
+top="$(git -C "$PRIVATE" rev-parse --show-toplevel 2>/dev/null)" || top=""
+if [ -n "$top" ] && [ "$(readlink -f "$top")" = "$(readlink -f "$PRIVATE")" ]; then
+  hooks="$REPO/.githooks/private"
+  old="$(git -C "$PRIVATE" config --local core.hooksPath)" || old=""
+  git -C "$PRIVATE" config --local core.hooksPath "$hooks"
+  was=""
+  [ -z "$old" ] || [ "$old" = "$hooks" ] || was=" (it was $old)"
+  echo "enabled the secret scan in $PRIVATE (core.hooksPath=$hooks)$was"
+else
+  echo "skipped the private repo's secret scan: $PRIVATE is not its own git repo"
+fi
+
 # The pre-commit hook scans with gitleaks: install the pinned version (checksum checked)
 bash "$(dirname "$0")/install-gitleaks.sh"

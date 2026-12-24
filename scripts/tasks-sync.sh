@@ -3,7 +3,8 @@
 #
 # Usage:
 #   scripts/tasks-sync.sh [<dir>]             sync <dir>: git add -A, commit "sync: <YYYY-MM-DD>" if
-#                                             anything is staged, push if HEAD is ahead of its upstream
+#                                             anything is staged (after a secret scan), push if HEAD is ahead
+#                                             of its upstream
 #   scripts/tasks-sync.sh --install [<dir>]   write and enable the user units clauderaptor-tasks-sync.service
 #                                             and .timer (daily, catches up after the machine was off) in
 #                                             ${XDG_CONFIG_HOME:-~/.config}/systemd/user/; safe to re-run
@@ -14,6 +15,9 @@
 # in it (tasks and kb at the top are links into it). It must be the top of its own git repo, with an upstream on
 # the current branch. It is refused (nothing committed) when it is not its own repo, a checkout or worktree of the
 # repo this script is in, or a clone of it (same remote URL).
+# Secret scan: before the commit, .githooks/private/pre-commit (from this script's checkout) scans the staged changes
+# with gitleaks. A leak, a missing gitleaks, a failed scan or a missing hook file stops the run with nothing
+# committed or pushed: "tasks-sync: secret scan: <reason>". The changes stay staged.
 # Output: "tasks-sync: committed <n> file(s) as sync: <date>" or "nothing to commit", then
 # "pushed <k> commit(s) to <upstream>" or "nothing to push". A failure prints one "tasks-sync: <reason>" line
 # on stderr; run by the timer, it shows in: journalctl --user -u clauderaptor-tasks-sync.
@@ -102,12 +106,22 @@ check_dir() {
   }
 }
 
+# scan_staged: runs the private repo's secret scan on what is staged, also when that repo has no hook set (git then
+# commits unscanned). The status file and journal get only the hook's last line, not gitleaks' output.
+scan_staged() {
+  local hook out
+  hook="$(dirname "$SELF_DIR")/.githooks/private/pre-commit"
+  [ -f "$hook" ] || die "secret scan: no $hook; nothing committed"
+  out="$(cd "$DIR" && bash "$hook" 2>&1)" || die "secret scan: ${out##*$'\n'}"
+}
+
 do_sync() {
   check_dir
   local out n ahead remote merge branch="$BRANCH" upstream="$UPSTREAM"
   out="$(git -C "$DIR" add -A 2>&1)" || die "add failed: $(oneline "$out")"
   n="$(git -C "$DIR" diff --cached --name-only | wc -l)"
   if [ "$n" -gt 0 ]; then
+    scan_staged
     out="$(git -C "$DIR" commit -q -m "sync: $(date +%F)" 2>&1)" || die "commit failed: $(oneline "$out")"
     echo "tasks-sync: committed $n file(s) as sync: $(date +%F)"
   else

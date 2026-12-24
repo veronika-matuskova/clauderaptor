@@ -107,6 +107,47 @@ assert "gitleaks install fails: install.sh exits non-zero" test "$rc" -ne 0
 assert "gitleaks install fails: links stay" test -L "$DEST/CLAUDE.md"
 assert "gitleaks install fails: settings.json stays" test -f "$DEST/settings.json"
 
+# The private repo's secret scan (46d): on only when private/ is its own repo
+PRIV="$SRC/private"; HOOKS="$SRC/.githooks/private"
+hp() { git -C "$1" config --local core.hooksPath; }
+SKIP="skipped the private repo's secret scan: $PRIV is not its own git repo"
+out="$(run)"; rc=$?
+assert "no private/: exit 0" test "$rc" = 0
+assert_contains "no private/: skipped line" "$out" "$SKIP"
+assert "no private/: checkout hook unchanged" test "$(hp "$SRC")" = .githooks
+mkdir -p "$PRIV"
+out="$(run)"; rc=$?
+assert "plain private/: exit 0" test "$rc" = 0
+assert_contains "plain private/: skipped line" "$out" "$SKIP"
+assert "plain private/: checkout hook unchanged" test "$(hp "$SRC")" = .githooks
+git init -q "$PRIV"
+GL_RC=1 run >/dev/null; rc=$?
+assert "failed gitleaks install: exit not 0" test "$rc" -ne 0
+assert "failed gitleaks install: private hook on" test "$(hp "$PRIV")" = "$HOOKS"
+git -C "$PRIV" config --unset core.hooksPath
+out="$(run)"; rc=$?
+assert "private repo: exit 0" test "$rc" = 0
+assert "private repo: hooksPath" test "$(hp "$PRIV")" = "$HOOKS"
+assert "private repo: enabled line" grep -qxF "enabled the secret scan in $PRIV (core.hooksPath=$HOOKS)" <<<"$out"
+assert "private repo: checkout hook unchanged" test "$(hp "$SRC")" = .githooks
+out="$(run)"
+assert "re-run: same value" test "$(hp "$PRIV")" = "$HOOKS"
+assert "re-run: line without it was" grep -qxF "enabled the secret scan in $PRIV (core.hooksPath=$HOOKS)" <<<"$out"
+git -C "$PRIV" config core.hooksPath /old/hooks
+out="$(run)"
+assert "other value: replaced" test "$(hp "$PRIV")" = "$HOOKS"
+assert "other value: names the old one" grep -qxF "enabled the secret scan in $PRIV (core.hooksPath=$HOOKS) (it was /old/hooks)" <<<"$out"
+# a checkout reached through a symlink: still the private repo's own top
+ln -s "$SRC" "$TMP/linked"
+git -C "$PRIV" config --unset core.hooksPath
+out="$(CLAUDE_CONFIG_DIR="$DEST" bash "$TMP/linked/scripts/setup/install.sh" 2>&1)"; rc=$?
+assert "symlinked checkout: exit 0" test "$rc" = 0
+assert "symlinked checkout: enabled line" grep -qxF "enabled the secret scan in $TMP/linked/private (core.hooksPath=$TMP/linked/.githooks/private)" <<<"$out"
+assert "symlinked checkout: hooksPath" test "$(hp "$PRIV")" = "$TMP/linked/.githooks/private"
+run >/dev/null   # back to the direct paths, for the tests below
+rm "$TMP/linked"
+rm -rf "$PRIV"
+
 # Themes saved in /theme land in claude/themes through the link: ignored, except the repo's own
 G="$TMP/ignore"; mkdir -p "$G/claude/themes"; git -C "$G" init -q; cp "$ROOT/.gitignore" "$G/"
 touch "$G/claude/themes/mine.json" "$G/claude/themes/iris-neon-dark.json" "$G/claude/themes/iris-neon-light.json"

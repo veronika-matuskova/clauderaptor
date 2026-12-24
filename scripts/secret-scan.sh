@@ -42,6 +42,9 @@ scan() {
 }
 didnt_run() { echo "secret scan: the scan didn't run: $1"; exit 2; }
 
+# gitleaks and the git it starts look only at the current folder: scan from the top
+{ top="$(git rev-parse --show-toplevel 2>/dev/null)" && cd "$top"; } || didnt_run "no git work tree here"
+
 if [ "$1" = staged ]; then
   scan git --pre-commit --staged --redact
 else

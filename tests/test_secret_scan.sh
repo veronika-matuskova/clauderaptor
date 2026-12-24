@@ -158,6 +158,20 @@ done
 GL_CFG="$TMP/cfg.seen" git -C "$R" -c made.up=kept commit -q -m x >/dev/null 2>&1
 assert "A6 git -c: other settings survive" test "$(cat "$TMP/cfg.seen")" = kept
 
+# --- staged from a subfolder scans the whole repo, not just that folder
+new subfolder
+mkdir "$R/sub"; echo "$M" > "$R/top"; git -C "$R" add top
+OUT="$(cd "$R/sub" && "$S" staged 2>&1)"; RC=$?
+assert "staged from a subfolder: exit 1" test "$RC" = 1
+assert "staged from a subfolder: last line" test "$(last)" = "$LEAKS"
+
+# no work tree to go to the top of
+mkdir "$TMP/norepo"; : > "$GL_LOG"
+OUT="$(cd "$TMP/norepo" && GIT_CEILING_DIRECTORIES="$TMP" "$S" staged 2>&1)"; RC=$?
+assert "no work tree: exit 2" test "$RC" = 2
+assert "no work tree: line" test "$(last)" = "$NOTRUN no git work tree here"
+assert "no work tree: gitleaks not called" test ! -s "$GL_LOG"
+
 # --- A10: ordinary commits
 new plain
 commit_file f clean one

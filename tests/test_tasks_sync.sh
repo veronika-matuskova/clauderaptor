@@ -594,6 +594,13 @@ for pat in 'every commit in `private/` is scanned' "re-run it after you make \`p
   assert_contains "scan A17 README section has: $pat" "$section" "$pat"
 done
 # shellcheck disable=SC2016  # literal text on purpose
+# an allowlist-only .gitleaks.toml turns the default rules off: both places that advise it say so
+for pat in '**Secret scan:**' '- `secret scan: ...`'; do
+  assert_contains "scan A17 README $pat says useDefault" "$(grep -F -e "$pat" <<<"$section")" 'useDefault = true'
+done
+assert "scan A17 README example extends the default rules" \
+  test "$(grep -A1 -xE ' +\[extend\]' <<<"$section" | tail -n1 | tr -d ' ')" = 'useDefault=true'
+# shellcheck disable=SC2016  # literal text on purpose
 assert "scan A17 README install bullet" grep -qE '^- `install` .*secret scan of the private repo' "$ROOT/README.md"
 assert "scan A17 setup.sh install line" grep -qE "^#   install .*the private repo's secret scan" "$ROOT/scripts/setup/setup.sh"
 

@@ -493,13 +493,16 @@ status_ok "empty last answer"
 reset; answer "" "$(mk_earlier "just a note")"
 fail_case "empty last answer, no report" "the session gave an empty answer (session sess-1); nothing saved"
 FULL="$(good_answer)"
-reset; answer $'\n\n'"$FULL"$'\n\n'; FAKE_NOW=$NOW review; PLAIN="$(cat "$OUT")"
+reset; answer $'\n\n'"$FULL"$'\n\n'; FAKE_NOW=$NOW review
+assert "without earlier_results: exit 0" test "$RC" -eq 0
+cp "$OUT" "$TMP/plain-saved"
 for extra in '{"earlier_results": []}' '{"earlier_results": null}' \
   "$(python3 -I -B -c 'import json,sys; print(json.dumps({"earlier_results": sys.argv[1]}))' "$FULL")" \
   "$(python3 -I -B -c 'import json,sys; print(json.dumps({"earlier_results": {"a": sys.argv[1]}}))' "$FULL")" \
   "$(python3 -I -B -c 'import json,sys; print(json.dumps({"earlier_results": [sys.argv[1], 5]}))' "$FULL")"; do
   reset; answer $'\n\n'"$FULL"$'\n\n' "$extra"; FAKE_NOW=$NOW review
-  assert "earlier_results ${extra:0:30}: same file as without" test "$(cat "$OUT")" = "$PLAIN"
+  assert "earlier_results ${extra:0:30}: exit 0" test "$RC" -eq 0
+  assert "earlier_results ${extra:0:30}: same file as without" cmp -s "$OUT" "$TMP/plain-saved"
   case "$extra" in
     '{"earlier_results": []}'|'{"earlier_results": null}') ;;
     *) reset; answer "$NOTE" "$extra"

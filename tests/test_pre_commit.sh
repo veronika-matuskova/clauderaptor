@@ -5,14 +5,16 @@
 source "$(dirname "$0")/lib.sh"
 
 R="$TMP/r"; mkdir -p "$R/.githooks" "$R/tests"
-cp "$ROOT/.githooks/pre-commit" "$R/.githooks/"
+mkdir -p "$R/scripts"
+cp "$ROOT/.githooks/pre-commit" "$R/.githooks/"; cp "$ROOT/scripts/secret-scan.sh" "$R/scripts/"
 git init -q -b main "$R"; git -C "$R" config core.hooksPath .githooks
-# gitleaks stub on PATH: logs its args and pwd, exits $GL_RC (default 0), prints "leak REDACTED" when it fails
+# gitleaks stub on PATH: logs its args and pwd, prints $GL_OUT (default when it fails: a leak) and exits $GL_RC
 STUBS="$TMP/stubs"; mkdir -p "$STUBS" "$TMP/home"
 cat > "$STUBS/gitleaks" <<'EOF'
 #!/usr/bin/env bash
 echo "args=$* pwd=$(pwd)" >> "$GL_LOG"
-[ "${GL_RC:-0}" -eq 0 ] || { echo "leak REDACTED"; exit "$GL_RC"; }
+if [ -n "${GL_OUT:-}" ]; then echo "$GL_OUT"; elif [ "${GL_RC:-0}" -ne 0 ]; then printf 'leak REDACTED\nWRN leaks found: 1\n'; fi
+exit "${GL_RC:-0}"
 EOF
 chmod +x "$STUBS/gitleaks"
 export GL_LOG="$TMP/gl.log" HOME="$TMP/home"; : > "$GL_LOG"
@@ -98,9 +100,28 @@ assert_contains "leak: shows gitleaks output" "$out" "leak REDACTED"
 assert_contains "leak: message" "$out" "pre-commit: gitleaks found secrets in the staged changes (redacted above); remove them, or allow a false alarm in .gitleaks.toml; commit aborted"
 assert "leak: suite not run" test ! -e "$R/ran"
 
+# A13: a scan that didn't run blocks the commit, isn't called a leak, and the suite doesn't run
+NOTRUN="pre-commit: the secret scan didn't run: gitleaks, or git inside it, failed; commit aborted"
+notrun() {
+  assert "$1: commit blocked" test "$rc" -ne 0
+  assert "$1: last line" test "$(printf '%s\n' "$out" | tail -1)" = "$NOTRUN"
+  assert_not_contains "$1: no found-secrets text" "$out" "found secrets"
+  assert "$1: suite not run" test ! -e "$R/ran"
+  assert "$1: commit count unchanged" test "$(git -C "$R" rev-list --count HEAD)" = "$n"
+}
+out="$(GL_OUT="9:00AM ERR made-up git failure" git -C "$R" commit --allow-empty -m err 2>&1)"; rc=$?
+notrun "ERR line, exit 0"
+assert_contains "ERR line: shows gitleaks output" "$out" "made-up git failure"
+out="$(GL_RC=1 GL_OUT="FTL unable to load gitleaks config" git -C "$R" commit --allow-empty -m config 2>&1)"; rc=$?
+notrun "config error"
+mv "$R/scripts/secret-scan.sh" "$TMP/scan.bak"
+out="$(git -C "$R" commit --allow-empty -m noscript 2>&1)"; rc=$?
+notrun "missing script"
+mv "$TMP/scan.bak" "$R/scripts/secret-scan.sh"
+
 # gitleaks missing from PATH and from HOME/.local/bin: blocked with the hint
 NOGL="$TMP/nogl"; mkdir -p "$NOGL"
-for c in git bash env mktemp rm cat dirname; do ln -sf "$(command -v $c)" "$NOGL/$c"; done
+for c in git bash env mktemp rm cat dirname sed grep; do ln -sf "$(command -v $c)" "$NOGL/$c"; done
 rm -f "$R/ran"
 out="$(PATH="$NOGL" git -C "$R" commit --allow-empty -m nogl 2>&1)"; rc=$?
 assert "missing: commit blocked" test "$rc" -ne 0

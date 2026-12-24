@@ -44,18 +44,32 @@ assert_contains "A2 shows gitleaks output" "$OUT" "WRN leaks found: 1"
 # --- A4: a scan that failed is refused and not called a leak
 GL_RC=1 GL_OUT="FTL unable to load gitleaks config" commit config
 assert "A4 exit 1: refused" test "$RC" != 0
-assert "A4 exit 1: last line" test "$(last "$OUT")" = "pre-commit: gitleaks failed (exit 1) without finishing the scan; commit aborted"
+NOTRUN="pre-commit: the secret scan didn't run: gitleaks, or git inside it, failed; commit aborted"
+assert "A4 exit 1: last line" test "$(last "$OUT")" = "$NOTRUN"
 assert_not_contains "A4 exit 1: not a leak" "$OUT" "leaks found"
 assert_contains "A4 exit 1: shows gitleaks output" "$OUT" "unable to load gitleaks config"
 GL_RC=2 GL_OUT="FTL something else" commit two
 assert "A4 exit 2: refused" test "$RC" != 0
-assert "A4 exit 2: last line" test "$(last "$OUT")" = "pre-commit: gitleaks failed (exit 2) without finishing the scan; commit aborted"
+assert "A4 exit 2: last line" test "$(last "$OUT")" = "$NOTRUN"
 assert_not_contains "A4 exit 2: not a leak" "$OUT" "leaks found"
+GL_OUT="9:00AM ERR made-up git failure" commit err
+assert "ERR line, exit 0: refused" test "$RC" != 0
+assert "ERR line, exit 0: last line" test "$(last "$OUT")" = "$NOTRUN"
+assert_not_contains "ERR line, exit 0: not a leak" "$OUT" "leaks found"
+assert_contains "ERR line, exit 0: shows gitleaks output" "$OUT" "made-up git failure"
+# a copy of the hook in a checkout without scripts/secret-scan.sh
+mkdir -p "$TMP/bare/.githooks/private"; cp "$H/pre-commit" "$TMP/bare/.githooks/private/"
+git -C "$R" config core.hooksPath "$TMP/bare/.githooks/private"
+commit noscript
+assert "missing script: refused" test "$RC" != 0
+assert "missing script: last line" test "$(last "$OUT")" = "$NOTRUN"
+assert_not_contains "missing script: not a leak" "$OUT" "leaks found"
+git -C "$R" config core.hooksPath "$H"
 assert "A4 count unchanged" test "$(count)" = 1
 
 # --- A3: gitleaks not on PATH: the copy in HOME/.local/bin, if it is executable
 NOGL="$TMP/nogl"; mkdir -p "$NOGL"
-for c in git bash env grep cat; do ln -sf "$(PATH="$OLDPATH" command -v $c)" "$NOGL/$c"; done
+for c in git bash env grep cat sed dirname; do ln -sf "$(PATH="$OLDPATH" command -v $c)" "$NOGL/$c"; done
 NOTFOUND="pre-commit: gitleaks not found: run clauderaptor's scripts/setup/install.sh (it installs the pinned version); commit aborted"
 PATH="$NOGL" commit nogl
 assert "A3 none: refused" test "$RC" != 0

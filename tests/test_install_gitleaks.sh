@@ -110,10 +110,35 @@ assert_contains "ci: secrets job" "$wf" "  secrets:"
 assert_contains "ci: full history" "$wf" "fetch-depth: 0"
 assert_contains "ci: pinned installer" "$wf" "scripts/setup/install-gitleaks.sh"
 assert_contains "ci: bin dir in RUNNER_TEMP" "$wf" 'GITLEAKS_BIN_DIR: ${{ runner.temp }}/gitleaks'
-assert "ci: the scan line is exactly the pinned command" grep -Fqx "      - run: '\"\$RUNNER_TEMP/gitleaks/gitleaks\" git --redact --log-opts=\"\$BASE..\$HEAD\"'" "$WF"
+assert "ci: the scan line is exactly the pinned command" grep -Fqx "      - run: 'PATH=\"\$RUNNER_TEMP/gitleaks:\$PATH\" scripts/secret-scan.sh commits \"\$BASE\" \"\$HEAD\"'" "$WF"
 assert "ci: base/head sha only under env" test "$(grep -c 'github.event.pull_request' "$WF")" -eq 2
 assert "ci: base sha is the BASE env" grep -Fqx '          BASE: ${{ github.event.pull_request.base.sha }}' "$WF"
 assert "ci: head sha is the HEAD env" grep -Fqx '          HEAD: ${{ github.event.pull_request.head.sha }}' "$WF"
 assert "ci: no third-party gitleaks action" bash -c "! grep -E 'uses:.*gitleaks' '$WF'"
+
+# The workflow's own command, run in a temp repo with a gitleaks stub in $RUNNER_TEMP/gitleaks, which looks for a
+# made-up marker among the lines `git log -p` adds
+cmd="$(sed -n "s/^      - run: '\(.*secret-scan.*\)'\$/\1/p" "$WF")"
+RT="$TMP/runner"; mkdir -p "$RT/gitleaks"
+cat > "$RT/gitleaks/gitleaks" <<'EOF'
+#!/usr/bin/env bash
+for a in "$@"; do case "$a" in --log-opts=*) read -ra o <<< "${a#--log-opts=}" ;; esac; done
+if git -C . log -p -U0 "${o[@]}" | grep '^+.*MADE-UP-MARKER' >/dev/null; then echo "WRN leaks found: 1"; exit 1; fi
+EOF
+chmod +x "$RT/gitleaks/gitleaks"
+R="$TMP/ci"; git init -q -b main "$R"; mkdir -p "$R/scripts"; cp "$ROOT/scripts/secret-scan.sh" "$R/scripts/"
+echo base > "$R/f"; git -C "$R" add -A; git -C "$R" commit -q -m base; base="$(git -C "$R" rev-parse HEAD)"
+git -C "$R" checkout -q -b side; echo s > "$R/s"; git -C "$R" add s; git -C "$R" commit -q -m side
+# ci <base> <head>: the step as the runner runs it; sets out, rc
+ci() { out="$(cd "$R" && env BASE="$1" HEAD="$2" RUNNER_TEMP="$RT" bash -eo pipefail -c "$cmd" 2>&1)"; rc=$?; }
+ci "$base" "$(git -C "$R" rev-parse HEAD)"
+assert "ci step: clean range passes" test "$rc" -eq 0
+git -C "$R" checkout -q main; echo m > "$R/m"; git -C "$R" add m; git -C "$R" commit -q -m main
+git -C "$R" merge -q --no-commit side >/dev/null 2>&1; echo MADE-UP-MARKER > "$R/extra"; git -C "$R" add extra
+git -C "$R" commit -q -m merge
+ci "$base" "$(git -C "$R" rev-parse HEAD)"
+assert "ci step: secret only in a merge commit fails" test "$rc" -eq 1
+ci 1111111111111111111111111111111111111111 "$(git -C "$R" rev-parse HEAD)"
+assert "ci step: unknown base fails" test "$rc" -eq 2
 
 finish

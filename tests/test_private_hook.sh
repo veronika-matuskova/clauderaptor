@@ -11,7 +11,7 @@ STUBS="$TMP/stubs"; mkdir -p "$STUBS" "$TMP/home"
 cat > "$STUBS/gitleaks" <<'EOF'
 #!/usr/bin/env bash
 echo "path args=$* pwd=$(pwd -P)" >> "$GL_LOG"
-[ -z "${GL_OUT:-}" ] || printf '%s\n' "$GL_OUT"
+[ -z "${GL_OUT:-}" ] || printf '%s\n' "$GL_OUT" >&2   # like gitleaks, which reports on stderr
 exit "${GL_RC:-0}"
 EOF
 chmod +x "$STUBS/gitleaks"

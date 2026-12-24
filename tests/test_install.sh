@@ -137,6 +137,15 @@ git -C "$PRIV" config core.hooksPath /old/hooks
 out="$(run)"
 assert "other value: replaced" test "$(hp "$PRIV")" = "$HOOKS"
 assert "other value: names the old one" grep -qxF "enabled the secret scan in $PRIV (core.hooksPath=$HOOKS) (it was /old/hooks)" <<<"$out"
+# a checkout reached through a symlink: still the private repo's own top
+ln -s "$SRC" "$TMP/linked"
+git -C "$PRIV" config --unset core.hooksPath
+out="$(CLAUDE_CONFIG_DIR="$DEST" bash "$TMP/linked/scripts/setup/install.sh" 2>&1)"; rc=$?
+assert "symlinked checkout: exit 0" test "$rc" = 0
+assert "symlinked checkout: enabled line" grep -qxF "enabled the secret scan in $TMP/linked/private (core.hooksPath=$TMP/linked/.githooks/private)" <<<"$out"
+assert "symlinked checkout: hooksPath" test "$(hp "$PRIV")" = "$TMP/linked/.githooks/private"
+run >/dev/null   # back to the direct paths, for the tests below
+rm "$TMP/linked"
 rm -rf "$PRIV"
 
 # Themes saved in /theme land in claude/themes through the link: ignored, except the repo's own

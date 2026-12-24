@@ -34,7 +34,7 @@ export GL_LOG="$TMP/gitleaks.log"; : > "$GL_LOG"
 cat > "$BIN/gitleaks" <<'EOF2'
 #!/usr/bin/env bash
 echo "pwd=$(pwd -P) staged=$(git diff --cached --name-only | tr '\n' ' ')" >> "$GL_LOG"
-[ -z "${GL_OUT:-}" ] || printf '%s\n' "$GL_OUT"
+[ -z "${GL_OUT:-}" ] || printf '%s\n' "$GL_OUT" >&2   # like gitleaks, which reports on stderr
 exit "${GL_RC:-0}"
 EOF2
 chmod +x "$BIN/gitleaks"

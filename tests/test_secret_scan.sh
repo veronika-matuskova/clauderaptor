@@ -18,6 +18,7 @@ EOF
 cat > "$GITSTUB/gitleaks" <<'EOF'
 #!/usr/bin/env bash
 echo "args=$*" >> "$GL_LOG"
+[ -z "${GL_CFG:-}" ] || git config --get made.up > "$GL_CFG"
 if [ -n "${GL_FAIL_ON:-}" ] && [[ "$*" == *"$GL_FAIL_ON"* ]]; then echo "FTL made-up failure"; exit 2; fi
 cmd=()
 for a in "$@"; do
@@ -153,12 +154,17 @@ for key in color.ui color.diff; do
   assert "A6 git -c $key: config unchanged" cmp -s "$R/.git/config" "$TMP/config.before"
 done
 
+# the caller's own `git -c` settings still reach the git that gitleaks starts
+GL_CFG="$TMP/cfg.seen" git -C "$R" -c made.up=kept commit -q -m x >/dev/null 2>&1
+assert "A6 git -c: other settings survive" test "$(cat "$TMP/cfg.seen")" = kept
+
 # --- A10: ordinary commits
 new plain
 commit_file f clean one
 range
 assert "A10 clean: exit 0" test "$RC" = 0
 assert "A10 clean: no output" test -z "$OUT"
+assert "A10 the commits are scanned redacted" test "$(cat "$GL_LOG")" = "args=git --redact --log-opts=--remerge-diff $BASE..$(git -C "$R" rev-parse HEAD)"
 commit_file f "$M" add; commit_file f removed remove
 range
 assert "A10 added then removed: exit 1" test "$RC" = 1
@@ -199,6 +205,9 @@ commit_file extra "$M" octopus
 assert "A9 the merge has three parents" test "$(git -C "$R" rev-list --parents -n1 HEAD | wc -w)" = 4
 range
 assert "A9 octopus: two runs" test "$(runs)" = 2
+h="$(git -C "$R" rev-parse HEAD)"
+assert "A9 octopus: both runs redact" test "$(cat "$GL_LOG")" = \
+  "args=git --redact --log-opts=--remerge-diff $BASE..$h"$'\n'"args=git --redact --log-opts=-m --min-parents=3 $BASE..$h"
 assert "A9 octopus: exit 1" test "$RC" = 1
 assert "A9 octopus: last line" test "$(last)" = "$LEAKS"
 GL_FAIL_ON=--min-parents=3 range
@@ -210,6 +219,17 @@ commit_file later "$M" later
 GL_FAIL_ON=--min-parents=3 range
 assert "A9 leak and failed run: exit 1" test "$RC" = 1
 assert "A9 leak and failed run: last line" test "$(last)" = "$LEAKS"
+
+# git rev-list failing: the octopus merges were never looked for, so a clean first run isn't a pass
+new norevlist
+commit_file f clean one
+FAILGIT="$TMP/failgit"; mkdir -p "$FAILGIT"
+# shellcheck disable=SC2016  # the stub's text must stay literal
+printf '#!/usr/bin/env bash\n[ "$1" != rev-list ] || exit 128\nexec %q "$@"\n' "$(command -v git)" > "$FAILGIT/git"
+chmod +x "$FAILGIT/git"
+PATH="$FAILGIT:$PATH" range
+assert "rev-list fails: exit 2" test "$RC" = 2
+assert "rev-list fails: last line" test "$(last)" = "$NOTRUN git rev-list failed"
 
 # --- A17: the README's Tests section
 section="$(sed -n '/^## Tests/,/^## Credits/p' "$ROOT/README.md")"

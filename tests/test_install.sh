@@ -6,6 +6,9 @@ source "$(dirname "$0")/lib.sh"
 SRC="$TMP/repo"; DEST="$TMP/home/.claude"
 mkdir -p "$SRC/scripts/setup" "$SRC/claude/rules" "$SRC/claude/skills" "$SRC/claude/agents" "$SRC/claude/themes"
 cp "$ROOT/scripts/setup/install.sh" "$SRC/scripts/setup/"
+# stub installer: logs each run, exits $GL_RC (its output must not contain "pre-commit")
+# shellcheck disable=SC2016  # the stub's text must stay literal
+printf '#!/usr/bin/env bash\necho ran >> "%s"\nexit "${GL_RC:-0}"\n' "$TMP/gl.log" > "$SRC/scripts/setup/install-gitleaks.sh"
 echo "# g" > "$SRC/claude/CLAUDE.md"; echo "x" > "$SRC/claude/statusline.py"
 cat > "$SRC/claude/settings.json" <<'EOF'
 {"theme": "dark", "permissions": {"deny": ["a", "b"]}, "items": [{"x": 1, "y": 2}],
@@ -92,9 +95,17 @@ assert_contains "key the repo stopped setting: kept and listed" "$out" "kept key
 # Pre-commit hook: not configured outside a git checkout, configured inside one
 mkdir -p "$SRC/.githooks"
 assert_not_contains "no hook setup outside git" "$(run)" "pre-commit"
+assert "gitleaks installer ran outside git" test -s "$TMP/gl.log"
+: > "$TMP/gl.log"
 git init -q "$SRC"
 assert_contains "announces pre-commit hook" "$(run)" "enabled pre-commit tests"
+assert "gitleaks installer ran inside git" test "$(wc -l < "$TMP/gl.log")" -eq 1
 assert "core.hooksPath set" test "$(git -C "$SRC" config core.hooksPath)" = .githooks
+# A failing gitleaks install fails the install; the links stay
+GL_RC=1 run >/dev/null; rc=$?
+assert "gitleaks install fails: install.sh exits non-zero" test "$rc" -ne 0
+assert "gitleaks install fails: links stay" test -L "$DEST/CLAUDE.md"
+assert "gitleaks install fails: settings.json stays" test -f "$DEST/settings.json"
 
 # Themes saved in /theme land in claude/themes through the link: ignored, except the repo's own
 G="$TMP/ignore"; mkdir -p "$G/claude/themes"; git -C "$G" init -q; cp "$ROOT/.gitignore" "$G/"

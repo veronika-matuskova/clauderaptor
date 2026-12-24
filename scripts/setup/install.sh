@@ -110,3 +110,6 @@ if [ -d "$REPO/.githooks" ] && git -C "$REPO" rev-parse --git-dir >/dev/null 2>&
   git -C "$REPO" config core.hooksPath .githooks
   echo "enabled pre-commit tests (core.hooksPath=.githooks)"
 fi
+
+# The pre-commit hook scans with gitleaks: install the pinned version (checksum checked)
+bash "$(dirname "$0")/install-gitleaks.sh"

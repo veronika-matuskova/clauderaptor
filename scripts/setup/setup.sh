@@ -5,7 +5,7 @@
 #   scripts/setup/setup.sh tools docker   only the named steps
 #   scripts/setup/setup.sh --list         print each step and its script
 #
-#   install   install.sh        link claude/ into ~/.claude, build settings.json, enable the pre-commit hook
+#   install   install.sh        link claude/ into ~/.claude, build settings.json, enable the pre-commit hook, install gitleaks (pinned, checksum checked)
 #   tools     setup-tools.sh    gh + login, shellcheck, SSH commit signing (interactive, sudo)
 #   docker    setup-docker.sh   Docker Engine in WSL (sudo)
 #   caps      setup-caps.sh     let capped.sh cap CPU: delegate the cpu controller to user managers (sudo)

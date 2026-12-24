@@ -120,6 +120,12 @@ rm -f "$R/ran"; chmod -x "$HOME/.local/bin/gitleaks"
 out="$(PATH="$NOGL" git -C "$R" commit --allow-empty -m home2 2>&1)"; rc=$?
 assert "home bin not executable: blocked" test "$rc" -ne 0
 assert_contains "home bin not executable: hint" "$out" "pre-commit: gitleaks not found: run scripts/setup/install.sh"
+# both: the one on PATH wins
+chmod +x "$HOME/.local/bin/gitleaks"; : > "$GL_LOG"
+out="$(git -C "$R" commit --allow-empty -m both 2>&1)"; rc=$?
+assert "both: commit made" test "$rc" -eq 0
+assert "both: the PATH one ran, not the home one" grep -q 'pwd=' "$GL_LOG"
+assert "both: home one did not run" test "$(wc -l < "$GL_LOG")" -eq 1
 rm -rf "$HOME/.local"
 
 # The hook exports GIT_INDEX_FILE; tests/lib.sh must drop it, or git in a test repo writes this repo's index.

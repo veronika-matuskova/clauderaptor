@@ -36,6 +36,7 @@ mkdir -p "$TMP/tmpd"
 B="$TMP/bin1"
 run "$TMP/inst.sh" HOME="$TMP/h" GITLEAKS_BIN_DIR="$B"
 assert "fresh: exit 0" test "$rc" -eq 0
+assert_contains "fresh: curl follows redirects, fails on errors" "$(cat "$CURL_LOG")" "-fsSL"
 assert_contains "fresh: pinned URL reached curl" "$(cat "$CURL_LOG")" "$URL"
 assert "fresh: binary executable" test -x "$B/gitleaks"
 assert "fresh: mode 755" test "$(stat -c %a "$B/gitleaks")" = 755
@@ -66,6 +67,14 @@ assert_contains "mismatch: install-gitleaks line" "$out" "install-gitleaks:"
 assert_contains "mismatch: names the checksum" "$out" "checksum mismatch"
 assert "mismatch: old binary unchanged" cmp -s "$B/gitleaks" "$TMP/old4"
 assert "mismatch: no temp dir left" test -z "$(ls -A "$TMP/tmpd")"
+
+# A4b a download without a gitleaks member: extraction fails, nothing installed
+mkdir -p "$TMP/fx2"; echo x > "$TMP/fx2/other"; tar -czf "$TMP/nomember.tgz" -C "$TMP/fx2" other
+sed "s/^GITLEAKS_SHA256=.*/GITLEAKS_SHA256=$(sha256sum "$TMP/nomember.tgz" | cut -d' ' -f1)/" "$ROOT/scripts/setup/install-gitleaks.sh" > "$TMP/inst2.sh"
+run "$TMP/inst2.sh" HOME="$TMP/h" GITLEAKS_BIN_DIR="$TMP/bin4b" FIXTURE="$TMP/nomember.tgz"
+assert "no member: exit 1" test "$rc" -eq 1
+assert_contains "no member: message" "$out" "install-gitleaks: could not extract gitleaks from the download"
+assert "no member: nothing installed" test ! -e "$TMP/bin4b/gitleaks"
 
 # A5 failed download, wrong architecture
 B="$TMP/bin5"
@@ -101,7 +110,7 @@ assert_contains "ci: secrets job" "$wf" "  secrets:"
 assert_contains "ci: full history" "$wf" "fetch-depth: 0"
 assert_contains "ci: pinned installer" "$wf" "scripts/setup/install-gitleaks.sh"
 assert_contains "ci: bin dir in RUNNER_TEMP" "$wf" 'GITLEAKS_BIN_DIR: ${{ runner.temp }}/gitleaks'
-assert_contains "ci: redacted scan of base..head" "$wf" '--redact --log-opts="$BASE..$HEAD"'
+assert "ci: the scan line is exactly the pinned command" grep -Fqx "      - run: '\"\$RUNNER_TEMP/gitleaks/gitleaks\" git --redact --log-opts=\"\$BASE..\$HEAD\"'" "$WF"
 assert "ci: base/head sha only under env" test "$(grep -c 'github.event.pull_request' "$WF")" -eq 2
 assert "ci: base sha is the BASE env" grep -Fqx '          BASE: ${{ github.event.pull_request.base.sha }}' "$WF"
 assert "ci: head sha is the HEAD env" grep -Fqx '          HEAD: ${{ github.event.pull_request.head.sha }}' "$WF"

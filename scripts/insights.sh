@@ -33,6 +33,8 @@
 # line: "ok <time>" or "failed <time>: <reason>" (not a skipped run, or one refused because another is going).
 # claude/statusline.py shows a red "insights failed" (until a run succeeds) or "insights stale" (last good run
 # over 9 days ago) at the end of line 3, and a new Claude Code session shows a warning with the reason.
+# A session woken up again after its report saves the latest earlier answer that has every section ("earlier_results",
+# Claude Code 2.1.353+).
 # Exit codes: 0 saved, 1 nothing saved, 2 bad arguments. 0 also after --install, --uninstall and a skipped run.
 # More: README.md, "Insights run".
 set -uo pipefail
@@ -379,21 +381,38 @@ if data.get("is_error") or subtype.startswith("error"):
     fail("the session failed: %s (session %s)" % (result.strip() or subtype or "no reason given", session))
 if rc != "0":
     fail("the session failed (exit %s)%s" % (rc, ": " + errors[-1] if errors else ""))
-if not result.strip():
-    fail("the session gave an empty answer (session %s)" % session)
 
-found, current = {}, None
-for line in result.splitlines():
-    if line.startswith("## "):
-        current = line[3:].strip()
-        found.setdefault(current, False)
-    elif current is not None and line.strip():
-        found[current] = True
-for name in SECTIONS:
-    if name not in found:
-        fail('the answer has no section "## %s" (session %s)' % (name, session))
-    if not found[name]:
-        fail('the answer\'s section "## %s" is empty (session %s)' % (name, session))
+def problem(text):
+    """Why text is not a full report (None: it is one)."""
+    if not text.strip():
+        return "the session gave an empty answer (session %s)" % session
+    found, current = {}, None
+    for line in text.splitlines():
+        if line.startswith("## "):
+            current = line[3:].strip()
+            found.setdefault(current, False)
+        elif current is not None and line.strip():
+            found[current] = True
+    for name in SECTIONS:
+        if name not in found:
+            return 'the answer has no section "## %s" (session %s)' % (name, session)
+        if not found[name]:
+            return 'the answer\'s section "## %s" is empty (session %s)' % (name, session)
+    return None
+
+
+# A session woken up again after its report: the last answer is a short note, the report is in an earlier one.
+earlier = data.get("earlier_results")
+if not isinstance(earlier, list) or not all(isinstance(x, str) for x in earlier):
+    earlier = []
+reason = problem(result)
+if reason is not None:
+    for turn in reversed(earlier):
+        if problem(turn) is None:
+            result, reason = turn, None
+            break
+if reason is not None:
+    fail(reason)
 
 cost = data.get("total_cost_usd")
 cost = " %.2f" % cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else ""

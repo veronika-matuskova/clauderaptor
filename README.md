@@ -64,9 +64,33 @@ Optional. `scripts/tasks-sync.sh` commits everything changed in the private repo
    - `tasks-sync: committed <n> file(s) as sync: <date>`: `<n>` files were staged and committed;
    - `tasks-sync: nothing to commit`: no change (a day with no changes makes no commit);
    - `tasks-sync: pushed <k> commit(s) to <upstream>`: HEAD had `<k>` commits its upstream lacked, including one left behind by an earlier failed push;
-   - `tasks-sync: nothing to push`: nothing ahead, and the network wasn't touched.
+   - `tasks-sync: nothing to push`: nothing ahead, so nothing was sent to the remote;
+   - `tasks-sync: uploaded stats-<YYYY-MM-DD>.db.gz to the release state-backup of <owner>/<repo>`: the stats db's copy (below);
+   - `tasks-sync: queue state not backed up: ...` or `tasks-sync: stats db not backed up: ...`: there is nothing to back up (below); not a failure.
 
    It stages everything the tasks repo's own `.gitignore` lets through (`git add -A`), commits as `sync: <YYYY-MM-DD>` with your usual git identity, signing and hooks, and pushes. It refuses, with nothing committed, a folder that isn't the top of its own git repo (including one inside another repo, such as `private/` inside clauderaptor without its own `.git`), a checkout or worktree of clauderaptor itself, a clone of it (same remote URL), and a branch with no upstream. That keeps your private notes from being pushed to the public repo by mistake.
+
+   **Backups:** before the commit, each run also backs up two things of this machine. A failed backup doesn't stop the sync of the notes, but the run ends as failed.
+   - The PR queue's state: `${XDG_STATE_HOME:-~/.local/state}/pr-queue/` is copied into `state/pr-queue/` of the private repo and committed with the rest. Files gone from the queue stay in the copy. Left out are `*.lock` files and, in each `repos/<repo>/`, everything but `results.log`, `done/` and `failed/`. It is skipped when there is no queue folder.
+   - The stats app's db: a checked, gzipped copy is uploaded as `stats-<YYYY-MM-DD>.db.gz` to the GitHub release `state-backup` of the repo the sync pushes to (made on the first run). A second run on a day replaces that day's file, and the 7 newest are kept. GitHub can't replace a file in one step, so each run first uploads the copy as `new-stats-<YYYY-MM-DD>-<time>.db.gz`, and removes it once the day's own file is uploaded. When that upload fails, the `new-stats-` file stays, as it may be the day's only good copy. A later good run removes it once its day has a good file, or is older than the 7 newest. The db's path is `stats_db` in `${XDG_CONFIG_HOME:-~/.config}/clauderaptor/insights.conf` (`$INSIGHTS_CONFIG`: another file), which `scripts/insights.sh` reads too. It needs `python3` and a logged-in `gh`, and is stopped after `TASKS_SYNC_BACKUP_TIMEOUT` seconds (default 300). It is skipped when there is no settings file, no `stats_db` in it, no db at that path, or the upstream remote isn't on github.com.
+
+   To restore, stop the queue and the stats app first. The queue state, from a clone of the private repo:
+
+       mkdir -p ~/.local/state/pr-queue
+       cp -r private/state/pr-queue/. ~/.local/state/pr-queue/
+
+   The stats db, from the newest file on the release (`<date>`); also remove a `-wal` and `-shm` file left next to the old db:
+
+       gh release view state-backup --repo <owner>/<repo>             # lists the files
+       gh release download state-backup --repo <owner>/<repo> --pattern 'stats-<date>.db.gz'
+       gunzip stats-<date>.db.gz
+       mv stats-<date>.db <the path in stats_db>
+
+   If the release has a `new-stats-<date>-<time>.db.gz`, an upload failed that day, and the day's `stats-<date>.db.gz` may be missing, empty or older. Restore from the `new-stats-` file with the latest time instead (when `gunzip` refuses it, from the one before it, or from `stats-<date>.db.gz`):
+
+       gh release download state-backup --repo <owner>/<repo> --pattern 'new-stats-<date>-<time>.db.gz'
+       gunzip new-stats-<date>-<time>.db.gz
+       mv new-stats-<date>-<time>.db <the path in stats_db>
 4. Check on it:
 
        systemctl --user list-timers clauderaptor-tasks-sync.timer     # next run
@@ -77,6 +101,8 @@ Optional. `scripts/tasks-sync.sh` commits everything changed in the private repo
    - `<dir> is not the top of its own git repo`, `is a checkout of the repo this script is in`, `is a clone of the repo this script is in`: run `git -C <dir> init` and set a remote (step 1), or point `--install` at the right folder.
    - `<branch> has no upstream: run git -C <dir> push -u <remote> <branch> once`: run exactly that command once.
    - `secret scan: ...`: nothing was committed or pushed, and the changes stay staged. `leaks found`: remove the secret from the file, or allow a false alarm in `.gitleaks.toml` at the top of `private/`. That file must start with `[extend]` and `useDefault = true` (without them the default rules are off), then the allowlist, e.g. `[allowlist]` with `paths = ['''^kb/example\.md$''']`. `gitleaks not found`: run `scripts/setup/install.sh`. `the secret scan didn't run: gitleaks, or git inside it, failed`: run clauderaptor's `scripts/secret-scan.sh staged` from inside `private/` to see why (e.g. a broken `.gitleaks.toml`). `no <path>`: the checkout is missing `.githooks/private/pre-commit`; restore it.
+   - `queue state backup failed: <error>`: the notes were still synced, unless another reason comes before this one. `secret scan: ...`: the scan refused the queue's copy, so the rest was committed without it. Remove the secret from the file in the queue's folder and from its copy in `state/pr-queue/`, or allow a false alarm in `.gitleaks.toml` as above. Otherwise it is the first error of the copy, e.g. a file that can't be read.
+   - `stats db backup failed: <error>`: the notes were still synced here too, and old copies are only deleted after a good upload. A day that had a good copy still has one on the release, maybe under its `new-stats-` name (step 3). `gh not found` or a `gh release ...` error: check `gh auth status`. `timed out after <n> seconds`: `gh` hung, or another program holds the db locked. `integrity_check: ...`, `file is not a database` or `the db is empty`: the db is damaged; restore a copy (step 3). `can't read <file>`: fix the settings file.
    - `add failed` / `commit failed`: git's error follows (an unreadable file, a failing hook); fix it and the next run commits.
    - `push failed: ...; the commit stays and goes out on the next run`: no network, or the remote refused the push. The commit is kept and the next run (or a hand run) pushes it, even if nothing changed that day.
    - `systemctl --user <args> failed`: with `--install` / `--uninstall`, there is no systemd user instance (see `scripts/setup/check.sh`).

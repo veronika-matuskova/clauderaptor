@@ -761,6 +761,7 @@ rm -f "$DB"-*
 
 # a relative stats_db is taken from the current folder, as in insights.sh
 bk k4c; mkdir -p "$TMP/reldir"; mv "$DB" "$TMP/reldir/rel.db"; echo 'stats_db=rel.db' > "$CONF"
+echo 'raise SystemExit("shadowed")' > "$TMP/reldir/gzip.py"   # a module of that folder isn't imported
 here="$PWD"; cd "$TMP/reldir" || exit 1
 run "$S" "$TMP/t/k4c"
 cd "$here" || exit 1

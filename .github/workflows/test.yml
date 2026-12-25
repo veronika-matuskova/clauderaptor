@@ -20,7 +20,7 @@ jobs:
       - run: scripts/setup/install-gitleaks.sh
         env:
           GITLEAKS_BIN_DIR: ${{ runner.temp }}/gitleaks
-      - run: '"$RUNNER_TEMP/gitleaks/gitleaks" git --redact --log-opts="$BASE..$HEAD"'
+      - run: 'PATH="$RUNNER_TEMP/gitleaks:$PATH" scripts/secret-scan.sh commits "$BASE" "$HEAD"'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}

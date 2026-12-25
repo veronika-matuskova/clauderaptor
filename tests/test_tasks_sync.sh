@@ -41,7 +41,10 @@ chmod +x "$BIN/gitleaks"
 OLDPATH="$PATH"
 export PATH="$BIN:$PATH"
 # hook_into <root>: the secret scan hook next to a copy of the script in <root>/scripts
-hook_into() { mkdir -p "$1/.githooks/private"; cp "$ROOT/.githooks/private/pre-commit" "$1/.githooks/private/"; }
+hook_into() {
+  mkdir -p "$1/.githooks/private" "$1/scripts"
+  cp "$ROOT/.githooks/private/pre-commit" "$1/.githooks/private/"; cp "$ROOT/scripts/secret-scan.sh" "$1/scripts/"
+}
 
 # run <script> [args]: sets OUT, ERR, RC
 run() {
@@ -538,8 +541,20 @@ for f in "$SF" "$TMP/out" "$TMP/err"; do
 done
 # a failed scan that is not a leak
 GL_RC=2 GL_OUT="$banner" run "$S" "$TMP/t/s7"
-assert "scan failed: stderr" test "$ERR" = "tasks-sync: secret scan: pre-commit: gitleaks failed (exit 2) without finishing the scan; commit aborted"
+NOTRUN="secret scan: pre-commit: the secret scan didn't run: gitleaks, or git inside it, failed; commit aborted"
+assert "scan failed: stderr" test "$ERR" = "tasks-sync: $NOTRUN"
 status_failed "scan failed"
+# git failing inside gitleaks, which exits 0: nothing is committed or pushed
+before="$(count "$TMP/t/s7")"; remote_before="$(rhead s7)"
+GL_OUT=$'9:00AM ERR gitleaks-banner\n9:00AM INF no leaks found' run "$S" "$TMP/t/s7"
+assert "scan ERR: exit 1" test "$RC" = 1
+assert "scan ERR: stderr" test "$ERR" = "tasks-sync: $NOTRUN"
+assert "scan ERR: no commit" test "$(count "$TMP/t/s7")" = "$before"
+assert "scan ERR: remote unchanged" test "$(rhead s7)" = "$remote_before"
+status_failed "scan ERR"
+assert_contains "scan ERR: status text" "$(cat "$SF")" ": $NOTRUN"
+# shellcheck disable=SC2016  # $1 and $2 are for the inner bash
+assert "scan ERR: no gitleaks output" bash -c '! grep -qF gitleaks-banner "$1" "$2"' _ "$SF" "$TMP/err"
 
 # scan A8: gitleaks neither on PATH nor in HOME; then only in HOME, as for the timer
 NOGL="$TMP/nogl"; mkdir -p "$NOGL"
@@ -598,6 +613,10 @@ done
 for pat in '**Secret scan:**' '- `secret scan: ...`'; do
   assert_contains "scan A17 README $pat says useDefault" "$(grep -F -e "$pat" <<<"$section")" 'useDefault = true'
 done
+# shellcheck disable=SC2016  # literal text on purpose
+entry="$(grep -F -e '- `secret scan: ...`' <<<"$section")"
+assert_contains "scan A17 README entry: didn't run" "$entry" "the secret scan didn't run: gitleaks, or git inside it, failed"
+assert_not_contains "scan A17 README entry: old text gone" "$entry" "gitleaks failed (exit <n>)"
 assert "scan A17 README example extends the default rules" \
   test "$(grep -A1 -xE ' +\[extend\]' <<<"$section" | tail -n1 | tr -d ' ')" = 'useDefault=true'
 # shellcheck disable=SC2016  # literal text on purpose

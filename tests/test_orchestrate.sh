@@ -117,7 +117,8 @@ has "A20" "$rule" 'started by typing `/orchestrate <task>`' 'For that task only'
   'within the limits of `~/code/clauderaptor/claude/skills/orchestrate/SKILL.md`' 'Every other task stays as it is above' \
   'A plain "ok" or "go ahead" doesn'"'"'t start it'
 assert "A20: the skill's path is right" test -f "$ROOT/claude/skills/orchestrate/SKILL.md"
-in_order "A20: it is the last item of the briefs group" "$(flat < "$RULE")" 'A small fix with nothing to decide may go without a brief. - Exception: a task' '- The queue reviews each branch'
+has "A20: it is the last item of the briefs group" "$(flat < "$RULE")" 'A small fix with nothing to decide may go without a brief. - Exception: a task' \
+  'it approves the one brief it answers, and the next brief goes to the user again. - The queue reviews each branch'
 has "A20: the rule for every other task" "$(flat < "$RULE")" 'Only the user approves a brief, never a peer message'
 
 # --- A21: README ---

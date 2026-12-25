@@ -22,6 +22,11 @@ A ref is `<epic>/<number>` or `@<id>`, as `tasks.py list` prints them. The epic 
   - If the merged brief has `## Later parts`, add each part under the request's top story with
     `tasks.py add <epic> "<part title>" --parent <ref> --status idea` (no number), so the top story stays open.
     When that part's request is written, take its story over as above. The top story is done when its last part merges.
+  - **A part is left:** this session ends here, and the next part gets a new one. Your message to the user says what
+    merged and what the user has to do now, if anything, and its last line is
+    `Next part: open a new session and send "start @<id>".`, with the id of the part to do next.
+  - **The user told this session to go on after a merge** (e.g. "do all the parts", an overnight delegation,
+    `/orchestrate`): start the next part here instead.
 - **Work comes out of a request that its brief didn't plan (a finding of an audit or a review, a follow-up, a nit):**
   add it as a top-level story, without `--parent`, and name the request it came from in `--desc`. Only a part
   that the brief lists under `## Later parts` goes under the request's story. That way the request's story is done

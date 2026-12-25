@@ -228,12 +228,13 @@ backup_stats() {
     { backup_failed "stats db" "TASKS_SYNC_BACKUP_TIMEOUT must be a positive whole number, not '$limit'"; return; }
   trap 'rm -rf "$STATS_TMP"' EXIT
   STATS_TMP="$(mktemp -d 2>&1)" || { out="$STATS_TMP"; STATS_TMP=""; backup_failed "stats db" "$out"; return; }
+  # TERM goes to the whole process group. No -k: a gh that ignores TERM isn't waited for, as this bash dies of it.
   out="$(export -f stats_step
-    timeout -k 5 "$limit" bash -c 'stats_step "$@"' _ "$conf" "$DIR" "$BRANCH" "$STATS_TMP" 2>&1 </dev/null)"; rc=$?
+    timeout "$limit" bash -c 'stats_step "$@"' _ "$conf" "$DIR" "$BRANCH" "$STATS_TMP" 2>&1 </dev/null)"; rc=$?
   rm -rf "$STATS_TMP"
   case "$rc" in
     0) echo "$out" ;;
-    124|137) backup_failed "stats db" "timed out after $limit seconds" ;;
+    124) backup_failed "stats db" "timed out after $limit seconds" ;;
     *) backup_failed "stats db" "$out" ;;
   esac
 }

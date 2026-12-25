@@ -627,14 +627,15 @@ assert "scan A17 setup.sh install line" grep -qE "^#   install .*the private rep
 
 # --- the backups of the queue state and the stats db (request 51). Its A-numbers are 51's: named "backup A<n>"
 # gh stub: logs its arguments; the release is the folder $GH_REL (missing: "release not found"), its files the assets.
-# GH_FAIL_ON=<step> fails that step with two lines, GH_HANG_ON=<step> hangs it (view, create, upload, list, delete-asset)
+# GH_FAIL_ON=<step> fails that step with two lines, GH_HANG_ON=<step> hangs it, deaf to TERM
+# (view, create, upload, list, delete-asset)
 export GH_LOG="$TMP/gh.log" GH_REL="$TMP/release"
 cat > "$BIN/gh" <<'EOF2'
 #!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 [ "$1" = release ] && [ "$3" = state-backup ] || { echo "gh stub: unexpected: $*"; exit 1; }
 step="$2"; [[ "$*" != *"--json assets --jq .assets[].name"* ]] || step=list
-[ "${GH_HANG_ON:-}" != "$step" ] || sleep 60
+[ "${GH_HANG_ON:-}" != "$step" ] || { echo $$ > "$GH_LOG.pid"; trap '' TERM; exec sleep 60; }
 [ "${GH_FAIL_ON:-}" != "$step" ] || { echo "HTTP 500: made-up $step error" >&2; echo "second line" >&2; exit 1; }
 [ "$step" = create ] || [ -d "$GH_REL" ] || { echo "release not found" >&2; exit 1; }
 case "$step" in
@@ -729,6 +730,18 @@ kill "$holder"; wait "$holder" 2>/dev/null
 good "backup A4 WAL"; unpack
 assert "backup A4 WAL: row copied" test "$(sql "$TMP/got.db" "SELECT max(n) FROM runs")" = 9
 rm -f "$DB"-*
+# the same after a program that was killed: a db opened for writing would now be changed by the backup
+bk k4b
+python3 -c 'import os, sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.execute("PRAGMA journal_mode=WAL"); c.execute("INSERT INTO runs VALUES (9)"); c.commit(); os._exit(0)' "$DB"
+assert "backup A4 killed writer: the row is in the log" test -s "$DB-wal"
+cp "$DB" "$TMP/before.db"
+run "$S" "$TMP/t/k4b"
+good "backup A4 killed writer"; unpack
+assert "backup A4 killed writer: row copied" test "$(sql "$TMP/got.db" "SELECT max(n) FROM runs")" = 9
+assert "backup A4 killed writer: source unchanged" cmp "$TMP/before.db" "$DB"
+rm -f "$DB"-*
 
 # backup A2: no lock files, and only the results of each repo's folder
 bk k2; echo l > "$Q/run.lock"; echo l > "$Q/reviews/deep.lock"; echo loose > "$Q/repos.txt"
@@ -818,6 +831,10 @@ with open(sys.argv[1], "r+b") as f:
 run "$S" "$TMP/t/k10"
 failed "backup A10 overwritten pages" "stats db backup failed: "
 assert "backup A10 overwritten pages: found by the check" grep -qE 'failed: (integrity_check: |database disk image is malformed)' "$TMP/err"
+# a db that can be copied, and only the check finds the damage
+rm "$DB"; sql "$DB" "CREATE TABLE t (a CHECK (a > 0))" "PRAGMA ignore_check_constraints=ON" "INSERT INTO t VALUES (-1)"
+run "$S" "$TMP/t/k10"
+failed "backup A10 only the check finds it" "stats db backup failed: integrity_check: "
 assert "backup A10 no upload" test "$(grep -c 'release upload' "$GH_LOG")" = 0
 
 # backup A11: a failed delete, and no gh
@@ -849,6 +866,11 @@ bk k12b; echo file > "$TMP/t/k12b/state"
 run "$S" "$TMP/t/k12b"
 failed "backup A12 state is a file" "queue state backup failed: mkdir: "
 synced "backup A12 state is a file" k12b
+# the copy can't be written
+bk k12d; mkdir -p "$TMP/t/k12d/state/pr-queue/events.jsonl"; echo x > "$TMP/t/k12d/state/pr-queue/events.jsonl/x"
+run "$S" "$TMP/t/k12d"
+failed "backup A12 a folder in the copy's way" "queue state backup failed: tar: ./events.jsonl: Cannot open: File exists"
+synced "backup A12 a folder in the copy's way" k12d
 # the queue may be running: tar's exit 1 (a file changed while it was read) is no failure
 bk k12c
 # shellcheck disable=SC2016  # literal text on purpose
@@ -874,6 +896,7 @@ GH_HANG_ON=upload TASKS_SYNC_BACKUP_TIMEOUT=2 TMPDIR="$TMP/tmpdir" run "$S" "$TM
 assert "backup A14 gh hangs: stopped in time" test "$SECONDS" -lt 30
 failed "backup A14 gh hangs" "stats db backup failed: timed out after 2 seconds"
 synced "backup A14 gh hangs" k14
+[ ! -s "$GH_LOG.pid" ] || kill -KILL "$(cat "$GH_LOG.pid")"
 assert "backup A14 gh hangs: no temp files" test -z "$(ls -A "$TMP/tmpdir")"
 bk k14b
 python3 -c 'import sqlite3, sys, time
@@ -894,7 +917,7 @@ done
 printf '#!/bin/bash\necho "$*" > "%s"\nexec %s "$@"\n' "$TMP/timeout.log" "$(command -v timeout)" > "$BIN/timeout"; chmod +x "$BIN/timeout"
 run "$S" "$TMP/t/k14b"
 rm "$BIN/timeout"
-assert_contains "backup A14 the default is 300 seconds" "$(cat "$TMP/timeout.log")" "-k 5 300 bash"
+assert_contains "backup A14 the default is 300 seconds" "start:$(cat "$TMP/timeout.log")" "start:300 bash -c"
 
 # backup A15: a leak in the queue copy leaves only that copy out
 bk k15; before="$(count "$TMP/t/k15")"

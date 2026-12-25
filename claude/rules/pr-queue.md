@@ -19,6 +19,10 @@
   - Queue the branch with `pr-queue.sh add --brief <brief file>`: both reviews check the change against the
     criteria. The judge gets the brief too, but still rules only on the findings the reviews raised.
   - A small fix with nothing to decide may go without a brief.
+  - Exception: a task that the user started by typing `/orchestrate <task>`. For that task only, the session that runs
+    it approves the briefs, answers their open questions and handles their sniff flags itself, within the limits of
+    `~/code/clauderaptor/claude/skills/orchestrate/SKILL.md`. Every other task stays as it is above. A plain "ok" or
+    "go ahead" doesn't start it: it approves the one brief it answers, and the next brief goes to the user again.
 - The queue reviews each branch before its e2e run, in two fresh `claude -p` sessions at the same time
   (`scripts/queue/review.sh`): the code, with the built-in `/code-review`, and the tests (`review.sh --tests`: a mutation
   check, and missing, empty, duplicate or non-atomic tests). Queue migrations, auth or RLS changes with

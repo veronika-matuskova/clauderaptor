@@ -80,6 +80,9 @@ for n in 1 2; do
 done
 GL_RC=2 GL_OUT="WRN leaks found: 1" scan staged
 assert "A4 exit 2 with a leak count: not a leak" test "$(last)" = "$NOTRUN gitleaks failed (exit 2)"
+GL_RC=1 GL_OUT="WRN no leaks found in partial scan" scan staged
+assert "A4 exit 1 without a leak count: exit 2" test "$RC" = 2
+assert "A4 exit 1 without a leak count: not a leak" test "$(last)" = "$NOTRUN gitleaks failed (exit 1)"
 
 # --- A5: the lookup: PATH, then an executable copy in HOME/.local/bin
 NOGL="$TMP/nogl"; mkdir -p "$NOGL"
@@ -233,6 +236,16 @@ commit_file later "$M" later
 GL_FAIL_ON=--min-parents=3 range
 assert "A9 leak and failed run: exit 1" test "$RC" = 1
 assert "A9 leak and failed run: last line" test "$(last)" = "$LEAKS"
+
+# a clean second run doesn't undo a failed first one
+new octofail
+for b in one two; do git -C "$R" checkout -q -b "$b" main; commit_file "$b" "$b" "$b"; done
+git -C "$R" checkout -q main; commit_file m main main
+git -C "$R" merge -q --no-edit one two >/dev/null 2>&1
+GL_FAIL_ON=--remerge-diff range
+assert "A9 first run fails: two runs" test "$(runs)" = 2
+assert "A9 first run fails: exit 2" test "$RC" = 2
+assert "A9 first run fails: last line" test "$(last)" = "$NOTRUN gitleaks failed (exit 2)"
 
 # git rev-list failing: the octopus merges were never looked for, so a clean first run isn't a pass
 new norevlist

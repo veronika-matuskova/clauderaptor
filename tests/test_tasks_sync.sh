@@ -1078,6 +1078,16 @@ INSIGHTS_CONFIG="$TMP/other.conf" run "$S" "$TMP/t/k16h"
 good "backup A16 INSIGHTS_CONFIG"
 assert "backup A16 INSIGHTS_CONFIG: uploaded" test "$(assets)" = "$asset"
 
+# without the XDG variables, as under the timer, both sources are found in their default folders
+bk k16i; mkdir -p "$HOME/.local/state" "$HOME/.config/clauderaptor"
+mv "$Q" "$HOME/.local/state/pr-queue"; mv "$CONF" "$HOME/.config/clauderaptor/insights.conf"
+env -u XDG_STATE_HOME -u XDG_CONFIG_HOME bash "$S" "$TMP/t/k16i" > "$TMP/out" 2> "$TMP/err"; RC=$?
+assert "backup A16 default folders: exit 0" test "$RC" = 0
+assert "backup A16 default folders: no stderr" test ! -s "$TMP/err"
+assert "backup A16 default folders: queue state in the commit" test "$(in_remote k16i state/pr-queue/reviews/r.md)" = review
+assert "backup A16 default folders: uploaded" test "$(assets)" = "$asset"
+rm -r "$HOME/.local/state/pr-queue" "$HOME/.config/clauderaptor"
+
 # backup A17: the upstream remote's URL names the repo
 i=0
 for url in https://github.com/own-er/re.po.git https://github.com/own-er/re.po https://github.com/own-er/re.po/ git@github.com:own-er/re.po.git \

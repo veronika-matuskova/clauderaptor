@@ -649,7 +649,7 @@ esac
 EOF2
 chmod +x "$BIN/gh"
 unset INSIGHTS_CONFIG TASKS_SYNC_BACKUP_TIMEOUT
-Q="$XDG_STATE_HOME/pr-queue"; CONF="$XDG_CONFIG_HOME/clauderaptor/insights.conf"; DB="$TMP/made up.db"
+Q="$XDG_STATE_HOME/pr-queue"; CONF="$XDG_CONFIG_HOME/clauderaptor/insights.conf"; DB="$TMP/made up #1? %41.db"   # with characters that mean something in a URI
 asset="stats-$today.db.gz"
 # sql <db> <statement>...: runs them and prints the rows
 sql() {
@@ -670,7 +670,7 @@ bk() {
   mkdir -p "$Q/reviews" "$Q/briefs" "${CONF%/*}"
   echo '{"n": 1}' > "$Q/events.jsonl"; echo review > "$Q/reviews/r.md"; echo brief > "$Q/briefs/b.md"
   sql "$DB" "CREATE TABLE runs (n)" "INSERT INTO runs VALUES (1), (2)"
-  printf 'stats_ingest=/nowhere/ingest.py\nstats_db="%s"\n' "$DB" > "$CONF"
+  printf 'echo "a settings file may print"\nstats_ingest=/nowhere/ingest.py\nstats_db="%s"\n' "$DB" > "$CONF"
 }
 # old <n> [days apart]: a release with <n> dated copies, the newest from yesterday
 old() { local i; mkdir -p "$GH_REL"; for ((i = 1; i <= $1; i++)); do echo old > "$GH_REL/stats-$(date -d "$today -$((i * ${2:-1})) days" +%F).db.gz"; done; }
@@ -809,6 +809,14 @@ TMPDIR="$TMP/tmpdir" run "$S" "$TMP/t/k9"
 good "backup A19"
 assert "backup A19 the temp folder was in TMPDIR" grep -qF "release upload state-backup $TMP/tmpdir/" "$GH_LOG"
 assert "backup A19 good run: no temp files" test -z "$(ls -A "$TMP/tmpdir")"
+# killed while gh runs
+rm -f "$GH_LOG.pid"
+GH_HANG_ON=upload TASKS_SYNC_BACKUP_TIMEOUT=60 TMPDIR="$TMP/tmpdir" bash "$S" "$TMP/t/k9" >/dev/null 2>&1 & killed=$!
+for _ in $(seq 300); do [ ! -s "$GH_LOG.pid" ] || break; sleep 0.1; done
+assert "backup A19 killed run: it had a temp folder" test -n "$(ls -A "$TMP/tmpdir")"
+kill -TERM "$killed"; wait "$killed" 2>/dev/null
+assert "backup A19 killed run: no temp files" test -z "$(ls -A "$TMP/tmpdir")"
+kill -KILL "$(cat "$GH_LOG.pid")"; rm -f "$GH_LOG.pid"
 echo x > "$TMP/notdir"
 TMPDIR="$TMP/notdir" run "$S" "$TMP/t/k9"
 failed "backup no temp folder" "stats db backup failed: mktemp: "
@@ -932,6 +940,14 @@ GL_LEAK_IN=state/pr-queue run "$S" "$TMP/t/k15"
 failed "backup A15 only the copy" "queue state backup failed: $LEAK"
 assert_contains "backup A15 only the copy: nothing to commit" "$OUT" "tasks-sync: nothing to commit"
 assert "backup A15 only the copy: no commit" test "$(count "$TMP/t/k15")" = "$((before + 1))"
+# the copy can't be left out: nothing is committed
+echo more > "$TMP/t/k15/b.txt"
+printf '#!/bin/bash\n[[ " $* " != *" reset "* ]] || { echo "made-up reset error"; exit 1; }\nexec %s "$@"\n' "$(command -v git)" > "$BIN/git"; chmod +x "$BIN/git"
+GL_LEAK_IN=state/pr-queue run "$S" "$TMP/t/k15"
+rm "$BIN/git"
+failed "backup A15 reset fails" "$LEAK; reset failed: made-up reset error"
+assert "backup A15 reset fails: no commit" test "$(count "$TMP/t/k15")" = "$((before + 1))"
+git -C "$TMP/t/k15" checkout -q HEAD -- b.txt
 # a leak elsewhere, with the queue copy staged too: nothing is committed
 echo again > "$TMP/t/k15/a.txt"
 GL_LEAK_IN=a.txt run "$S" "$TMP/t/k15"
@@ -975,7 +991,7 @@ assert "backup A16 INSIGHTS_CONFIG: uploaded" test "$(assets)" = "$asset"
 
 # backup A17: the upstream remote's URL names the repo
 i=0
-for url in https://github.com/own-er/re.po.git https://github.com/own-er/re.po git@github.com:own-er/re.po.git \
+for url in https://github.com/own-er/re.po.git https://github.com/own-er/re.po https://github.com/own-er/re.po/ git@github.com:own-er/re.po.git \
            ssh://git@github.com/own-er/re.po.git https://made-up-token@github.com/own-er/re.po.git; do
   i=$((i + 1)); bk "k17$i" "$url"; old 7
   run "$S" "$TMP/t/k17$i"

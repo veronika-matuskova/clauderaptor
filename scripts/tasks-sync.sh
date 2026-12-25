@@ -28,6 +28,8 @@
 #   - The stats app's db (stats_db in the settings file of scripts/insights.sh) is copied, checked, gzipped and
 #     uploaded as stats-<YYYY-MM-DD>.db.gz to the GitHub release state-backup of the repo the sync pushes to. The 7
 #     newest are kept. The step is stopped after $TASKS_SYNC_BACKUP_TIMEOUT seconds (300). It needs python3 and gh.
+#     Replacing a file deletes it first, so the copy is uploaded as new-stats-<YYYY-MM-DD>-<time>.db.gz before that. This
+#     one is removed after the upload of the day's file. After a failed one it stays: it may be the day's only copy.
 #   A step with nothing to back up (no queue folder, no settings file, no stats_db in it, no db, a remote that isn't on
 #   github.com) prints one line saying so, and isn't a failure.
 # Output: "tasks-sync: committed <n> file(s) as sync: <date>" or "nothing to commit", then
@@ -162,7 +164,7 @@ backup_queue() {
 # shellcheck disable=SC2329  # run by backup_stats
 stats_step() {
   local conf="$1" dir="$2" branch="$3" tmp="$4" skip="tasks-sync: stats db not backed up:" tag=state-backup
-  local db remote url repo file out old name
+  local db remote url repo file new out list days last names name day
   [ -f "$conf" ] || { echo "$skip no settings file $conf"; exit 0; }
   # shellcheck source=/dev/null  # a config file, of Bash syntax
   db="$(unset stats_db; . "$conf" >/dev/null 2>&1 || exit 1; printf '%s' "${stats_db:-}")" ||
@@ -178,6 +180,7 @@ stats_step() {
   command -v gh >/dev/null || { echo "gh not found"; exit 1; }
 
   file="stats-$(date +%F).db.gz"
+  new="new-${file%.db.gz}-$(date +%H%M%S%N).db.gz"   # a name of its own in each run: never replaces an earlier one
   python3 -I -c '
 import gzip, os, shutil, sqlite3, sys
 from urllib.parse import quote
@@ -197,20 +200,31 @@ try:
         shutil.copyfileobj(f, g)
 except (sqlite3.Error, OSError) as e:
     sys.exit(str(e))
-' "$db" "$tmp/copy.db" "$tmp/$file" 2>&1 || exit 1
+' "$db" "$tmp/copy.db" "$tmp/$new" 2>&1 || exit 1
 
   if ! out="$(gh release view "$tag" --repo "$repo" 2>&1)"; then
     [[ "$out" == *"release not found"* ]] || { echo "gh release view: $out"; exit 1; }
     out="$(gh release create "$tag" --repo "$repo" --title "State backup" \
       --notes "Daily copies of the stats db, made by tasks-sync.sh" 2>&1)" || { echo "gh release create: $out"; exit 1; }
   fi
+  out="$(gh release upload "$tag" "$tmp/$new" --repo "$repo" 2>&1)" || { echo "gh release upload: $out"; exit 1; }
+  # --clobber deletes the day's earlier copy before it uploads: if this fails, $new is the good copy
+  out="$(mv "$tmp/$new" "$tmp/$file" 2>&1)" || { echo "$out"; exit 1; }
   out="$(gh release upload "$tag" "$tmp/$file" --clobber --repo "$repo" 2>&1)" ||
     { echo "gh release upload: $out"; exit 1; }
   # Only after today's upload: failing uploads never use up the old copies
-  old="$(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name' 2>&1)" ||
-    { echo "gh release view: $old"; exit 1; }
-  old="$(grep -Ex 'stats-[0-9]{4}-[0-9]{2}-[0-9]{2}\.db\.gz' <<< "$old" | LC_ALL=C sort -r | tail -n +8)"
-  for name in $old; do
+  list="$(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[] | "\(.state) \(.name)"' 2>&1)" ||
+    { echo "gh release view: $list"; exit 1; }
+  # The days with a good copy, newest first, and the last one kept. A failed upload can leave an empty asset, whose state
+  # isn't "uploaded": it doesn't count.
+  days="$(sed -nE 's/^uploaded stats-([0-9]{4}-[0-9]{2}-[0-9]{2})\.db\.gz$/\1/p' <<< "$list" | LC_ALL=C sort -r)"
+  last="$(sed -n 7p <<< "$days")"
+  names="$(sed -nE 's/^[^ ]+ ((new-stats-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]+|stats-[0-9]{4}-[0-9]{2}-[0-9]{2})\.db\.gz)$/\1/p' <<< "$list" |
+    LC_ALL=C sort -r)"
+  for name in $names; do
+    day="${name#*stats-}"; day="${day:0:10}"
+    # Deleted: what is older than the 7 newest, and a new-stats file whose day has its good copy
+    [[ "$day" < "$last" ]] || { [[ "$name" == new-* ]] && grep -qxF "$day" <<< "$days"; } || continue
     out="$(gh release delete-asset "$tag" "$name" --yes --repo "$repo" 2>&1)" ||
       { echo "gh release delete-asset $name: $out"; exit 1; }
   done

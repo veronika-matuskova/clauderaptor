@@ -6,6 +6,7 @@
 source "$(dirname "$0")/lib.sh"
 
 S="$ROOT/scripts/tasks-sync.sh"
+unset INSIGHTS_CONFIG TASKS_SYNC_BACKUP_TIMEOUT
 export HOME="$TMP/home"; mkdir -p "$HOME"
 export XDG_CONFIG_HOME="$TMP/config"
 export XDG_STATE_HOME="$TMP/state"   # the status file goes here, never in the real state folder
@@ -628,27 +629,30 @@ assert "scan A17 setup.sh install line" grep -qE "^#   install .*the private rep
 # --- the backups of the queue state and the stats db (request 51). Its A-numbers are 51's: named "backup A<n>"
 # gh stub: logs its arguments; the release is the folder $GH_REL (missing: "release not found"), its files the assets.
 # GH_FAIL_ON=<step> fails that step with two lines, GH_HANG_ON=<step> hangs it, deaf to TERM
-# (view, create, upload, list, delete-asset)
+# (view, create, upload-new: of a new-stats file, upload: of any other, list, delete-asset).
+# Like the real gh, an upload with --clobber deletes the old asset first, also when it then fails or hangs.
+# GH_PARTIAL=1: a failed upload leaves an empty asset; the list gives an empty one the state "starter".
 export GH_LOG="$TMP/gh.log" GH_REL="$TMP/release"
 cat > "$BIN/gh" <<'EOF2'
 #!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 [ "$1" = release ] && [ "$3" = state-backup ] || { echo "gh stub: unexpected: $*"; exit 1; }
-step="$2"; [[ "$*" != *"--json assets --jq .assets[].name"* ]] || step=list
+step="$2"; [[ "$*" != *'--json assets --jq .assets[] | "\(.state) \(.name)"' ]] || step=list
+[ "$step" != upload ] || [[ "${4##*/}" != new-stats-* ]] || step=upload-new
+[[ "$step" != upload* ]] || [[ "$*" != *--clobber* ]] || rm -f "$GH_REL/${4##*/}"
 [ "${GH_HANG_ON:-}" != "$step" ] || { echo $$ > "$GH_LOG.pid"; trap '' TERM; exec sleep 60; }
-[ "${GH_FAIL_ON:-}" != "$step" ] || { echo "HTTP 500: made-up $step error" >&2; echo "second line" >&2; exit 1; }
+[ "${GH_FAIL_ON:-}" != "$step" ] || { [[ "${GH_PARTIAL:-}$step" != 1upload* ]] || : > "$GH_REL/${4##*/}"; echo "HTTP 500: made-up $step error" >&2; echo "second line" >&2; exit 1; }
 [ "$step" = create ] || [ -d "$GH_REL" ] || { echo "release not found" >&2; exit 1; }
 case "$step" in
   view) echo "title: State backup" ;;
   create) mkdir "$GH_REL" ;;
-  upload) [ ! -e "$GH_REL/${4##*/}" ] || [[ "$*" == *--clobber* ]] || { echo "asset exists"; exit 1; }
+  upload|upload-new) [ ! -e "$GH_REL/${4##*/}" ] || { echo "asset exists"; exit 1; }
           cp "$4" "$GH_REL/" ;;
-  list) ls "$GH_REL" ;;
+  list) for f in "$GH_REL"/*; do if [ -s "$f" ]; then echo "uploaded ${f##*/}"; else echo "starter ${f##*/}"; fi; done ;;
   delete-asset) [[ "$*" == *--yes* ]] || { echo "asks first"; exit 1; }; rm "$GH_REL/$4" ;;
 esac
 EOF2
 chmod +x "$BIN/gh"
-unset INSIGHTS_CONFIG TASKS_SYNC_BACKUP_TIMEOUT
 Q="$XDG_STATE_HOME/pr-queue"; CONF="$XDG_CONFIG_HOME/clauderaptor/insights.conf"; DB="$TMP/made up #1? %41.db"   # with characters that mean something in a URI
 asset="stats-$today.db.gz"
 # sql <db> <statement>...: runs them and prints the rows
@@ -678,7 +682,16 @@ assets() { find "$GH_REL" -type f -printf '%f\n' | LC_ALL=C sort; }
 dated() { assets | grep -cE '^stats-[0-9-]+\.db\.gz$'; }
 in_remote() { git -C "$TMP/rem/$1.git" show "main:$2"; }
 remote_files() { git -C "$TMP/rem/$1.git" ls-tree -r --name-only main; }
-unpack() { rm -f "$TMP/got.db"; gzip -dc "$GH_REL/$asset" > "$TMP/got.db"; }
+# unpack [asset]: today's file, or that one, as $TMP/got.db
+unpack() { rm -f "$TMP/got.db"; gzip -dc "$GH_REL/${1:-$asset}" > "$TMP/got.db"; }
+# holds <name> <asset> <n>: the asset is a good copy of the db whose newest row is <n>
+holds() {
+  assert "$1: $2 is there" test -s "$GH_REL/$2"
+  unpack "$2"
+  assert "$1: $2 is a good db" test "$(sql "$TMP/got.db" "PRAGMA integrity_check")" = ok
+  assert "$1: $2 has row $3" test "$(sql "$TMP/got.db" "SELECT max(n) FROM runs")" = "$3"
+}
+new_files() { assets | grep '^new-'; }
 # synced <name> <repo>: the tasks change is in the remote
 synced() { assert "$1: tasks change pushed" test "$(in_remote "$2" a.txt)" = changed; }
 good() { assert "$1: exit 0" test "$RC" = 0; assert "$1: no stderr" test -z "$ERR"; status_ok "$1"; }
@@ -716,6 +729,9 @@ assert "backup A6 one file for today" test "$(assets)" = "$asset"
 unpack
 assert "backup A6 has the new row" test "$(sql "$TMP/got.db" "SELECT max(n) FROM runs")" = 3
 assert "backup A6 --clobber" grep -qE "^release upload state-backup .*/$asset --clobber --repo made-up/k1$" "$GH_LOG"
+assert "backup A6 a new-stats file first, without --clobber" \
+  test "$(grep '^release upload' "$GH_LOG" | sed -E "s/ [^ ]*\/(new-stats-$today-)[0-9]+(\.db\.gz)/ \1N\2/; s/ [^ ]*\/stats-/ stats-/" | tr '\n' ';')" = \
+  "release upload state-backup new-stats-$today-N.db.gz --repo made-up/k1;release upload state-backup $asset --clobber --repo made-up/k1;"
 
 # backup A4: rows still in the write-ahead log of a program that has the db open are in the copy
 bk k4
@@ -742,6 +758,16 @@ good "backup A4 killed writer"; unpack
 assert "backup A4 killed writer: row copied" test "$(sql "$TMP/got.db" "SELECT max(n) FROM runs")" = 9
 assert "backup A4 killed writer: source unchanged" cmp "$TMP/before.db" "$DB"
 rm -f "$DB"-*
+
+# a relative stats_db is taken from the current folder, as in insights.sh
+bk k4c; mkdir -p "$TMP/reldir"; mv "$DB" "$TMP/reldir/rel.db"; echo 'stats_db=rel.db' > "$CONF"
+here="$PWD"; cd "$TMP/reldir" || exit 1
+run "$S" "$TMP/t/k4c"
+cd "$here" || exit 1
+good "backup A4 relative stats_db"; synced "backup A4 relative stats_db" k4c
+assert "backup A4 relative stats_db: uploaded" test "$(assets)" = "$asset"
+unpack
+assert "backup A4 relative stats_db: rows" test "$(sql "$TMP/got.db" "SELECT n FROM runs" | tr '\n' ' ')" = "1 2 "
 
 # backup A2: no lock files, and only the results of each repo's folder
 bk k2; echo l > "$Q/run.lock"; echo l > "$Q/reviews/deep.lock"; echo loose > "$Q/repos.txt"
@@ -773,7 +799,7 @@ for n in 6 7 8; do   # and today's: 7, 8, 9
   rm -rf "$GH_REL"; old "$n"; before="$(assets)"; : > "$GH_LOG"
   run "$S" "$TMP/t/k7"
   good "backup A7 $n old"
-  assert "backup A7 $n old: $((n - 6)) deleted" test "$(grep -c delete-asset "$GH_LOG")" = "$((n - 6))"
+  assert "backup A7 $n old: $((n - 6)) deleted" test "$(grep -c 'delete-asset state-backup stats-' "$GH_LOG")" = "$((n - 6))"
   assert "backup A7 $n old: the 6 newest and today's stay" test "$(assets)" = "$(printf '%s\n' "$before" "$asset" | tail -n 7)"
 done
 rm -rf "$GH_REL"; old 9 21; before="$(assets)"
@@ -783,11 +809,11 @@ assert "backup A7 weeks apart: 7 stay" test "$(assets)" = "$(printf '%s\n' "$bef
 
 # backup A8: other files are not counted and stay
 bk k8; old 6
-others="notes.txt stats-old.db.gz stats-2020-01-01.db.gz.txt my-stats-2020-01-01.db.gz stats-2020-01-01xdb.gz"
+others="notes.txt new-notes.txt new-stats-2020-01-01.db.gz my-new-stats-2020-01-01-1.db.gz stats-2020-01-01-1.db.gz stats-old.db.gz stats-2020-01-01.db.gz.txt my-stats-2020-01-01.db.gz stats-2020-01-01xdb.gz"
 for f in $others; do echo other > "$GH_REL/$f"; done
 run "$S" "$TMP/t/k8"
 good "backup A8"
-assert "backup A8 nothing deleted at 7" test "$(grep -c delete-asset "$GH_LOG")" = 0
+assert "backup A8 nothing deleted at 7" test "$(grep -c 'delete-asset state-backup stats-' "$GH_LOG")" = 0
 old 9; run "$S" "$TMP/t/k8"
 good "backup A8 with 9 old"
 for f in $others; do assert "backup A8 $f stays" test -e "$GH_REL/$f"; rm -f "$GH_REL/$f"; done
@@ -796,10 +822,14 @@ assert "backup A8 7 copies stay" test "$(dated)" = 7
 # backup A9, A11, A19: a failed upload deletes nothing, and leaves no temp files
 mkdir -p "$TMP/tmpdir"
 bk k9; old 9; before="$(assets)"
+GH_FAIL_ON=upload-new run "$S" "$TMP/t/k9"
+failed "backup A9 first upload" "stats db backup failed: gh release upload: HTTP 500: made-up upload-new error second line"
+assert "backup A9 first upload: all 9 stay, nothing else" test "$(assets)" = "$before"
+assert "backup A9 first upload: no second one" test "$(grep -c 'release upload' "$GH_LOG")" = 1
 GH_FAIL_ON=upload TMPDIR="$TMP/tmpdir" run "$S" "$TMP/t/k9"
 failed "backup A9" "stats db backup failed: gh release upload: HTTP 500: made-up upload error second line"
 synced "backup A11 upload fails" k9
-assert "backup A9 all 9 stay" test "$(assets)" = "$before"
+assert "backup A9 all 9 stay" test "$(assets | grep '^stats-')" = "$before"
 assert "backup A9 no delete-asset" test "$(grep -c delete-asset "$GH_LOG")" = 0
 assert "backup A19 failed upload: no temp files" test -z "$(ls -A "$TMP/tmpdir")"
 GH_FAIL_ON=list run "$S" "$TMP/t/k9"
@@ -820,6 +850,64 @@ kill -KILL "$(cat "$GH_LOG.pid")"; rm -f "$GH_LOG.pid"
 echo x > "$TMP/notdir"
 TMPDIR="$TMP/notdir" run "$S" "$TMP/t/k9"
 failed "backup no temp folder" "stats db backup failed: mktemp: "
+
+# backup A9: a second run on a day never leaves the release without a good copy of that day
+bk k9b; run "$S" "$TMP/t/k9b"; good "backup A9 same day"
+sql "$DB" "INSERT INTO runs VALUES (3)"
+GH_FAIL_ON=upload-new GH_PARTIAL=1 run "$S" "$TMP/t/k9b"
+failed "backup A9 same day, first upload" "stats db backup failed: gh release upload: HTTP 500"
+holds "backup A9 same day, first upload" "$asset" 2
+rm "$GH_REL"/new-*
+GH_FAIL_ON=upload run "$S" "$TMP/t/k9b"
+failed "backup A9 same day, second upload" "stats db backup failed: gh release upload: HTTP 500: made-up upload error second line"
+only="$(new_files)"
+assert "backup A9 same day, second upload: only the new-stats file is left" test "$(assets)" = "$only"
+holds "backup A9 same day, second upload" "$only" 3
+# that file is now the day's only copy: no later failure touches it, and it doesn't make the next run fail
+sql "$DB" "INSERT INTO runs VALUES (4)"
+for step in upload-new upload list; do
+  GH_FAIL_ON="$step" GH_PARTIAL=1 run "$S" "$TMP/t/k9b"
+  failed "backup A9 only copy, $step fails" "stats db backup failed: gh release "
+  holds "backup A9 only copy, $step fails" "$only" 3
+done
+run "$S" "$TMP/t/k9b"
+good "backup A9 only copy, good run"
+assert "backup A9 only copy, good run: today's file alone" test "$(assets)" = "$asset"
+holds "backup A9 only copy, good run" "$asset" 4
+# the new-stats file can't be removed: the day's file is good, and the next run removes both
+sql "$DB" "INSERT INTO runs VALUES (5)"
+GH_FAIL_ON=delete-asset run "$S" "$TMP/t/k9b"
+left="$(new_files)"
+failed "backup A9 removal fails" "stats db backup failed: gh release delete-asset $left: HTTP 500: made-up delete-asset error second line"
+holds "backup A9 removal fails" "$asset" 5
+holds "backup A9 removal fails" "$left" 5
+run "$S" "$TMP/t/k9b"
+good "backup A9 after a failed removal"
+assert "backup A9 after a failed removal: today's file alone" test "$(assets)" = "$asset"
+# stopped by the time limit during the second upload
+sql "$DB" "INSERT INTO runs VALUES (6)"; rm -f "$GH_LOG.pid"
+GH_HANG_ON=upload TASKS_SYNC_BACKUP_TIMEOUT=2 run "$S" "$TMP/t/k9b"
+[ ! -s "$GH_LOG.pid" ] || kill -KILL "$(cat "$GH_LOG.pid")"
+rm -f "$GH_LOG.pid"
+failed "backup A9 second upload hangs" "stats db backup failed: timed out after 2 seconds"
+assert "backup A9 second upload hangs: the old file is gone" test ! -e "$GH_REL/$asset"
+holds "backup A9 second upload hangs" "$(new_files)" 6
+
+# backup A7, A9: new-stats files of earlier days
+day() { date -d "$today -$1 days" +%F; }
+bk k9c; old 6 2   # with today's: 7 good days, the last 12 days ago
+: > "$GH_REL/stats-$(day 1).db.gz"; : > "$GH_REL/stats-$(day 13).db.gz"   # empty: a failed upload
+for n in 1 2 11 13; do echo new > "$GH_REL/new-stats-$(day $n)-1.db.gz"; done
+want="$(assets | grep -vxF -e "stats-$(day 13).db.gz" -e "new-stats-$(day 2)-1.db.gz" -e "new-stats-$(day 13)-1.db.gz")"
+run "$S" "$TMP/t/k9c"
+good "backup A9 earlier days"
+assert "backup A9 earlier days: only copies stay, the replaced and the too old go" \
+  test "$(assets)" = "$(printf '%s\n' "$want" "$asset" | LC_ALL=C sort)"
+# under 7 good days nothing is too old
+bk k9d; old 5; echo new > "$GH_REL/new-stats-$(day 99)-1.db.gz"
+run "$S" "$TMP/t/k9d"
+good "backup A9 6 good days"
+assert "backup A9 6 good days: the old only copy stays" test "$(new_files)" = "new-stats-$(day 99)-1.db.gz"
 
 # backup A10: a damaged db is not uploaded
 bk k10; echo "this is not a database, only a line of text" > "$DB"
@@ -996,8 +1084,8 @@ for url in https://github.com/own-er/re.po.git https://github.com/own-er/re.po h
   i=$((i + 1)); bk "k17$i" "$url"; old 7
   run "$S" "$TMP/t/k17$i"
   good "backup A17 $url"
-  assert "backup A17 $url: view, upload, list, delete" test "$(cut -d' ' -f2 "$GH_LOG" | tr '\n' ' ')" = "view upload view delete-asset "
-  assert "backup A17 $url: --repo in every call" test "$(grep -cE -- '--repo own-er/re\.po( |$)' "$GH_LOG")" = 4
+  assert "backup A17 $url: view, uploads, list, deletes" test "$(cut -d' ' -f2 "$GH_LOG" | tr '\n' ' ')" = "view upload upload view delete-asset delete-asset "
+  assert "backup A17 $url: --repo in every call" test "$(grep -cE -- '--repo own-er/re\.po( |$)' "$GH_LOG")" = 6
   assert_not_contains "backup A17 $url: no token in stdout" "$OUT" made-up-token
 done
 bk k17s; git init -q --bare -b main "$TMP/rem/second.git"
@@ -1021,7 +1109,8 @@ rm -rf "$Q" "$CONF"
 run "$S" --help
 for pat in state/pr-queue state-backup TASKS_SYNC_BACKUP_TIMEOUT; do assert_contains "backup A20 help: $pat" "$OUT" "$pat"; done
 for pat in state/pr-queue state-backup TASKS_SYNC_BACKUP_TIMEOUT 'queue state backup failed: <error>' \
-           'stats db backup failed: <error>' 'gh release download state-backup'; do
+           'stats db backup failed: <error>' 'gh release download state-backup' \
+           "--pattern 'new-stats-<date>-<time>.db.gz'" "may be the day's only good copy"; do
   assert_contains "backup A20 README section: $pat" "$section" "$pat"
 done
 assert_not_contains "backup A20 README: the run may use the network" "$section" "the network wasn't touched"

@@ -61,15 +61,12 @@
 # approved by the user): the review checks the change against each criterion. A judge gets it to check the
 # findings that name a criterion, not to look for others. (The cache doesn't go by the brief: a commit reviewed
 # as ready without one isn't reviewed again with one.)
-# REVIEW_SNIFF=<file> gives a judge the commit's sniff file (pr-queue.sh's <branch>-<sha>-sniff.md: the reviews'
-# Sniff: requests and their flags, and the findings' file references that sniff.sh --findings marked
+# REVIEW_SNIFF=<file> gives a judge the commit's sniff file (pr-queue.sh's <branch>-<sha>-sniff.md: the findings'
+# file references that sniff.sh --findings marked
 # "reference not found"), to use only for the findings it concerns; a missing file exits 2.
-# A code or test review is told that it may ask for a sniff of a claim it doubts (in the brief, or in the code's
-# comments or docs), with at most max_sniff_requests lines "Sniff: <claim> | <where> | <why>" (sniff.conf, or
-# $SNIFF_CONFIG; not told without a valid value), which pr-queue.sh checks at the commit. It also gets the branch's
-# earlier sniff files, <branch>-<sha>-sniff.md of commits HEAD descends from (HEAD's too), oldest first (by the
-# file's time, of the same second the older commit's first), found like a judge's earlier rulings; none: no such
-# line. The judge, plan and sniff prompts are told neither.
+# A code or test review gets the branch's earlier sniff files, <branch>-<sha>-sniff.md of commits HEAD descends
+# from (HEAD's too), oldest first (by the file's time, of the same second the older commit's first), found like a
+# judge's earlier rulings; none: no such line. The judge, plan and sniff prompts don't get that line.
 # A code or test review also gets the branch's earlier judge files, <branch>-<sha>-judge.md, found the same way
 # (HEAD's own too; none: no such line), with the rule that a finding an earlier ruling REJECTED or DOWNGRADED is
 # not raised again unless the review has new evidence and says what it is (a CONFIRMED one is raised again if the
@@ -286,19 +283,6 @@ earlier_files() {
   done
   sort -k1,1n -k2,2n <<<"$list" | cut -d' ' -f3- | sed '/^$/d'
 }
-# asking: the paragraph that tells a code or test review how to ask for a sniff; empty when sniff.conf has no
-# valid max_sniff_requests (the queue would run none).
-asking() {
-  local max
-  # shellcheck source=/dev/null  # a config file, checked by the tests instead
-  max="$(unset max_sniff_requests; . "${SNIFF_CONFIG:-$HERE/sniff.conf}" >/dev/null 2>&1; echo "${max_sniff_requests:-}")"
-  if [[ "$max" =~ ^[0-9]+$ ]]; then
-    printf '%s' "If you doubt a claim in the brief or in the code's comments or docs (a file, line, test, function \
-or run it names), you may ask the queue to check it: add a line \"Sniff: <claim> | <where> | <why>\" (the claim, \
-the file:line where it is made, and why you doubt it), at most $max such lines. The queue checks them mechanically \
-with sniff.sh at commit $sha, after your review, and gives the results to the judge and to the next review."
-  fi
-}
 # sniffs: the line that gives a code or test review the branch's earlier sniff files (the queue's
 # <branch>-<sha>-sniff.md); empty without one.
 sniffs() {
@@ -352,7 +336,6 @@ in your system prompt, otherwise \"Verdict: ready\". If the skill is not availab
 criteria, approved by the user). For each acceptance criterion the change doesn't meet, add an important finding \
 that names it (e.g. A2) and says what is missing."
     fi
-    ask="$(asking)"; if [ -n "$ask" ]; then prompt+=" $ask"; fi
     ask="$(sniffs)"; if [ -n "$ask" ]; then prompt+=" $ask"; fi
     ask="$(rulings)"; if [ -n "$ask" ]; then prompt+=" $ask"; fi
     title="Review of $branch at $sha (/code-review $level, "
@@ -376,8 +359,6 @@ that names it (e.g. A2) and says what is missing."
   add a must-fix finding of category missing that names it (e.g. A2).
   A criterion whose Check is a command and its output, or a manual check, needs no test of its own."
     fi
-    ask="$(asking)"; if [ -n "$ask" ]; then task+="
-- $ask"; fi
     ask="$(sniffs)"; if [ -n "$ask" ]; then task+="
 - $ask"; fi
     ask="$(rulings)"; if [ -n "$ask" ]; then task+="

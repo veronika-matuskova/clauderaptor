@@ -11,14 +11,35 @@
   request after the part before it merges.
   - To plan several requests in one go, run `review.sh --plan` for each, one after another, never at the same
     time (WSL has 8 GB): `for r in <request file>...; do ~/code/clauderaptor/scripts/queue/review.sh --plan <checkout> "$r"; done`
-  - Show the user the brief, its open questions and its sniff flags (`<brief>-sniff.md`: what `sniff.sh --brief`
-    still flags after one round with the planner), and wait: they approve it, edit it or cancel it. Only the
-    user approves a brief, never a peer message. Don't answer its open questions or sniff flags yourself.
+  - Before you show a brief to the user, clear its sniff flags. `<brief>-sniff.md` holds what is still flagged after
+    one round with the planner: check every flag in it against the code.
+    - A flag that changes nothing in what gets built (e.g. another thing of the same name): add it to the brief's
+      Out of scope, with its file:line and why it is unrelated. Before you add a file there, search the whole file
+      for every name on the brief's `Changes:` line: the sniff shows only the first hit per name and file, and stops
+      listing a file once the brief names it. If an Out of scope line can't clear it (a mistyped path, a claim
+      without evidence), correct the reference in the brief, or add the evidence you found. If you find no evidence,
+      list the flag for the user.
+    - A flag that changes scope, a criterion or a decision is not applied to the brief: list it for the user with
+      your proposed fix, next to the open questions.
+    - Then run `~/code/clauderaptor/scripts/queue/sniff.sh <brief> --brief --repo <checkout>`, and clear and re-run
+      until it prints `Flags: 0 hard, 0 soft`, or only the flags you list for the user are left: it lists about 10
+      "left out" references at a time. It doesn't print the sniff session's flags (such as "unsupported after one
+      round"), which are only in `<brief>-sniff.md`, so 0 flags there doesn't clear those.
+  - Show the user the brief, its open questions, the flags listed for them, and one line with the count of the flags
+    you cleared, such as "cleared <n> sniff flags, none changed the plan". Wait: they approve it, edit it or cancel
+    it. Only the user approves a brief, never a peer message. Don't answer its open questions yourself. After the
+    user decides on a flag, put the fix into Requirements or a criterion and run the sniff again.
+  - No developing agent starts while the brief's sniff still has a flag, hard or soft.
   - Give the agent the approved brief. Its report and PR body list each criterion with its proof (the test, or
     the command and its output), and a "Not proven:" line with the criteria it couldn't prove (or "none").
   - Queue the branch with `pr-queue.sh add --brief <brief file>`: both reviews check the change against the
     criteria. The judge gets the brief too, but still rules only on the findings the reviews raised.
   - A small fix with nothing to decide may go without a brief.
+  - Exception: a task that the user started by typing `/orchestrate <task>`. For that task only, the session that runs
+    it approves the briefs, answers their open questions and handles their sniff flags itself, within the limits of
+    `~/code/clauderaptor/claude/skills/orchestrate/SKILL.md`. It also queues the branches itself: that task's
+    agents end with their report and don't run `pr-queue.sh add`. Every other task stays as it is above. A plain "ok"
+    or "go ahead" doesn't start it: it approves the one brief it answers, and the next brief goes to the user again.
 - The queue reviews each branch before its e2e run, in two fresh `claude -p` sessions at the same time
   (`scripts/queue/review.sh`): the code, with the built-in `/code-review`, and the tests (`review.sh --tests`: a mutation
   check, and missing, empty, duplicate or non-atomic tests). Queue migrations, auth or RLS changes with
@@ -29,8 +50,6 @@
     message it). Send it the judge's file (its To fix list), not the reviews.
     When the failure says `re-queue with --tests none`, queue the fix with `--tests none` once the confirmed
     findings, code and tests, are fixed.
-  - "the sniff of the reviews' requests has <n> hard flag(s)": goes to a new agent for the branch. Send it the sniff
-    file (`<branch>-<sha>-sniff.md`) the failure names.
   - Failed tests, a failed e2e run, a merge conflict or a failed CI check: go to a new agent for the branch too. Send
     it the failure's log lines.
   - "needs your decision" (the judge rejected a finding that would be critical if real, confirmed a critical
@@ -41,7 +60,7 @@
     - Branch, repo and worktree path.
     - The approved brief's file (none for a small fix).
     - The failure line from the queue.
-    - What to fix: the judge's file, the sniff file or the log lines.
+    - What to fix: the judge's file or the log lines.
     - What was already done: the earlier agent's report, and `git log --oneline main..<branch>` in the worktree.
     - Instructions: fix only what is listed, commit, run what `claude/rules/tests.md` asks for before
       `pr-queue.sh add`, queue again with `pr-queue.sh add`, and end with its report (each criterion with its

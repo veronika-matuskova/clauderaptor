@@ -124,7 +124,7 @@
 # Findings mode (--findings, for a code or test review that needs changes; pr-queue.sh runs it before the judge):
 # a finding is the review's claim, so a reference it gets wrong is the review's mistake, not the agent's. It
 # checks only the file references above (a file, a file:line, a file:line:col as that line, a range by its end),
-# on every line of the review except a "Sniff:" request line (pr-queue.sh sniffs those) and, on a line, the text
+# on every line of the review except a "Sniff:" line (a claim, not a finding) and, on a line, the text
 # from its first "Fix:" (any case) on, which may name a file to add. Its marker words ("new", "add", ...) don't
 # leave a line alone here. A reference is found if it holds at the commit or at its base: the merge-base with the
 # default branch (found as for a review's diff, above), so a line or file that is only on the old side of the
@@ -868,7 +868,7 @@ def default_branch():
     return ""
 
 # --- findings mode (--findings): a review's file references, at the commit or its base ---
-SNIFF_REQUEST_RE = re.compile(r"^\s*(?:[-*+]\s+|[0-9]+[.)]\s+)?[*_]*Sniff[*_]*:")   # as pr-queue.sh reads them
+SNIFF_REQUEST_RE = re.compile(r"^\s*(?:[-*+]\s+|[0-9]+[.)]\s+)?[*_]*Sniff[*_]*:")   # a list or emphasis prefix allowed
 FIX_RE = re.compile(r"\bfix[*_`]*:", re.I)
 
 def findings_sniff():

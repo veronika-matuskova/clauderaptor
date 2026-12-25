@@ -1396,30 +1396,19 @@ commit brief3; out="$(REVIEW_BRIEF="$TMP/nope.md" rv "$W")"
 assert_contains "brief: a missing brief -> exit 2" "$out" "exit=2"
 assert_contains "brief: says so"              "$out" "no such brief: $TMP/nope.md"
 
-# --- the reviews' Sniff: requests (pr-queue.sh runs them): how to ask, earlier sniffs, REVIEW_SNIFF for the judge ---
+# --- sniffs: the reviews aren't told to ask for one, and get the earlier ones; REVIEW_SNIFF for the judge ---
 printf 'x.\nVerdict: ready\n' > "$STUB/result"
 commit sniff0; p0="$sha"; commit sniff1; p1="$sha"
 rv "$W" >/dev/null; args="$(cat "$STUB/args")"
-assert_contains "A15 (4a): the code review is told how to ask" "$args" 'add a line "Sniff: <claim> | <where> | <why>"'
-assert_contains "A15 (4a): the code review: at most max_sniff_requests" "$args" "at most 3 such lines"
-assert_contains "A15 (4a): the code review: checked at the commit" "$args" "mechanically with sniff.sh at commit $p1, after your review"
+assert_not_contains "A6 (16-7): the code review isn't told to ask" "$args" "Sniff:"
+assert_not_contains "A6 (16-7): the code review: no doubted claims" "$args" "If you doubt a claim"
+assert_contains "A5 (29): no sniff lines: runs no tests either" "$args" "$norun"
 assert_not_contains "A14 (4a): the code review: no earlier sniff, no line" "$args" "sniff results"
 assert "A11 (4a): a code review's session has no SNIFF_IN_SESSION" test "$(cat "$STUB/env_sniff")" = unset
 rv --tests "$W" >/dev/null; args="$(cat "$STUB/args")"
-assert_contains "A15 (4a): the test review is told how to ask" "$args" '- If you doubt a claim in the brief or in the code'"'"'s comments or docs'
-assert_contains "A15 (4a): the test review: the line" "$args" 'add a line "Sniff: <claim> | <where> | <why>"'
+assert_not_contains "A6 (16-7): the test review isn't told to ask" "$args" "Sniff:"
+assert_not_contains "A6 (16-7): the test review: no doubted claims" "$args" "If you doubt a claim"
 assert_not_contains "A14 (4a): the test review: no earlier sniff, no line" "$args" "sniff results"
-printf 'max_sniff_requests=2\n' > "$TMP/sniff2.conf"; commit sniff1b
-SNIFF_CONFIG="$TMP/sniff2.conf" rv "$W" >/dev/null
-assert_contains "A15 (4a): the limit comes from SNIFF_CONFIG" "$(cat "$STUB/args")" "at most 2 such lines"
-for bad in 'max_sniff_requests=x' 'other=1' 'max_sniff_requests=-1'; do
-  printf '%s\n' "$bad" > "$TMP/sniffbad.conf"; commit "sniffbad$bad"
-  max_sniff_requests=3 SNIFF_CONFIG="$TMP/sniffbad.conf" rv "$W" >/dev/null   # only the file's value counts
-  assert_not_contains "A15 (4a): $bad: not told to ask (the queue would run none)" "$(cat "$STUB/args")" "Sniff: <claim>"
-done
-commit sniffnoconf; SNIFF_CONFIG="$TMP/nope.conf" rv "$W" >/dev/null
-assert_not_contains "A15 (4a): no config file: not told to ask" "$(cat "$STUB/args")" "Sniff: <claim>"
-assert_contains "A5 (29): no sniff lines: runs no tests either" "$(cat "$STUB/args")" "$norun"
 # The branch's earlier sniff files: of commits HEAD descends from, oldest first; not of a commit off the branch
 # or of another repo's branch of the same name.
 printf 'Flags: 0 hard, 0 soft\n' | tee "$REVIEW_DIR/feat-notes-$p0-sniff.md" > "$REVIEW_DIR/feat-notes-$p1-sniff.md"

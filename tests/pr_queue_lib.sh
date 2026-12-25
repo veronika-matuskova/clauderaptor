@@ -100,7 +100,7 @@ unset PR_QUEUE_SPEED_MAX
 # With $TQ/hang, each session logs its pid in $TQ/hung and hangs for 30 s; on TERM it takes 0.5 s to end.
 # $TQ/judge_hang does the same for a judge only. A session whose prompt gives it the change's brief logs its
 # kind and the brief's text in $TQ/brief.log. $TQ/code_sniff, $TQ/tests_sniff and $TQ/judge_sniff: lines (e.g.
-# Sniff: requests) added to that kind's result, before its verdict. A judge given a sniff file also logs
+# findings, or a Sniff: line) added to that kind's result, before its verdict. A judge given a sniff file also logs
 # "judge-sniff <that line>". A sniff session (review.sh --sniff) only logs "sniff <its first line>".
 cat > "$TQ/bin/claude" <<'EOF'
 #!/usr/bin/env bash
@@ -234,18 +234,12 @@ sniffs_of() { find "$PR_QUEUE_DIR/reviews" -name "fix-$1-${2:-*}-sniff.md"; }
 # shellcheck disable=SC2154  # h is set by the part that calls it
 revfile() { echo "$PR_QUEUE_DIR/reviews/fix-$1-$h-$2"; }
 s12() { git -C "$TMP/wt-$1" rev-parse --short=12 HEAD; }
-# The stubs of the fallbacks below (and of the judge's): no temp folder, python3 failing for a program read from stdin.
-mkdir -p "$TQ/failtmp" "$TQ/failpy"; REAL_MKTEMP="$(command -v mktemp)"; REAL_PY="$(command -v python3)"
-# failtmp/mktemp fails for a folder that pr-queue.sh itself asks for (the sniff's), not review.sh's; failpy/python3
-# fails for a program read from stdin (sniff_parse's), as a python3 that is killed would.
+# failtmp/mktemp: no temp folder, for the judge's tests: it fails for a folder that pr-queue.sh itself asks for (the
+# reference check's), not review.sh's.
+mkdir -p "$TQ/failtmp"; REAL_MKTEMP="$(command -v mktemp)"
 cat > "$TQ/failtmp/mktemp" <<EOS
 #!/usr/bin/env bash
 if [ "\$1" = -d ] && tr '\\0' ' ' < /proc/\$PPID/cmdline | grep -q 'pr-queue\.sh'; then exit 1; fi
 exec "$REAL_MKTEMP" "\$@"
 EOS
-cat > "$TQ/failpy/python3" <<EOS
-#!/usr/bin/env bash
-if [ "\$1" = -I ] && [ "\$2" = - ]; then exit 1; fi
-exec "$REAL_PY" "\$@"
-EOS
-chmod +x "$TQ/failtmp/mktemp" "$TQ/failpy/python3"
+chmod +x "$TQ/failtmp/mktemp"

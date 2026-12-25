@@ -180,10 +180,10 @@ assert_contains "A7 (4b): the sniff file has a block for the code review" "$(cat
 
 soft missing reference (line 4): refs4b.txt:500 — reference not found: refs4b.txt:500, but refs4b.txt has 1 lines at $h and isn't at the base $b"
 assert_contains "A7 (4b): the mark names the reference" "$(cat "$sf")" "refs4b.txt:500 — reference not found:"
-assert "A7 (4b): a new sniff file gets 4a's title" test "$(head -1 "$sf")" = "# Sniff of the reviews' requests: fix/refs4b at $full"
+assert "A7 (4b): a new sniff file gets its title" test "$(head -1 "$sf")" = "# Sniff of the reviews' findings: fix/refs4b at $full"
 assert_contains "A7 (4b): the log line" "$(cat "$RQ/logs/fix/refs4b.log")" \
   "   1 reference(s) in the findings of $(revfile refs4b medium-notests.md) not found at $short (sniff: $sf)"
-assert "A7 (4b): the judge gets the sniff file, with 4a's line" test "$(grep '^judge-sniff ' "$TQ/claude.log")" = \
+assert "A7 (4b): the judge gets the sniff file" test "$(grep '^judge-sniff ' "$TQ/claude.log")" = \
   "judge-sniff - Sniff results on this commit (read with cat): $sf. Use them only for the findings they concern."
 assert_contains "A7 (4b): the job goes on: merged" "$out" "MERGED fix/refs4b"
 assert "A7 (4b): no temp files left" test -z "$(ls -A "$TQ/tmp4b")"
@@ -200,34 +200,33 @@ assert_not_contains "A12 (4b): only valid references: no log line" "$(cat "$RQ/l
 assert_contains "A12 (4b): only valid references: merged" "$out" "MERGED fix/refsok4b"
 assert "A15 (4b): a mark adds no event" test "$refs_events" = "$(ev fix/refsok4b 'names()')"
 assert_contains "A15 (4b): the events of a judged, merged job" "$refs_events" "review_finished review_started review_finished e2e_waiting"
-# A 4a Sniff: request with a hard flag and a marked finding: only the sniff's hard flag counts.
+# A review with a Sniff: line (a line past the end of the file) and a finding with one: only the finding is marked.
 reset_pr; mkwt hard4b; h="$(s12 hard4b)"; sf="$PR_QUEUE_DIR/reviews/fix-hard4b-$h-sniff.md"
 echo "needs changes" > "$TQ/verdict"; echo ready > "$TQ/judge_verdict"
 printf 'Sniff: hard4b.txt:99 is the fix | hard4b.txt:99 | one line\nimportant: hard4b.txt:77: broken\n' > "$TQ/code_sniff"
 Q add "$TMP/wt-hard4b" fix "Hard" >/dev/null; out="$(Q run)"
-assert_contains "A8 (4b): the 4a block, then the references block" "$(cat "$sf")" \
-  "Flags: 1 hard, 0 soft
-
-## References of the findings in $(revfile hard4b medium-notests.md)"
-assert_contains "A8 (4b): the finding is marked" "$(cat "$sf")" "(line 5): hard4b.txt:77 — reference not found:"
-assert_not_contains "A8 (4b): the Sniff: request isn't marked" "$(sed -n '/^## References of/,$p' "$sf")" "hard4b.txt:99"
-assert_contains "A8 (4b): the failure counts the sniff's hard flag only" "$out" \
-  "FAILED fix/hard4b: the sniff of the reviews' requests has 1 hard flag(s) (sniff: $sf)"
-assert_contains "A8 (4b): job_failed review/sniff" "$(ev fix/hard4b 'failed()')" "review/sniff"
-# A cut-off "## Requests of" block, then a references block this queue writes: the claim is still sniffed again.
-reset_pr; mkwt cut4b; h="$(s12 cut4b)"; sf="$PR_QUEUE_DIR/reviews/fix-cut4b-$h-sniff.md"
+assert_contains "A2 (16-7): the finding is marked" "$(cat "$sf")" "(line 5): hard4b.txt:77 — reference not found:"
+assert_not_contains "A2 (16-7): the Sniff: line isn't marked" "$(cat "$sf")" "hard4b.txt:99"
+assert "A2 (16-7): no Flags: line" test "$(grep -c '^Flags: ' "$sf")" = 0
+assert_contains "A2 (16-7): the judge gets the sniff file" "$(grep '^judge-sniff ' "$TQ/claude.log")" "$sf"
+assert_contains "A2 (16-7): merged" "$out" "MERGED fix/hard4b"
+assert_not_contains "A2 (16-7): no flags of the requests in the log" "$(cat "$RQ/logs/fix/hard4b.log")" "the sniff of the reviews' requests"
+# A sniff file from before the reviews' requests were dropped: a new mark goes after its block, and the judge gets it.
+reset_pr; mkwt old4b; h="$(s12 old4b)"; sf="$PR_QUEUE_DIR/reviews/fix-old4b-$h-sniff.md"
 mkdir -p "$PR_QUEUE_DIR/reviews"
-printf '## Requests of then (sniff.sh at x)\n\n### The code review: x.md\n\nSniffed 1: cut4b.txt:1 says cut4b | cut4b.txt:1 | x\n' > "$sf"
-echo "needs changes" > "$TQ/verdict"; echo ready > "$TQ/judge_verdict"; echo 'important: cut4b.txt:9: broken' > "$TQ/code_sniff"
-echo fail > "$TQ/checks_seq"; Q add "$TMP/wt-cut4b" fix "Cut" >/dev/null; out="$(Q run)"
-assert_contains "A8 (4b): the references block follows the cut-off one" "$(cat "$sf")" "Sniffed 1: cut4b.txt:1 says cut4b | cut4b.txt:1 | x
-## References of the findings in"
-assert_contains "A8 (4b): the first run fails at the checks" "$out" "FAILED fix/cut4b: checks failed"
-rm -f "$TQ/checks_seq"; echo 'Sniff: cut4b.txt:1 says cut4b | cut4b.txt:1 | x' > "$TQ/code_sniff"
-Q add "$TMP/wt-cut4b" fix "Cut" >/dev/null; out="$(Q run)"
-assert_not_contains "A8 (4b): the cut-off block isn't taken as sniffed" "$out" "already sniffed"
-assert_contains "A8 (4b): the claim is sniffed again" "$out" "sniffing 1 request(s) of the reviews"
-assert_contains "A8 (4b): and the job merges" "$out" "MERGED fix/cut4b"
+printf '# Sniff of an earlier job\n\n## Requests of then (sniff.sh at x)\n\nFlags: 1 hard, 0 soft\n\n' > "$sf"
+echo "needs changes" > "$TQ/verdict"; echo ready > "$TQ/judge_verdict"; echo 'important: old4b.txt:9: broken' > "$TQ/code_sniff"
+Q add "$TMP/wt-old4b" fix "Old" >/dev/null; out="$(Q run)"
+assert_contains "A4 (16-7): the old block, then the references block" "$(cat "$sf")" "# Sniff of an earlier job
+
+## Requests of then (sniff.sh at x)
+
+Flags: 1 hard, 0 soft
+
+## References of the findings in $(revfile old4b medium-notests.md)"
+assert_contains "A4 (16-7): the new mark" "$(cat "$sf")" "old4b.txt:9 — reference not found:"
+assert_contains "A4 (16-7): the judge gets the file" "$(grep '^judge-sniff ' "$TQ/claude.log")" "$sf"
+assert_contains "A4 (16-7): merged" "$out" "MERGED fix/old4b"
 # The check is at the reviewed commit: a file that the merge of main brought in (not on the branch's commit).
 reset_pr; mkwt at4b; advance main4b.txt main
 echo "needs changes" > "$TQ/verdict"; echo ready > "$TQ/judge_verdict"; echo 'important: main4b.txt:1: broken' > "$TQ/code_sniff"
@@ -286,7 +285,7 @@ assert "A13 (4b): a sniff file that can't be written: unchanged" test "$(cat "$s
 assert_contains "A13 (4b): a sniff file that can't be written: the judge ran, with it" "$(grep '^judge-sniff ' "$TQ/claude.log")" \
   "Sniff results on this commit (read with cat): $sf. Use them only"
 assert_contains "A13 (4b): a sniff file that can't be written: merged" "$out" "MERGED fix/ro4b"
-# No temp folder for the check: only a log line for each review (4a's sniff says so too), and the judge runs.
+# No temp folder for the check: only a log line for each review, and the judge runs.
 reset_pr; mkwt notmp4b; h="$(s12 notmp4b)"
 echo "needs changes" > "$TQ/verdict"; echo "needs changes" > "$TQ/tests_verdict"; echo ready > "$TQ/judge_verdict"
 echo 'important: notmp4b.txt:500: broken' > "$TQ/code_sniff"

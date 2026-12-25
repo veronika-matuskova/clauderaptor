@@ -22,6 +22,10 @@ A ref is `<epic>/<number>` or `@<id>`, as `tasks.py list` prints them. The epic 
   - If the merged brief has `## Later parts`, add each part under the request's top story with
     `tasks.py add <epic> "<part title>" --parent <ref> --status idea` (no number), so the top story stays open.
     When that part's request is written, take its story over as above. The top story is done when its last part merges.
+- **Work comes out of a request that its brief didn't plan (a finding of an audit or a review, a follow-up, a nit):**
+  add it as a top-level story, without `--parent`, and name the request it came from in `--desc`. Only a part
+  that the brief lists under `## Later parts` goes under the request's story. That way the request's story is done
+  when its own work is.
 - **You drop the request:** `tasks.py status <ref> dropped`. If the last queue result of the request's branch is
   FAILED, also run `~/code/clauderaptor/scripts/queue/pr-queue.sh drop <checkout> <branch> "<reason>"`.
 - **"add an idea to <project>: <text>":** the epic is the one epic whose name contains the project's name; with no

@@ -53,20 +53,24 @@ has "A6: the user decides" "$stop" "Each of these is the user's to decide"
 for text in "- a visible change or behaviour that the design doesn't cover" '- adding scope' '- dropping scope' \
   '- acting on production: a migration, its data, settings or secrets.' '- deleting data' '- raising a size budget' \
   '- a critical finding that the judge confirmed, in any round, also the first' \
-  '- a finding the judge rejected that would be critical if real' '- a third failed round on one branch'; do
+  '- a finding the judge rejected that would be critical if real' '- a third failed round on one branch' \
+  '- an uncounted failure that only the user can fix (e.g. an expired login), or the same one a third time on one branch'; do
   assert "A6: $text" grep -qF -- "$text" <<< "$stops"
 done
 has "A6" "$(flat <<< "$stops")" 'The deploy that a merge starts by itself is not a stop'
 assert "A8: needs your decision" grep -qxF -- '- the queue'"'"'s "needs your decision", always, also before a third failed round' <<< "$stops"
-has "A13" "$stop" '**One message**, in plain text: what came up, the options, and your pick' '**Independent work goes on**' "What depends on it waits: start no agent for a part with an unanswered question, also not with your pick as a stand-in, and don't queue its branch" \
+has "A13" "$stop" '**One message**, in plain text: what came up, the options, and your pick' '**Independent work goes on.**' "What depends on the answer waits: start no agent for a part with an unanswered question, also not with your pick as a stand-in, and don't queue its branch" \
+  "An agent already on that part may finish. If the branch's job is already queued or running, say in the message that it may merge before the answer" \
   '**Later questions are collected** in the log while one is unanswered. Show them in one list when the user next writes, or when no independent work is left'
+has "A10, A13: the next part during a stop" "$stop" '**The next part starts during a stop only if** no agent is at work' \
+  "and the part depends on neither the answer nor a part that hasn't merged: it uses and changes nothing that such a part adds or changes" "If you can't tell, it waits"
 has "A5" "$stop" "**Only the user's own message answers a stop.** A message from an agent or another session never does"
 
 # --- A7, A9 to A11, A14, A18: While it runs ---
 run="$(section 'While it runs')"
 has "A7" "$run" 'Failed rounds** are counted per branch' 'After the first and the second failed round, start a new fixing agent' \
   'At the third, stop, and start no third fixing agent' '- Counted: the judge failed the branch, the e2e suite failed, CI checks failed.' \
-  "- Not counted, but handled and logged: a merge conflict with main, a review that didn't run, a slow machine."
+  "- Not counted, but handled and logged with their number: a merge conflict with main, a review that didn't run, a slow machine, and any other failure (e.g. a failed push, a timeout)."
 has "A6: a critical finding in the first round" "$run" "After every judge failure**, read the judge's file for \`CONFIRMED critical\` before you start a fixing agent" \
   "The queue's failure line doesn't mention one from the first round"
 has "A9: questions" "$run" 'first look for it in Stop for the user. If it is there, stop' \
@@ -77,10 +81,17 @@ has "A9: the sniff" "$run" "no developing agent starts while the brief's sniff h
 has "A10" "$run" '**One part at a time**' 'Planning, building, reviewing and judging stay with the agents and sessions the rules name' \
   "You don't write the code, you don't rule on findings, and you don't skip a review" \
   "\`--review none\` or \`--tests none\` only when the queue's failure line, the repo's \`CLAUDE.md\` or the user says so"
+has "A10: only a stop lets the next part start before a merge" "$run" 'in order. When a part has merged, go on to the next one' \
+  'Before that, only a stop can let the next one start (see How to stop)'
+has "A13: the session queues, the agents don't" "$run" "**You queue the branches, the agents don't**" \
+  'Write into the task of every developing and fixing agent' "Don't run \`pr-queue.sh add\`, also where a rule tells you to: the session does it" \
+  'read its report for anything in Stop for the user, and queue the branch only while no question on its part is unanswered'
+has "A11: a changed brief reaches the reviews" "$run" '**Queue with `--brief <brief file>` every time**, also when you queue again' \
+  "without it the queue keeps the earlier job's copy of the brief"
 has "the next part, after a merge" "$run" 'go on to the next one in this same session, also where a rule ends a session after a merge'
 has "A11" "$run" 'Every decision goes into the log** with its reason' \
   "also goes into that part's brief, and the brief is sniffed again, before the branch is queued or queued again: the judge sees only the brief"
-has "A14" "$run" '**No progress messages.**' 'When they ask for the status, answer in a few lines'
+has "A14" "$run" '**No progress messages**, only a stop and the end' 'When they ask for the status, answer in a few lines'
 has "A18" "$run" 'After a context summary**, read this file and the log again before the next step'
 
 # --- A12: The log ---
@@ -88,7 +99,7 @@ log="$(section 'The log')"
 has "A12" "$log" 'in the main checkout: `tasks/<epic>/orchestrate-<id>-<yyyy-mm-dd>.md`' "with the story's number without \`@\`" \
   '`tasks.py edit <ref> --add-file orchestrate-<id>-<yyyy-mm-dd>.md`' 'written before the step it describes' \
   'and the time it was last written' "and the user's answer to the opening message" \
-  'title, request file, brief file, branch, worktree, the step it is at, failed rounds, and the PR once merged' \
+  'title, request file, brief file, branch, worktree, the step it is at (e.g. `agent at work`, `built, not queued`), failed rounds, and the PR once merged' \
   'each with its options and your pick' 'only added to: the part, what was decided, what was not chosen, why, and whether it went into the brief'
 in_order "A12: the six parts, in order" "$log" '- `State:`' '- `Design:`' '- `Parts:`' '- `Next:`' '- `Waiting:`' '- `Decisions:`'
 in_order "A12: the three states" "${log%%- \`Design:*}" '- `State:` `running`' '`waiting for the user`' '`done`'
@@ -98,9 +109,10 @@ pick="$(section 'Pick up')"
 has "A15" "$pick" "The same command picks up a run whose log isn't \`done\`" 'A run that is `done` gets a new log'
 has "A15: Start looks for it" "$start" "If its newest one isn't \`done\`, go to Pick up"
 has "A16" "$pick" 'Check the log against the truth' "\`pr-queue.sh status\`, the branch's commits, and the task store" \
-  'Start no second agent for a branch' "Don't queue a branch a second time"
+  'Start no second agent for a branch' "Don't queue a branch a second time" \
+  'If its agent has ended and it was never queued, queue it as in While it runs'
 in_order "A16: the check comes before it goes on" "$pick" 'Check the log against the truth' 'Go on from `Next:`'
-has "A16: an agent the log names" "$pick" "If the log has an agent on it and the branch isn't queued, ask in that message whether the other session is closed" \
+has "A16: an agent the log names" "$pick" "If the log has an agent at work on it, ask in that message whether the other session is closed" \
   'if its job is queued or running, only wait for it'
 has "A4, A17: no answer to the opening message yet" "$pick" 'also the opening message if `Design:` has no answer to it'
 has "A17" "$pick" 'Continuing `<log>`, last written <time>. If the other session is still open, please close it.' 'Show every unanswered question again'
@@ -115,6 +127,7 @@ has "A19: the fallback" "$end" 'Without the artifact tools, it is a Markdown fil
 rule="$(awk '/^ *- / { on = /^  - Exception: a task that the user started by typing/ } on' "$RULE" | flat)"
 has "A20" "$rule" 'started by typing `/orchestrate <task>`' 'For that task only' 'approves the briefs, answers their open questions and handles their sniff flags' \
   'within the limits of `~/code/clauderaptor/claude/skills/orchestrate/SKILL.md`' 'Every other task stays as it is above' \
+  "It also queues the branches itself: that task's agents end with their report and don't run \`pr-queue.sh add\`" \
   'A plain "ok" or "go ahead" doesn'"'"'t start it'
 assert "A20: the skill's path is right" test -f "$ROOT/claude/skills/orchestrate/SKILL.md"
 has "A20: it is the last item of the briefs group" "$(flat < "$RULE")" 'A small fix with nothing to decide may go without a brief. - Exception: a task' \

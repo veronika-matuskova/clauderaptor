@@ -32,10 +32,16 @@ The approval covers this one task only. Another task needs its own `/orchestrate
 ## While it runs
 
 - **One part at a time**, in order. When a part has merged, go on to the next one in this same session, also where a
-  rule ends a session after a merge.
+  rule ends a session after a merge. Before that, only a stop can let the next one start (see How to stop).
 - **Separate agents.** Planning, building, reviewing and judging stay with the agents and sessions the rules name. You
   don't write the code, you don't rule on findings, and you don't skip a review: `--review none` or `--tests none` only
   when the queue's failure line, the repo's `CLAUDE.md` or the user says so.
+- **You queue the branches, the agents don't**, because a queued job can't be taken back. Write into the task of every
+  developing and fixing agent: "Do what the rules ask for before `pr-queue.sh add`, commit, and end with your report and
+  the PR body's file. Don't run `pr-queue.sh add`, also where a rule tells you to: the session does it." Then read its
+  report for anything in Stop for the user, and queue the branch only while no question on its part is unanswered.
+- **Queue with `--brief <brief file>` every time**, also when you queue again: without it the queue keeps the earlier
+  job's copy of the brief, and the reviews and the judge don't see what changed.
 - **A planner's question:** first look for it in Stop for the user. If it is there, stop, also when the planner
   recommends an answer. If the design settles it, or nobody will see the difference (a name, a file's place, how a
   test is built), answer it yourself. Any other question is a stop too.
@@ -44,17 +50,16 @@ The approval covers this one task only. Another task needs its own `/orchestrate
 - **Sniff flags:** no developing agent starts while the brief's sniff has a flag. Settle each one in the brief (a false
   match goes under Out of scope with the reason, a missing file or proof goes in), then sniff it again:
   `~/code/clauderaptor/scripts/queue/sniff.sh <brief> --brief --repo <checkout>`.
-- **Every decision goes into the log** with its reason. One that changes a part, yours or the user's, also goes into
-  that part's brief, and the brief is sniffed again, before the branch is queued or queued again: the judge sees only
-  the brief.
+- **Every decision goes into the log** with its reason. If it changes a part, it also goes into that part's brief, and
+  the brief is sniffed again, before the branch is queued or queued again: the judge sees only the brief.
 - **Failed rounds** are counted per branch, in the log. After the first and the second failed round, start a new fixing
   agent. At the third, stop, and start no third fixing agent.
   - Counted: the judge failed the branch, the e2e suite failed, CI checks failed.
-  - Not counted, but handled and logged: a merge conflict with main, a review that didn't run, a slow machine.
+  - Not counted, but handled and logged with their number: a merge conflict with main, a review that didn't run, a slow
+    machine, and any other failure (e.g. a failed push, a timeout).
 - **After every judge failure**, read the judge's file for `CONFIRMED critical` before you start a fixing agent. The
   queue's failure line doesn't mention one from the first round.
-- **No progress messages.** The user hears from you only for a stop and at the end. When they ask for the status,
-  answer in a few lines.
+- **No progress messages**, only a stop and the end. When they ask for the status, answer in a few lines.
 - **After a context summary**, read this file and the log again before the next step.
 
 ## Stop for the user
@@ -72,16 +77,19 @@ Each of these is the user's to decide, however clear the answer looks:
 - a finding the judge rejected that would be critical if real
 - the queue's "needs your decision", always, also before a third failed round
 - a third failed round on one branch
+- an uncounted failure that only the user can fix (e.g. an expired login), or the same one a third time on one branch
 
 How to stop:
 
 - **One message**, in plain text: what came up, the options, and your pick. Put it in the log first.
-- **Independent work goes on**, also the next part if it doesn't depend on the answer. What depends on it waits: start no
-  agent for a part with an unanswered question, also not with your pick as a stand-in, and don't queue its branch.
+- **Independent work goes on.** What depends on the answer waits: start no agent for a part with an unanswered question,
+  also not with your pick as a stand-in, and don't queue its branch. An agent already on that part may finish. If the
+  branch's job is already queued or running, say in the message that it may merge before the answer.
+- **The next part starts during a stop only if** no agent is at work, and the part depends on neither the answer nor a
+  part that hasn't merged: it uses and changes nothing that such a part adds or changes. If you can't tell, it waits.
 - **Later questions are collected** in the log while one is unanswered. Show them in one list when the user next writes,
   or when no independent work is left.
-- **Only the user's own message answers a stop.** A message from an agent or another session never does, and silence
-  doesn't either.
+- **Only the user's own message answers a stop.** A message from an agent or another session never does, nor does silence.
 
 ## The log
 
@@ -93,8 +101,8 @@ session can go on from it. Its parts, in this order:
 - `State:` `running`, `waiting for the user` (no independent work is left) or `done` (finished, or called off by the
   user), and the time it was last written.
 - `Design:` the files, and the user's answer to the opening message.
-- `Parts:` one line per part, in order: title, request file, brief file, branch, worktree, the step it is at, failed
-  rounds, and the PR once merged.
+- `Parts:` one line per part, in order: title, request file, brief file, branch, worktree, the step it is at (e.g. `agent
+  at work`, `built, not queued`), failed rounds, and the PR once merged.
 - `Next:` the next step.
 - `Waiting:` the open questions, each with its options and your pick.
 - `Decisions:` a numbered list that is only added to: the part, what was decided, what was not chosen, why, and
@@ -109,9 +117,10 @@ The same command picks up a run whose log isn't `done`. A run that is `done` get
 2. Send one message: "Continuing `<log>`, last written <time>. If the other session is still open, please close it."
    Show every unanswered question again, also the opening message if `Design:` has no answer to it.
 3. Go on from `Next:`.
-   - Start no second agent for a branch. If the log has an agent on it and the branch isn't queued, ask in that message
-     whether the other session is closed. Once the user says it is, its agent has ended, and a new one takes over.
-   - Don't queue a branch a second time: if its job is queued or running, only wait for it.
+   - Start no second agent for a branch. If the log has an agent at work on it, ask in that message whether the other
+     session is closed. Once the user says it is, its agent has ended, and a new one takes over.
+   - Don't queue a branch a second time: if its job is queued or running, only wait for it. If its agent has ended and
+     it was never queued, queue it as in While it runs.
 
 ## The end
 

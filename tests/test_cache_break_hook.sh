@@ -62,6 +62,9 @@ chat
 new; send; stopped "A1 2 h 14 min, 100,600 tokens"
 new; IDLE=$((49 * 3600 + 300)) send; stopped "A1 more than a day" "49 h 5 min"
 new; IDLE=8099 send; stopped "A1 minutes are not rounded up" "2 h 14 min"
+# a usage field that is missing counts as 0
+echo "{\"type\": \"assistant\", \"timestamp\": \"$AT\", \"message\": {\"usage\": {\"input_tokens\": 40000}}}" > "$T"
+new; send; stopped "A1 only input_tokens" "2 h 14 min" "40,000"
 chat 100499; new; send; stopped "A1 tokens round down" "2 h 14 min" "100,000"
 chat 100500; new; send; stopped "A1 tokens round half up" "2 h 14 min" "101,000"
 # without CACHE_BREAK_NOW the clock is the real one
@@ -164,6 +167,7 @@ compacted '"postTokens": 40000'; stopped "A11 postTokens 40,000" "2 h 14 min" "4
 compacted '"preTokens": 100600'; through "A11 no postTokens"; no_state "A11 no postTokens"
 compacted '"postTokens": 12000' other_subtype; stopped "A11 another system record changes nothing"
 { answer; boundary '"postTokens": 90000'; boundary '"postTokens": 12000'; } > "$T"; new; send; through "A11 the last of two boundaries"
+{ answer; boundary '"postTokens": 90000'; boundary '"preTokens": 90000'; } > "$T"; new; send; through "A11 the last boundary has no postTokens"
 { boundary '"postTokens": 12000'; answer; } > "$T"; new; send; stopped "A11 a boundary before the answer"
 { answer 5; boundary '"postTokens": 40000'; } > "$T"; new; send; stopped "A11 the boundary's size, not the answer's" "2 h 14 min" "40,000"
 
@@ -180,6 +184,9 @@ for n in first second; do XDG_STATE_HOME="$TMP/ro" send; through "A12 read-only 
 chmod 700 "$TMP/ro/clauderaptor-cache-break"
 mkdir -p "$TMP/dir/clauderaptor-cache-break/$S"
 XDG_STATE_HOME="$TMP/dir" send; through "A12 the state file is a folder"
+# a state file that can be written but not read: stopping would stop every send
+mkdir -p "$TMP/wo/clauderaptor-cache-break"; : > "$TMP/wo/clauderaptor-cache-break/$S"; chmod 200 "$TMP/wo/clauderaptor-cache-break/$S"
+for n in first second; do XDG_STATE_HOME="$TMP/wo" send; through "A12 unreadable state file, $n send"; done
 
 # --- A13: every other error goes through silently
 chat; new

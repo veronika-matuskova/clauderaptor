@@ -779,6 +779,8 @@ rule A2 '`~/code/clauderaptor/scripts/queue/sniff.sh <brief> --brief --repo <che
   'clear and re-run until it prints `Flags: 0 hard, 0 soft`' 'it lists about 10 "left out" references at a time'
 rule A3 'A flag that changes nothing in what gets built (e.g. another thing of the same name): add it to the brief'"'"'s Out of scope, with its file:line and why it is unrelated.' \
   'one line with the count of the flags you cleared, such as "cleared <n> sniff flags, none changed the plan"'
+# The sniff's "left out" list has one hit per name and file, and drops a file the brief names.
+rule A3 'Before you add a file there, search the whole file for every name on the brief'"'"'s `Changes:` line: the sniff shows only the first hit per name and file, and stops listing a file once the brief names it.'
 rule A4 'A flag that changes scope, a criterion or a decision is not applied to the brief: list it for the user with your proposed fix, next to the open questions.' \
   'Show the user the brief, its open questions, the flags listed for them'
 rule A5 'After the user decides on a flag, put the fix into Requirements or a criterion and run the sniff again.'

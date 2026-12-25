@@ -14,9 +14,11 @@
   - Before you show a brief to the user, clear its sniff flags. `<brief>-sniff.md` holds what is still flagged after
     one round with the planner: check every flag in it against the code.
     - A flag that changes nothing in what gets built (e.g. another thing of the same name): add it to the brief's
-      Out of scope, with its file:line and why it is unrelated. If an Out of scope line can't clear it (a mistyped
-      path, a claim without evidence), correct the reference in the brief, or add the evidence you found. If you
-      find no evidence, list the flag for the user.
+      Out of scope, with its file:line and why it is unrelated. Before you add a file there, search the whole file
+      for every name on the brief's `Changes:` line: the sniff shows only the first hit per name and file, and stops
+      listing a file once the brief names it. If an Out of scope line can't clear it (a mistyped path, a claim
+      without evidence), correct the reference in the brief, or add the evidence you found. If you find no evidence,
+      list the flag for the user.
     - A flag that changes scope, a criterion or a decision is not applied to the brief: list it for the user with
       your proposed fix, next to the open questions.
     - Then run `~/code/clauderaptor/scripts/queue/sniff.sh <brief> --brief --repo <checkout>`, and clear and re-run

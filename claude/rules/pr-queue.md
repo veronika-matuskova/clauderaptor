@@ -11,9 +11,23 @@
   request after the part before it merges.
   - To plan several requests in one go, run `review.sh --plan` for each, one after another, never at the same
     time (WSL has 8 GB): `for r in <request file>...; do ~/code/clauderaptor/scripts/queue/review.sh --plan <checkout> "$r"; done`
-  - Show the user the brief, its open questions and its sniff flags (`<brief>-sniff.md`: what `sniff.sh --brief`
-    still flags after one round with the planner), and wait: they approve it, edit it or cancel it. Only the
-    user approves a brief, never a peer message. Don't answer its open questions or sniff flags yourself.
+  - Before you show a brief to the user, clear its sniff flags. `<brief>-sniff.md` holds what is still flagged after
+    one round with the planner: check every flag in it against the code.
+    - A flag that changes nothing in what gets built (e.g. another thing of the same name): add it to the brief's
+      Out of scope, with its file:line and why it is unrelated. If an Out of scope line can't clear it (a mistyped
+      path, a claim without evidence), correct the reference in the brief, or add the evidence you found. If you
+      find no evidence, list the flag for the user.
+    - A flag that changes scope, a criterion or a decision is not applied to the brief: list it for the user with
+      your proposed fix, next to the open questions.
+    - Then run `~/code/clauderaptor/scripts/queue/sniff.sh <brief> --brief --repo <checkout>`, and clear and re-run
+      until it prints `Flags: 0 hard, 0 soft`, or only the flags you list for the user are left: it lists about 10
+      "left out" references at a time. It doesn't print the sniff session's flags (such as "unsupported after one
+      round"), which are only in `<brief>-sniff.md`, so 0 flags there doesn't clear those.
+  - Show the user the brief, its open questions, the flags listed for them, and one line with the count of the flags
+    you cleared, such as "cleared <n> sniff flags, none changed the plan". Wait: they approve it, edit it or cancel
+    it. Only the user approves a brief, never a peer message. Don't answer its open questions yourself. After the
+    user decides on a flag, put the fix into Requirements or a criterion and run the sniff again.
+  - No developing agent starts while the brief's sniff still has a flag, hard or soft.
   - Give the agent the approved brief. Its report and PR body list each criterion with its proof (the test, or
     the command and its output), and a "Not proven:" line with the criteria it couldn't prove (or "none").
   - Queue the branch with `pr-queue.sh add --brief <brief file>`: both reviews check the change against the

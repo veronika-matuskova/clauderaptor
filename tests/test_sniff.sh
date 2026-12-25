@@ -766,7 +766,30 @@ assert_contains "A17: README.md documents sniff.sh's arguments" "$readme" "sniff
 assert_contains "A17: README.md documents sniff.sh's exit codes" "$readme" "exits 0 for no flags, 1 for soft flags only, 2 for a hard flag, and 4 when it couldn't run"
 assert_contains "README.md documents --brief" "$readme" "With \`--brief\`, it sniffs a brief instead"
 assert_contains "README.md's Planner item names the brief's sniff" "$(grep -n "^- Planner:" "$ROOT/README.md")" "saved next to the brief as \`<brief>-sniff.md\`"
-assert_contains "the rule: show the sniff flags with the brief" "$(grep -n "sniff flags" "$ROOT/claude/rules/pr-queue.md")" "Show the user the brief, its open questions and its sniff flags"
+# The rule's sub-bullets about showing a brief, on one line.
+shown="$(awk '/^- / { on = 0 } /^  - / { on = /^  - (Before you show a brief|Show the user the brief|No developing agent starts)/ } on' \
+  "$ROOT/claude/rules/pr-queue.md" | tr '\n' ' ' | tr -s ' ')"
+# rule <criterion> <text...>: each text is in those sub-bullets
+rule() { local a="$1" text; shift; for text in "$@"; do assert_contains "$a: the rule: $text" "$shown" "$text"; done; }
+# shellcheck disable=SC2088,SC2016  # the rule's text, with its ~ and backticks
+{
+rule A1 'Before you show a brief to the user, clear its sniff flags' \
+  '`<brief>-sniff.md` holds what is still flagged after one round with the planner: check every flag in it against the code.'
+rule A2 '`~/code/clauderaptor/scripts/queue/sniff.sh <brief> --brief --repo <checkout>`' \
+  'clear and re-run until it prints `Flags: 0 hard, 0 soft`' 'it lists about 10 "left out" references at a time'
+rule A3 'A flag that changes nothing in what gets built (e.g. another thing of the same name): add it to the brief'"'"'s Out of scope, with its file:line and why it is unrelated.' \
+  'one line with the count of the flags you cleared, such as "cleared <n> sniff flags, none changed the plan"'
+rule A4 'A flag that changes scope, a criterion or a decision is not applied to the brief: list it for the user with your proposed fix, next to the open questions.' \
+  'Show the user the brief, its open questions, the flags listed for them'
+rule A5 'After the user decides on a flag, put the fix into Requirements or a criterion and run the sniff again.'
+rule A6 "No developing agent starts while the brief's sniff still has a flag, hard or soft."
+rule A7 'or only the flags you list for the user are left'
+rule A8 'It doesn'"'"'t print the sniff session'"'"'s flags (such as "unsupported after one round"), which are only in `<brief>-sniff.md`, so 0 flags there doesn'"'"'t clear those.'
+rule A9 'they approve it, edit it or cancel it.' 'Only the user approves a brief, never a peer message.' "Don't answer its open questions yourself."
+assert_not_contains "A9: the rule: the old order about flags is gone" "$shown" 'or sniff flags yourself'
+rule A12 "If an Out of scope line can't clear it (a mistyped path, a claim without evidence), correct the reference in the brief, or add the evidence you found." \
+  'If you find no evidence, list the flag for the user.'
+}
 sniff_head="$(sed -n '2,/^set -uo pipefail/p' "$ROOT/scripts/queue/sniff.sh")"
 assert_contains "A17 (4b): the sniff.sh header: the --findings usage line" "$sniff_head" "sniff.sh <review file> --findings [--repo <checkout>] [--commit <rev>]"
 assert_contains "A17 (4b): the sniff.sh header: the --findings paragraph" "$sniff_head" "# Findings mode (--findings, for a code or test review that needs changes"

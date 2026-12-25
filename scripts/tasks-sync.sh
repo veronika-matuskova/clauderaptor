@@ -17,7 +17,19 @@
 # repo this script is in, or a clone of it (same remote URL).
 # Secret scan: before the commit, .githooks/private/pre-commit (from this script's checkout) scans the staged changes
 # with gitleaks. A leak, a missing gitleaks, a failed scan or a missing hook file stops the run with nothing
-# committed or pushed: "tasks-sync: secret scan: <reason>". The changes stay staged.
+# committed or pushed: "tasks-sync: secret scan: <reason>". The changes stay staged. (The queue state's copy, below,
+# is left out instead.)
+# Backups: two steps run before the commit. A failed one doesn't stop the sync, but the run ends as failed, with
+# "queue state backup failed: <error>" or "stats db backup failed: <error>" (joined with "; ", after a failure of the
+# sync itself).
+#   - The PR queue's state, ${XDG_STATE_HOME:-~/.local/state}/pr-queue/, is copied into state/pr-queue/ of <dir> and
+#     committed with the rest; nothing is deleted there. Left out: *.lock files, and everything in repos/<repo>/ but
+#     results.log, done/ and failed/. When the scan passes only without this copy, the rest is committed without it.
+#   - The stats app's db (stats_db in the settings file of scripts/insights.sh) is copied, checked, gzipped and
+#     uploaded as stats-<YYYY-MM-DD>.db.gz to the GitHub release state-backup of the repo the sync pushes to. The 7
+#     newest are kept. The step is stopped after $TASKS_SYNC_BACKUP_TIMEOUT seconds (300). It needs python3 and gh.
+#   A step with nothing to back up (no queue folder, no settings file, no stats_db in it, no db, a remote that isn't on
+#   github.com) prints one line saying so, and isn't a failure.
 # Output: "tasks-sync: committed <n> file(s) as sync: <date>" or "nothing to commit", then
 # "pushed <k> commit(s) to <upstream>" or "nothing to push". A failure prints one "tasks-sync: <reason>" line
 # on stderr; run by the timer, it shows in: journalctl --user -u clauderaptor-tasks-sync.
@@ -39,11 +51,17 @@ write_status() {
   { mkdir -p "$(dirname "$STATUS_FILE")" && printf '%s\n' "$1" > "$STATUS_FILE"; } 2>/dev/null ||
     echo "tasks-sync: cannot write $STATUS_FILE" >&2
 }
+BACKUP_FAILED=""   # the failed backup steps' reasons, joined with "; "
+# die <reason>: the backup steps' reasons follow it; an empty <reason> reports only those
 die() {
-  echo "tasks-sync: $*" >&2
-  if [ "${mode:-}" = run ]; then write_status "failed $(date -Iseconds): $*"; fi
+  local reason="$*"
+  if [ -n "$BACKUP_FAILED" ]; then reason="${reason:+$reason; }$BACKUP_FAILED"; fi
+  echo "tasks-sync: $reason" >&2
+  if [ "${mode:-}" = run ]; then write_status "failed $(date -Iseconds): $reason"; fi
   exit 1
 }
+# backup_failed <step> <error>: notes a failed backup step; the sync goes on
+backup_failed() { BACKUP_FAILED="${BACKUP_FAILED:+$BACKUP_FAILED; }$1 backup failed: $(oneline "$2")"; }
 oneline() { local s="${1//$'\n'/ }"; echo "${s%"${s##*[![:space:]]}"}"; }
 
 mode=run dir="" have_dir=0
@@ -107,21 +125,136 @@ check_dir() {
 }
 
 # scan_staged: runs the private repo's secret scan on what is staged, also when that repo has no hook set (git then
-# commits unscanned). The status file and journal get only the hook's last line, not gitleaks' output.
+# commits unscanned). A refusal returns 1 with its reason in SCAN: only the hook's last line, not gitleaks' output.
 scan_staged() {
   local hook out
   hook="$(dirname "$SELF_DIR")/.githooks/private/pre-commit"
   [ -f "$hook" ] || die "secret scan: no $hook; nothing committed"
-  out="$(cd "$DIR" && bash "$hook" 2>&1)" || die "secret scan: ${out##*$'\n'}"
+  out="$(cd "$DIR" && bash "$hook" 2>&1)" && return 0
+  SCAN="secret scan: ${out##*$'\n'}"
+  return 1
+}
+
+QUEUE_COPY=state/pr-queue   # in the synced folder
+# backup_queue: copies the PR queue's state into $QUEUE_COPY, over the last copy; deletes nothing there
+backup_queue() {
+  local src="${XDG_STATE_HOME:-$HOME/.local/state}/pr-queue" out
+  [ -d "$src" ] || { echo "tasks-sync: queue state not backed up: no folder $src"; return; }
+  out="$(
+    exec 2>&1
+    export LC_ALL=C
+    mkdir -p "$DIR/$QUEUE_COPY" && cd "$src" || exit 1
+    files=(.)
+    for f in repos/*/results.log repos/*/done repos/*/failed; do [ ! -e "$f" ] || files+=("$f"); done
+    # The first pattern leaves out ./repos, but not the names added above. The queue may be running: tar's exit 1
+    # (a file changed or went away meanwhile) is no failure.
+    tar -c -f - --warning=no-file-changed --warning=no-file-removed --warning=no-file-ignored \
+      --anchored --exclude=./repos --no-anchored --exclude='*.lock' -- "${files[@]}" |
+      tar -x -f - -C "$DIR/$QUEUE_COPY"
+    rc=("${PIPESTATUS[@]}")
+    [ "${rc[0]}" -le 1 ] && [ "${rc[1]}" -eq 0 ]
+  )" || backup_failed "queue state" "${out%%$'\n'*}"
+}
+
+# stats_step <settings file> <folder> <branch> <temp folder>: uploads today's copy of the stats db, then deletes the
+# old ones. Prints one line: what it did or why it was skipped (exit 0), or the error (exit 1). backup_stats runs it in
+# a bash of its own, under a time limit.
+# shellcheck disable=SC2329  # run by backup_stats
+stats_step() {
+  local conf="$1" dir="$2" branch="$3" tmp="$4" skip="tasks-sync: stats db not backed up:" tag=state-backup
+  local db remote url repo file out old name
+  [ -f "$conf" ] || { echo "$skip no settings file $conf"; exit 0; }
+  # shellcheck source=/dev/null  # a config file, of Bash syntax
+  db="$(unset stats_db; . "$conf" >/dev/null 2>&1 || exit 1; printf '%s' "${stats_db:-}")" ||
+    { echo "can't read $conf"; exit 1; }
+  [ -n "$db" ] || { echo "$skip no stats_db in $conf"; exit 0; }
+  [ -f "$db" ] || { echo "$skip no file $db"; exit 0; }
+  # The URL as configured (git remote get-url would apply insteadOf). Not printed: it may hold a token.
+  remote="$(git -C "$dir" config "branch.$branch.remote")"
+  url="$(git -C "$dir" config "remote.$remote.url")"
+  [[ "$url" =~ ^(https://([^/@]+@)?github\.com/|ssh://git@github\.com/|git@github\.com:)([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/?$ ]] ||
+    { echo "$skip the upstream remote $remote is not on github.com"; exit 0; }
+  repo="${BASH_REMATCH[3]%.git}"
+  command -v gh >/dev/null || { echo "gh not found"; exit 1; }
+
+  file="stats-$(date +%F).db.gz"
+  python3 -I -c '
+import gzip, os, shutil, sqlite3, sys
+from urllib.parse import quote
+db, copy, packed = sys.argv[1:]
+try:
+    source = sqlite3.connect("file://" + quote(os.fsencode(os.path.abspath(db))) + "?mode=ro", uri=True)
+    target = sqlite3.connect(copy)
+    source.backup(target)
+    check = target.execute("PRAGMA integrity_check").fetchone()[0]
+    if check != "ok":
+        sys.exit("integrity_check: " + check)
+    # SQLite takes a file cut to 0 bytes for a good db
+    if not target.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]:
+        sys.exit("the db is empty")
+    target.close()
+    with open(copy, "rb") as f, gzip.open(packed, "wb") as g:
+        shutil.copyfileobj(f, g)
+except (sqlite3.Error, OSError) as e:
+    sys.exit(str(e))
+' "$db" "$tmp/copy.db" "$tmp/$file" 2>&1 || exit 1
+
+  if ! out="$(gh release view "$tag" --repo "$repo" 2>&1)"; then
+    [[ "$out" == *"release not found"* ]] || { echo "gh release view: $out"; exit 1; }
+    out="$(gh release create "$tag" --repo "$repo" --title "State backup" \
+      --notes "Daily copies of the stats db, made by tasks-sync.sh" 2>&1)" || { echo "gh release create: $out"; exit 1; }
+  fi
+  out="$(gh release upload "$tag" "$tmp/$file" --clobber --repo "$repo" 2>&1)" ||
+    { echo "gh release upload: $out"; exit 1; }
+  # Only after today's upload: failing uploads never use up the old copies
+  old="$(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name' 2>&1)" ||
+    { echo "gh release view: $old"; exit 1; }
+  old="$(grep -Ex 'stats-[0-9]{4}-[0-9]{2}-[0-9]{2}\.db\.gz' <<< "$old" | LC_ALL=C sort -r | tail -n +8)"
+  for name in $old; do
+    out="$(gh release delete-asset "$tag" "$name" --yes --repo "$repo" 2>&1)" ||
+      { echo "gh release delete-asset $name: $out"; exit 1; }
+  done
+  echo "tasks-sync: uploaded $file to the release $tag of $repo"
+}
+
+# backup_stats: runs stats_step for at most TASKS_SYNC_BACKUP_TIMEOUT seconds, so that a hanging gh or a locked db can't
+# use up the unit's 10 minutes
+STATS_TMP=""
+backup_stats() {
+  local limit="${TASKS_SYNC_BACKUP_TIMEOUT:-300}" out rc
+  local conf="${INSIGHTS_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/clauderaptor/insights.conf}"
+  # 0 would mean no limit to timeout
+  [[ "$limit" =~ ^[1-9][0-9]*$ ]] ||
+    { backup_failed "stats db" "TASKS_SYNC_BACKUP_TIMEOUT must be a positive whole number, not '$limit'"; return; }
+  trap 'rm -rf "$STATS_TMP"' EXIT
+  STATS_TMP="$(mktemp -d 2>&1)" || { out="$STATS_TMP"; STATS_TMP=""; backup_failed "stats db" "$out"; return; }
+  out="$(export -f stats_step
+    timeout -k 5 "$limit" bash -c 'stats_step "$@"' _ "$conf" "$DIR" "$BRANCH" "$STATS_TMP" 2>&1 </dev/null)"; rc=$?
+  rm -rf "$STATS_TMP"
+  case "$rc" in
+    0) echo "$out" ;;
+    124|137) backup_failed "stats db" "timed out after $limit seconds" ;;
+    *) backup_failed "stats db" "$out" ;;
+  esac
 }
 
 do_sync() {
   check_dir
+  backup_queue
+  backup_stats
   local out n ahead remote merge branch="$BRANCH" upstream="$UPSTREAM"
   out="$(git -C "$DIR" add -A 2>&1)" || die "add failed: $(oneline "$out")"
   n="$(git -C "$DIR" diff --cached --name-only | wc -l)"
+  if [ "$n" -gt 0 ] && ! scan_staged; then
+    # Is it only the queue's copy? Then the rest goes out without it.
+    local refused="$SCAN"
+    if git -C "$DIR" diff --cached --quiet -- "$QUEUE_COPY"; then die "$refused"; fi
+    out="$(git -C "$DIR" reset -q -- "$QUEUE_COPY" 2>&1)" || die "$refused; reset failed: $(oneline "$out")"
+    n="$(git -C "$DIR" diff --cached --name-only | wc -l)"
+    if [ "$n" -gt 0 ]; then scan_staged || die "$SCAN"; fi
+    backup_failed "queue state" "$refused"
+  fi
   if [ "$n" -gt 0 ]; then
-    scan_staged
     out="$(git -C "$DIR" commit -q -m "sync: $(date +%F)" 2>&1)" || die "commit failed: $(oneline "$out")"
     echo "tasks-sync: committed $n file(s) as sync: $(date +%F)"
   else
@@ -137,6 +270,7 @@ do_sync() {
   else
     echo "tasks-sync: nothing to push"
   fi
+  if [ -n "$BACKUP_FAILED" ]; then die; fi
 }
 
 do_install() {

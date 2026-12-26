@@ -1156,6 +1156,7 @@ invalid verdict.date 'nested("b", "verdict", date="2026-02-30")'
 invalid before.period 'nested("b", "before", period="2026-01-06 to 2026-01-05")'
 invalid before.period 'nested("b", "before", period="2026-02-30 to 2026-03-05")'
 invalid before.period 'nested("b", "before", period="2026-01-05")'
+invalid before.period 'nested("b", "before", period=5)'
 valid 'nested("b", "before", period="2026-01-05 to 2026-01-05")'
 invalid before.period 'nested("b", "before", period="2026-01-05 to 2026-01-06 (partial)")'
 invalid review 'change("b", review="old/2026-01-05.md")'
@@ -1189,6 +1190,8 @@ checked "no section" "$(good_answer)" 'the answer has no section "## Tracked cha
 checked "a longer heading" "$(report "$(row a)" "$(row b)" | sed 's/^## Tracked changes$/& proposed/')" \
   'the answer has no section "## Tracked changes"'
 checked "a lower heading" "$(report "$(row a)" "$(row b)" | sed 's/^## Tracked/### Tracked/')" \
+  'the answer has no section "## Tracked changes"'
+checked "an indented section" "$(report "$(row a)" "$(row b)" | sed '/^## Tracked changes$/,$ s/^/  /')" \
   'the answer has no section "## Tracked changes"'
 checked "a section without rows" "$(report)" "no row for a" "no row for b"
 checked "one row missing" "$(report "$(row a)")" "no row for b"

@@ -23,8 +23,8 @@ mkdir -p "$STUB"
 # $STUB/calls/<n>.args and <n>.stdin, and its JSON has "session_id": "sess-<n>" ($STUB/nosid: none). A call
 # with --resume (a plan's round) returns $STUB/result2 if there is one, runs $STUB/hook2 instead of
 # $STUB/hook, fails with $STUB/fail2 and prints $STUB/json2 if there is one. Its cost is 0.42 and 3 turns; a call
-# with --resume has 5 turns and costs 0.60, the session's running total as claude's ($STUB/cost2: that JSON value
-# instead; empty: no cost).
+# with --resume has 5 turns and costs 0.60, the session's running total as claude's ($STUB/cost1 and cost2: that
+# JSON value instead for the first call and the resumed one; empty: no cost).
 # A sniff session (review.sh --sniff, by its prompt) is logged only as $STUB/sniffs/<n>.args (and the count in
 # $STUB/sniffs/n), touching none of the files above; it returns $STUB/sniff_result for "Mode: claims" (default
 # "Claims: 0", "Requests: 0") and $STUB/answer_result for "Mode: answer" (default "Answered: 0"), and exits 1
@@ -62,8 +62,9 @@ else
 fi
 [ -f "$STUB/json" ] && exec cat "$STUB/json"
 sid="sess-$n"; [ -f "$STUB/nosid" ] && sid=""
-cost=0.42; turns=3
-if [ -n "$round" ]; then cost=0.60; turns=5; [ -f "$STUB/cost2" ] && cost="$(cat "$STUB/cost2")"; fi
+cost=0.42; turns=3; over="$STUB/cost1"
+if [ -n "$round" ]; then cost=0.60; turns=5; over="$STUB/cost2"; fi
+[ -f "$over" ] && cost="$(cat "$over")"
 python3 -I -c 'import json, sys
 d = {"result": open(sys.argv[1]).read(), "duration_ms": 61000, "num_turns": int(sys.argv[4])}
 if sys.argv[3]: d["total_cost_usd"] = json.loads(sys.argv[3])
@@ -1034,6 +1035,10 @@ for c in '' null true '"0.60"'; do
   assert_contains "a resumed cost of '$c': so does the sidecar" "$(sc "${pfile%.md}.json" '[d["cost_usd"], d["duration_ms"], d["num_turns"]]')" '[0.42, 122000, 8]'
 done
 rm "$STUB/cost2"
+# A first call with no cost: the resumed call's total is the cost all the same
+: > "$STUB/cost1"; out="$(pv)"; pfile="$(saved_of "$out")"; rm "$STUB/cost1"
+assert_contains "a first call with no cost: the title takes the resumed call's" "$(head -1 "$pfile")" "(cost \$0.60, 122 s,"
+assert_contains "a first call with no cost: so does the sidecar" "$(sc "${pfile%.md}.json" '[d["cost_usd"], d["duration_ms"], d["num_turns"]]')" '[0.6, 122000, 8]'
 
 hbrief > "$STUB/result2"; out="$(pv)"; pfile="$(saved_of "$out")"; sfile="${pfile%.md}-sniff.md"
 assert "A21: an answer that still has flags: exactly two calls" test "$(cat "$STUB/calls/n")" = 2

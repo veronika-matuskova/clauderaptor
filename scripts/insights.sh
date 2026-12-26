@@ -25,6 +25,9 @@
 # syntax, with stats_ingest (the stats app's Python script) and stats_db (its db). The model and effort are
 # insights_model and insights_effort in scripts/queue/review.conf ($REVIEW_CONFIG: another file). The session is
 # stopped after $INSIGHTS_TIMEOUT seconds (1800). It needs claude, bwrap and socat.
+# Tracked changes: <private dir>/insights/tracked-changes.json, a private list (README.md has its fields). With
+# one, the prompt names it and the ids that need a row of values. A list it can't use fails the run before anything
+# is spent; a missing or malformed row in the answer only warns, and the review is saved.
 # The period runs from the newest "to" in the headers of the saved reviews (none: 14 days before its end) to now.
 # A failure saves nothing and prints one "insights: <reason>" line on stderr; run by the timer, it shows in:
 # journalctl --user -u clauderaptor-insights. A stop (Ctrl-C, kill) is such a failure; one that comes while the
@@ -175,6 +178,152 @@ do_uninstall() {
 }
 if [ "$mode" = uninstall ]; then do_uninstall; exit 0; fi
 
+# The tracked changes: Python that check_list and check_rows share
+IFS= read -r -d '' PY_DATES <<'PY' || :
+import datetime
+import re
+import sys
+
+DATE = "[0-9]{4}-[0-9]{2}-[0-9]{2}"
+
+
+def date(value):
+    """value as a date (None: it isn't YYYY-MM-DD)"""
+    if not isinstance(value, str) or not re.fullmatch(DATE, value):
+        return None
+    try:
+        return datetime.date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def period(value):
+    """Is value YYYY-MM-DD to YYYY-MM-DD, the start not after the end"""
+    match = re.fullmatch("(%s) to (%s)" % (DATE, DATE), value) if isinstance(value, str) else None
+    if not match:
+        return False
+    start, end = date(match.group(1)), date(match.group(2))
+    return start is not None and end is not None and start <= end
+PY
+
+# Prints why the list can't be used (exit 1), else nothing for no list, else "list" and the ids that need a row.
+IFS= read -r -d '' PY_LIST <<'PY' || :
+import json
+
+
+def fail(reason):
+    print(reason)
+    sys.exit(1)
+
+
+def text(value):
+    return isinstance(value, str) and value.strip() != ""
+
+
+def matches(pattern):
+    return lambda value: isinstance(value, str) and re.fullmatch(pattern, value) is not None
+
+
+# A field with a dot is inside the object before it
+FIELDS = (
+    ("id", matches("[a-z0-9][a-z0-9-]*")),
+    ("title", text), ("done", text), ("measure", text), ("count", text),
+    ("review", matches(r"[^/]+\.md")),
+    ("highlight", text),
+    ("in_effect", date),
+    ("prs", lambda v: isinstance(v, list) and all(map(matches(r"[^#\s]+#[0-9]+"), v))),
+    ("task", matches("(@[0-9]+)?")),
+    ("better", lambda v: v in ("lower", "higher")),
+    ("before", lambda v: isinstance(v, dict)),
+    ("before.value", text),
+    ("before.period", period),
+    ("verdict", lambda v: isinstance(v, dict)),
+    ("verdict.value", lambda v: v in ("watching", "keep", "revert", "too early")),
+    ("verdict.date", date),
+    ("closed", lambda v: isinstance(v, bool)),
+)
+
+try:
+    with open(sys.argv[1], "rb") as f:
+        raw = f.read()
+except FileNotFoundError:
+    sys.exit(0)
+except OSError as e:
+    fail(e.strerror)
+try:
+    content = raw.decode("utf-8")
+    if not content.strip():
+        sys.exit(0)
+    changes = json.loads(content)
+except (ValueError, RecursionError):
+    fail("not JSON")
+if not isinstance(changes, list):
+    fail("not a list")
+seen, need = set(), []
+for n, change in enumerate(changes, 1):
+    if not isinstance(change, dict):
+        fail("change %d: not an object" % n)
+    for name, valid in FIELDS:
+        outer, _, inner = name.rpartition(".")
+        holder = change[outer] if outer else change
+        if inner not in holder or not valid(holder[inner]):
+            fail("change %d: no valid %s" % (n, name))
+    if change["id"] in seen:
+        fail("change %d: id %s is used twice" % (n, change["id"]))
+    seen.add(change["id"])
+    if not change["closed"] and change["verdict"]["value"] != "revert":
+        need.append(change["id"])
+if changes:
+    print("\n".join(["list"] + need))
+PY
+
+# Warns about each problem with the rows of the saved review (argv[1]); argv[2:] are the ids that need one.
+IFS= read -r -d '' PY_ROWS <<'PY' || :
+COLUMNS = ("Change", "Value", "Sample", "Period", "Note")
+
+
+def warn(problem):
+    line = "insights: warning: tracked changes: %s\n" % " ".join(problem.split())
+    sys.stderr.buffer.write(line.encode("utf-8", "replace"))
+
+
+need = sys.argv[2:]
+with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+    lines = f.read().splitlines()
+found, inside, rows = False, False, {}
+for line in lines:
+    line = line.strip() if inside else line
+    if line.startswith("## "):
+        inside = line[3:].strip() == "Tracked changes"
+        found = found or inside
+    elif inside and line.startswith("|"):
+        line = line[1:-1] if line.endswith("|") else line[1:]
+        cells = [c.strip() for c in line.split("|")]
+        if cells[0] != COLUMNS[0] and not all(re.fullmatch(":?-+:?", c) for c in cells):
+            rows.setdefault(cells[0], []).append(cells)
+if need and not found:
+    warn('the answer has no section "## Tracked changes"')
+    need = []
+for change in need:
+    if change not in rows:
+        warn("no row for %s" % change)
+        continue
+    if len(rows[change]) > 1:
+        warn("%s: more than one row" % change)
+    for cells in rows[change]:
+        if len(cells) != len(COLUMNS):
+            warn("%s: expected %d cells, got %d" % (change, len(COLUMNS), len(cells)))
+            continue
+        for column, cell in zip(COLUMNS, cells):
+            if not cell:
+                warn("%s: no %s" % (change, column))
+        if cells[3] and not period(cells[3]):
+            warn("%s: no valid Period" % change)
+for first in rows:
+    if first not in sys.argv[2:]:
+        warn("a row for %s, which needs none" % first)
+PY
+
 # --- 1. the tools, the settings, the prompt, the model and the private folder ---
 command -v bwrap >/dev/null || die "bwrap not found: the session's sandbox needs it (sudo apt install bubblewrap)"
 command -v socat >/dev/null || die "socat not found: the session's sandbox needs it (sudo apt install socat)"
@@ -279,6 +428,23 @@ scratch="$(mktemp -d)" || die "can't create a temp folder"
 mkdir "$scratch/session" "$scratch/own" || die "can't create a temp folder"
 own="$scratch/own"
 
+# tracked: the list's path when there is one; need: the ids that need a row, in list order
+tracked="" need=()
+check_list() {
+  local path="$reviews/tracked-changes.json" out
+  out="$(python3 -I -c "$PY_DATES$PY_LIST" "$path")" || die "can't use $path: $out"
+  [ -n "$out" ] || return 0
+  tracked="$path"
+  mapfile -t need <<<"$out"
+  need=("${need[@]:1}")
+}
+# check_rows <saved review>: warnings only, the review is saved and the run stays good
+check_rows() {
+  [ -n "$tracked" ] || return 0
+  python3 -I -c "$PY_DATES$PY_ROWS" "$1" "${need[@]}"
+}
+check_list
+
 # --- 4. refresh the stats, 5. build the digest ---
 python3 "$stats_ingest" ingest --db "$stats_db" >"$own/ingest" 2>&1 ||
   die "the stats refresh failed (exit $?): $(last_line "$own/ingest")"
@@ -304,6 +470,12 @@ material() {
   echo "- The rules in force: $claude_dir/CLAUDE.md, $claude_dir/rules, $ROOT/CLAUDE.md, $ROOT/claude, and each"
   echo "  repo's own CLAUDE.md and .claude/ folder"
   echo "- Rules tried and removed: the git history of $ROOT (git -C $ROOT log -p -- claude CLAUDE.md)"
+  if [ -n "$tracked" ]; then
+    local ids
+    ids="$(printf ', %s' "${need[@]}")"
+    [ "${#need[@]}" -gt 0 ] || ids=", none"
+    echo "- The tracked changes (JSON): $tracked; ids that need a row: ${ids#, }"
+  fi
   if [ "${#earlier[@]}" -eq 0 ]; then
     echo "- Earlier reviews: none"
   else
@@ -336,7 +508,7 @@ if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
 fi
 
 # Checks the answer and saves it, never over another file; prints the saved path.
-python3 -I - "$own/out" "$own/err" "$rc" "$reviews" "$today" "$from" "$until" 2>"$own/save" <<'PY'
+saved="$(python3 -I - "$own/out" "$own/err" "$rc" "$reviews" "$today" "$from" "$until" 2>"$own/save" <<'PY'
 import json
 import os
 import sys
@@ -440,9 +612,15 @@ finally:
         os.unlink(temp)
 print(path)
 PY
+)"
 rc=$?
 cat "$own/save" >&2
-if [ "$rc" -eq 0 ]; then write_status "ok $(date -Iseconds)"; exit 0; fi
+if [ "$rc" -eq 0 ]; then
+  printf '%s\n' "$saved"
+  write_status "ok $(date -Iseconds)"
+  check_rows "$saved"
+  exit 0
+fi
 reason="$(LC_ALL=C sed -n 's/^insights: //p' "$own/save" | tail -1)"
 [ -n "$reason" ] || die "saving the review failed (exit $rc): $(last_line "$own/save")"
 write_status "failed $(date -Iseconds): $reason"

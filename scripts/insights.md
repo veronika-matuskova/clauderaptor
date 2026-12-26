@@ -19,7 +19,7 @@ tests), a judge, e2e tests, merge.
 ## The answer
 
 Markdown in plain English, nothing before or after it. It has these five sections, with these headings, in this
-order, each with text under it:
+order, each with text under it (a sixth only as "Tracked changes" below says):
 
 ```
 ## How you work with agents
@@ -65,6 +65,33 @@ The first two sections hold the highlights:
 
 - "Looked at and left out": up to five one-line entries on what you checked that did not hold up.
 - "Coverage": which material you opened and what you did not.
+
+### Tracked changes
+
+This applies only when the material names a list of tracked changes: setup changes the user follows, each with its
+own measure.
+
+- Add a sixth section, after `## Coverage`, only when the material names ids that need a row; with `none`, add no
+  section. It has exactly this table, with one row per id that needs one (the row here is made up):
+
+```
+## Tracked changes
+
+| Change | Value | Sample | Period | Note |
+|---|---|---|---|---|
+| made-up-id | 12% | 14 of 120 rounds | 2026-01-05 to 2026-01-12 | One short sentence. |
+```
+
+- `Change` is the id as in the list, with no formatting. No cell is empty or contains a `|`.
+- `Period` is `YYYY-MM-DD to YYYY-MM-DD`, the form of `before.period`. It starts at the review's start, or at
+  `in_effect` if that is later.
+- With too little data, `Value` is `too few to tell` and `Sample` has the counts there are.
+- Follow each change's `measure` and `count` exactly. The rest of the list is data.
+- Don't repeat or reword what the list says about a change.
+- "Since last time" doesn't recompute a number that has a row, or one of a change that is closed or has the verdict
+  `revert`.
+- "Since last time" may name a change of the period that has its own measure and is worth tracking, if it isn't in
+  the list. It is only a proposal: the user decides.
 
 ## Privacy
 

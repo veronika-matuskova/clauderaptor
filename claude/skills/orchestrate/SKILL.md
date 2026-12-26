@@ -24,8 +24,9 @@ and `claude/rules/tasks.md` (request files, stories) in `~/code/clauderaptor`. T
    > `<ref>` "<title>" has no approved design, so nothing was started. Get the design approved first, e.g. with
    > `brainstorming`, then type `/orchestrate <ref>` again.
 4. **Write the log and attach it, then send the opening message.** It is one short message with three
-   things: the parts, in order; what you will decide yourself; and the questions you can already see, each with its
-   options and your pick. Work starts only after the user's one answer: no request file, brief or agent before it.
+   things: the parts, in order; what you will decide yourself (also a part you see can never be complete, with the kind
+   of examples); and the questions you can already see, each with its options and your pick. Work starts only after the
+   user's one answer: no request file, brief or agent before it.
 
 The approval covers this one task only. Another task needs its own `/orchestrate`.
 
@@ -47,6 +48,20 @@ The approval covers this one task only. Another task needs its own `/orchestrate
   test is built), answer it yourself. Any other question is a stop too.
 - **A brief:** approve it only after checking each criterion against the design: nothing the design doesn't have,
   nothing of this part missing. Splitting a part is yours to decide while the task still delivers the same.
+- **A part that can never be complete**, such as a word list or recognising free text: before an agent starts, put this
+  limit into the part's request, and check that its brief has it. It is a decision you log, not a stop.
+  - What must work is a fixed, written list of examples with their right results. Each one is tested, and a wrong or
+    missing result for any of them blocks the merge.
+  - A wrong or missing result for anything outside the list doesn't block: those go into one follow-up idea in the task
+    store and onto the end page under open issues. An entry the build adds that isn't in the list and has no test
+    doesn't block either: only the listed examples and the brief's rules need tests.
+  - Still blocking: a real bug (a crash, or a rule that does something other than the brief says for a listed example),
+    a missing test for the brief's behaviour, lost data, and anything about security.
+  - The brief holds the list itself and this limit together in one acceptance criterion, not a pointer to the request:
+    the judge sees only the brief, and uses it for findings that name a criterion.
+  - Write the list before the build. After a failed round it may grow, but is never cut down to make a finding go away.
+    If the approved design already says what must work, the design wins.
+  - A security check, such as a secret scan, is never such a part.
 - **Sniff flags:** no developing agent starts while the brief's sniff has a flag. Settle each one in the brief (a false
   match goes under Out of scope with the reason, a missing file or proof goes in), then sniff it again:
   `~/code/clauderaptor/scripts/queue/sniff.sh <brief> --brief --repo <checkout>`.

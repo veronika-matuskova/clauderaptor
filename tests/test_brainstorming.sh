@@ -34,7 +34,9 @@ in_order "A2: the six lines, in order" "$persp" \
 has "A3" "$persp" 'Every design you show, and every request file, short or full, has this part' \
   'All six, in this order, one line or more each' 'or "not affected: <reason>"'
 has "A4" "$persp" "Mark the user's decisions as theirs and yours as yours"
-has "A5" "$persp" 'Before you show the design, start one new agent on it if the design touches' \
+# The reviewer's paragraph on: the template's lines also hold words such as "secrets".
+reviewer="$(printf '%s' "$persp" | grep -o '\*\*A fresh reviewer\.\*\*.*')"
+has "A5" "$reviewer" 'Before you show the design, start one new agent on it if the design touches' \
   'sign-in or permissions' 'stored data' 'secrets' 'production, untrusted input' \
   "the computer's setup (installers, timers, hooks)" 'things that run at the same time' 'or has more than one part'
 in_order "A6: the reviewer's input and output" "$persp" \

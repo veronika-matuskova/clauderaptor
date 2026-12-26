@@ -22,7 +22,9 @@ mkdir -p "$STUB"
 # instead of the canned JSON. Each call n (from 1) also logs its args and stdin on their own, to
 # $STUB/calls/<n>.args and <n>.stdin, and its JSON has "session_id": "sess-<n>" ($STUB/nosid: none). A call
 # with --resume (a plan's round) returns $STUB/result2 if there is one, runs $STUB/hook2 instead of
-# $STUB/hook, fails with $STUB/fail2 and prints $STUB/json2 if there is one.
+# $STUB/hook, fails with $STUB/fail2 and prints $STUB/json2 if there is one. Its cost is 0.42 and 3 turns; a call
+# with --resume has 5 turns and costs 0.60, the session's running total as claude's ($STUB/cost1 and cost2: that
+# JSON value instead for the first call and the resumed one; empty: no cost).
 # A sniff session (review.sh --sniff, by its prompt) is logged only as $STUB/sniffs/<n>.args (and the count in
 # $STUB/sniffs/n), touching none of the files above; it returns $STUB/sniff_result for "Mode: claims" (default
 # "Claims: 0", "Requests: 0") and $STUB/answer_result for "Mode: answer" (default "Answered: 0"), and exits 1
@@ -60,10 +62,14 @@ else
 fi
 [ -f "$STUB/json" ] && exec cat "$STUB/json"
 sid="sess-$n"; [ -f "$STUB/nosid" ] && sid=""
+cost=0.42; turns=3; over="$STUB/cost1"
+if [ -n "$round" ]; then cost=0.60; turns=5; over="$STUB/cost2"; fi
+[ -f "$over" ] && cost="$(cat "$over")"
 python3 -I -c 'import json, sys
-d = {"result": open(sys.argv[1]).read(), "total_cost_usd": 0.42, "duration_ms": 61000}
+d = {"result": open(sys.argv[1]).read(), "duration_ms": 61000, "num_turns": int(sys.argv[4])}
+if sys.argv[3]: d["total_cost_usd"] = json.loads(sys.argv[3])
 if sys.argv[2]: d["session_id"] = sys.argv[2]
-print(json.dumps(d))' "$result" "$sid"
+print(json.dumps(d))' "$result" "$sid" "$cost" "$turns"
 EOF
 # timeout: logs the limit it was given ($STUB/timeout, and one line per call in $STUB/timeouts), then runs the real one.
 REAL_TIMEOUT="$(command -v timeout)"; export REAL_TIMEOUT
@@ -1020,8 +1026,19 @@ sfile="${pfile%.md}-sniff.md"
 assert_contains "A19: the sniff file lists the request sent" "$(cat "$sfile")" $'## Requests sent to the planner\n\n- hard missing reference (line 10): '"$HARD"
 assert_contains "A19: the sniff file: no flag left" "$(cat "$sfile")" $'## Flags\n\nFlags: 0 hard, 0 soft'
 assert_not_contains "A19: no hard flag left: no line" "$out" "hard flag"
-assert_contains "A24: the title adds up both calls" "$(head -1 "$pfile")" "# Brief for prepo at $psha (cost \$0.84, 122 s, opus at high effort)"
-assert_contains "A24: the sidecar: cost and time of both, the first session" "$(sc "${pfile%.md}.json" '[d["cost_usd"], d["duration_ms"], d["session_id"], d["exit"]]')" '[0.84, 122000, "sess-1", 0]'
+assert_contains "A24: the title: the session's total cost, both calls' time" "$(head -1 "$pfile")" "# Brief for prepo at $psha (cost \$0.60, 122 s, opus at high effort)"
+assert_contains "A24: the sidecar: the total cost, time and turns of both, the first session" "$(sc "${pfile%.md}.json" '[d["cost_usd"], d["duration_ms"], d["num_turns"], d["session_id"], d["exit"]]')" '[0.6, 122000, 8, "sess-1", 0]'
+# A resumed call with no number as its cost: the first call's stays; time and turns still add up
+for c in '' null true '"0.60"'; do
+  printf '%s' "$c" > "$STUB/cost2"; out="$(pv)"; pfile="$(saved_of "$out")"
+  assert_contains "a resumed cost of '$c': the title keeps the first call's" "$(head -1 "$pfile")" "(cost \$0.42, 122 s,"
+  assert_contains "a resumed cost of '$c': so does the sidecar" "$(sc "${pfile%.md}.json" '[d["cost_usd"], d["duration_ms"], d["num_turns"]]')" '[0.42, 122000, 8]'
+done
+rm "$STUB/cost2"
+# A first call with no cost: the resumed call's total is the cost all the same
+: > "$STUB/cost1"; out="$(pv)"; pfile="$(saved_of "$out")"; rm "$STUB/cost1"
+assert_contains "a first call with no cost: the title takes the resumed call's" "$(head -1 "$pfile")" "(cost \$0.60, 122 s,"
+assert_contains "a first call with no cost: so does the sidecar" "$(sc "${pfile%.md}.json" '[d["cost_usd"], d["duration_ms"], d["num_turns"]]')" '[0.6, 122000, 8]'
 
 hbrief > "$STUB/result2"; out="$(pv)"; pfile="$(saved_of "$out")"; sfile="${pfile%.md}-sniff.md"
 assert "A21: an answer that still has flags: exactly two calls" test "$(cat "$STUB/calls/n")" = 2
@@ -1092,7 +1109,8 @@ assert_contains "A22: the round fails: unanswered" "$out" "hard missing referenc
 pbrief '`b.js` stays.' | sed '/^## Risk/,/^$/d' > "$STUB/result2"; out="$(pv)"; pfile="$(saved_of "$out")"
 assert_contains "A22: an answer with no Risk: the note" "$out" "note: the planner's answer has no Risk; the brief's hard flags are unanswered"
 assert "A22: an answer with no Risk: the first brief stays" test "$(tail -n +3 "$pfile")" = "$(cat "$STUB/result")"
-assert_contains "A22: an answer with no Risk: the title adds up both calls" "$(head -1 "$pfile")" "(cost \$0.84, 122 s,"
+assert_contains "A22: an answer with no Risk: the title still counts both calls" "$(head -1 "$pfile")" "(cost \$0.60, 122 s,"
+assert_contains "A22: an answer with no Risk: so does the sidecar" "$(sc "${pfile%.md}.json" '[d["cost_usd"], d["duration_ms"], d["num_turns"]]')" '[0.6, 122000, 8]'
 assert_contains "A22: an answer with no Risk: exit 1" "$out" "exit=1"
 pbrief '`b.js` stays.' | grep -v Verdict > "$STUB/result2"; out="$(pv)"
 assert_contains "an answer with no verdict: the note" "$out" "note: the planner's answer has no verdict; the brief's hard flags are unanswered"

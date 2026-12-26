@@ -2,15 +2,33 @@
 # Scans the staged changes of the private repo (private/: tasks/ and kb/) with gitleaks before every commit, and
 # refuses the commit on a secret, a missing gitleaks or a scan that didn't run. scripts/setup/install.sh points that
 # repo's core.hooksPath at this folder, and scripts/tasks-sync.sh also runs this file before its own commit.
-# The last line of a refusal is the whole reason (tasks-sync.sh shows only that line).
+# The last line of a refusal is the whole reason (tasks-sync.sh shows only that line). For leaks it names the first
+# place and counts the others; the scan's output above it lists them (at most 20).
 # The scan script is in this file's checkout, while the scanned repo is the current folder.
 scan="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/secret-scan.sh"
 cd "$(git rev-parse --show-toplevel)" || exit 1
 out="$("$scan" staged 2>&1)"; rc=$?
 [ "$rc" -ne 0 ] || exit 0
 echo "$out"
+first="" total=0
+while IFS= read -r line; do
+  if [[ "$line" == "secret scan: leak in "* ]]; then
+    total=$((total + 1))
+    # "<file>:<line> (<rule>)" without the last " (": a file name can have one too
+    [ -n "$first" ] || { first="${line#secret scan: leak in }"; first="${first% (*}"; }
+  elif [[ "$line" =~ ^"secret scan: … and "([0-9]+)" more"$ ]]; then
+    total=$((total + BASH_REMATCH[1]))
+  fi
+done <<<"$out"
+where=""
+case "$total" in
+  0) ;;
+  1) where=": $first" ;;
+  2) where=": $first (and 1 more place)" ;;
+  *) where=": $first (and $((total - 1)) more places)" ;;
+esac
 case "$rc" in
-  1) echo "pre-commit: leaks found in the staged changes (redacted); remove them, or allow a false alarm in .gitleaks.toml at the top of this repo; commit aborted" ;;
+  1) echo "pre-commit: leaks found in the staged changes$where (redacted); remove them, or allow a false alarm in .gitleaks.toml at the top of this repo; commit aborted" ;;
   3) echo "pre-commit: gitleaks not found: run clauderaptor's scripts/setup/install.sh (it installs the pinned version); commit aborted" ;;
   *) echo "pre-commit: the secret scan didn't run: gitleaks, or git inside it, failed; commit aborted" ;;
 esac

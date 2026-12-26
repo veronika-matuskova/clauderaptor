@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Tests for scripts/secret-scan.sh, the gitleaks scan of the hooks and CI. gitleaks is a stub: either one that
 # prints $GL_OUT and exits $GL_RC, or one that runs the git command gitleaks runs and looks for an added line with
-# a made-up marker.
+# a made-up marker. Asked for a report (the second run, after a leak), both print $GL_REC, the records rec makes.
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/lib.sh"
 
@@ -11,10 +11,18 @@ STUBS="$TMP/stubs"; GITSTUB="$TMP/gitstub"; mkdir -p "$STUBS" "$GITSTUB" "$TMP/h
 cat > "$STUBS/gitleaks" <<'EOF'
 #!/usr/bin/env bash
 echo "path args=$* pwd=$(pwd -P)" >> "$GL_LOG"
+if [[ "$*" == *--report-path* ]]; then   # GL_ERR2: its stderr, GL_RC2: its exit code
+  while [ "$1" != --report-template ]; do shift; done
+  cat "$2" > "$GL_TPL"
+  [ -z "${GL_REC:-}" ] || printf '%s\n' "$GL_REC"
+  [ -z "${GL_ERR2:-}" ] || printf '%s\n' "$GL_ERR2" >&2
+  exit "${GL_RC2:-1}"
+fi
 [ -z "${GL_OUT:-}" ] || printf '%s\n' "$GL_OUT" >&2
 exit "${GL_RC:-0}"
 EOF
-# like gitleaks, it splits --log-opts at spaces; GL_FAIL_ON=<text> fails the run whose arguments have it
+# like gitleaks, it splits --log-opts at spaces; GL_FAIL_ON=<text> fails the run whose arguments have it, and
+# GL_REC_ON=<text> prints records only in the run whose arguments have it
 cat > "$GITSTUB/gitleaks" <<'EOF'
 #!/usr/bin/env bash
 echo "args=$*" >> "$GL_LOG"
@@ -28,11 +36,17 @@ for a in "$@"; do
   esac
 done
 out="$(git -C . "${cmd[@]}")" || { echo "ERR stub: git failed"; exit 0; }
-if grep -q '^+.*MADE-UP-MARKER' <<< "$out"; then echo "WRN leaks found: 1"; exit 1; fi
+if grep -q '^+.*MADE-UP-MARKER' <<< "$out"; then
+  if [[ "$*" == *--report-path* ]]; then
+    if [ -n "${GL_REC:-}" ] && [[ "$*" == *"${GL_REC_ON:-}"* ]]; then printf '%s\n' "$GL_REC"; fi
+    exit 1
+  fi
+  echo "WRN leaks found: 1"; exit 1
+fi
 echo "INF no leaks found"
 EOF
 chmod +x "$STUBS/gitleaks" "$GITSTUB/gitleaks"
-export GL_LOG="$TMP/gl.log" HOME="$TMP/home"; : > "$GL_LOG"
+export GL_LOG="$TMP/gl.log" GL_TPL="$TMP/template" HOME="$TMP/home"; : > "$GL_LOG"
 OLDPATH="$PATH"; PATH="$STUBS:$PATH"
 R="$TMP/r"; git init -q -b main "$R"; git -C "$R" commit -q --allow-empty -m init
 TOP="$(cd "$R" && pwd -P)"
@@ -40,6 +54,19 @@ TOP="$(cd "$R" && pwd -P)"
 scan() { : > "$GL_LOG"; OUT="$(cd "$R" && "$S" "$@" 2>&1)"; RC=$?; }
 last() { printf '%s\n' "$OUT" | tail -1; }
 runs() { wc -l < "$GL_LOG"; }
+# calls: the log, with the template's /dev/fd path as TPL
+calls() { sed 's#/dev/fd/[0-9]*#TPL#' "$GL_LOG"; }
+REPORT="--report-format template --report-template TPL --report-path -"
+# rec <file> <line> <rule> [commit]: the record gitleaks makes of a leak with the script's template
+rec() {
+  local q
+  # shellcheck disable=SC2001  # & in ${1//} needs bash 5.2
+  q="$(sed 's/["\\]/\\&/g' <<<"$1" | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/\\n/g')"
+  printf 'secret-scan-leak:%s\t%s\t"%s"\t"%s"\t%s\n' "$(printf %s "$1" | od -An -v -tx1 | tr -d ' \n')" "$2" \
+    "${q//$'\033'/\\x1b}" "$3" "${4-}"
+}
+# listed: the script's own lines (the leaks and what follows them)
+listed() { grep '^secret scan: ' <<<"$OUT"; }
 NOTRUN="secret scan: the scan didn't run:"
 
 # --- A1: a clean staged scan
@@ -202,7 +229,7 @@ git -C "$R" merge -q --no-commit side >/dev/null 2>&1
 commit_file extra "$M" merge
 range
 assert "A7 added to a clean merge: exit 1" test "$RC" = 1
-assert "A9 two parents: one run" test "$(runs)" = 1
+assert "A9 two parents: one scan and its listing" test "$(runs)" = 2
 
 # --- A8: merging main doesn't report main's content
 new mainmerge
@@ -221,10 +248,11 @@ git -C "$R" merge -q --no-commit one two >/dev/null 2>&1
 commit_file extra "$M" octopus
 assert "A9 the merge has three parents" test "$(git -C "$R" rev-list --parents -n1 HEAD | wc -w)" = 4
 range
-assert "A9 octopus: two runs" test "$(runs)" = 2
+assert "A9 octopus: two scans and one listing" test "$(runs)" = 3
 h="$(git -C "$R" rev-parse HEAD)"
-assert "A9 octopus: both runs redact" test "$(cat "$GL_LOG")" = \
-  "args=git --redact --log-opts=--remerge-diff $BASE..$h"$'\n'"args=git --redact --log-opts=-m --min-parents=3 $BASE..$h"
+octo="args=git --redact --log-opts=-m --min-parents=3 $BASE..$h"
+assert "A9 octopus: all runs redact" test "$(calls)" = \
+  "args=git --redact --log-opts=--remerge-diff $BASE..$h"$'\n'"$octo"$'\n'"$octo $REPORT"
 assert "A9 octopus: exit 1" test "$RC" = 1
 assert "A9 octopus: last line" test "$(last)" = "$LEAKS"
 GL_FAIL_ON=--min-parents=3 range
@@ -258,10 +286,126 @@ PATH="$FAILGIT:$PATH" range
 assert "rev-list fails: exit 2" test "$RC" = 2
 assert "rev-list fails: last line" test "$(last)" = "$NOTRUN git rev-list failed"
 
+# --- The list of leaks (request 64). Its A-numbers are 64's: named "list A<n>"
+PATH="$STUBS:$OLDPATH"; R="$TMP/r"
+NOLIST="secret scan: the files couldn't be listed"
+L="secret scan: leak in"
+# leak [records]: a staged scan that finds leaks
+leak() { GL_RC=1 GL_OUT="WRN leaks found: 1" GL_REC="${1-}" scan staged; }
+
+# list A1, A3, A4: one staged leak
+SECRET=made-up-secret-text
+GL_ERR2="$SECRET on stderr" leak "$SECRET on stdout"$'\n'"$(rec kb/example.md 12 github-pat)"$'\n'"x secret-scan-leak:$SECRET"
+assert "list A1 exit 1" test "$RC" = 1
+assert "list A1 whole output" test "$OUT" = "WRN leaks found: 1"$'\n'"$L kb/example.md:12 (github-pat)"$'\n'"$LEAKS"
+first="path args=git --pre-commit --staged --redact"
+assert "list A3 the two runs" test "$(calls)" = "$first pwd=$TOP"$'\n'"$first $REPORT pwd=$TOP"
+assert_not_contains "list A4 nothing else of the second run is shown" "$OUT" "$SECRET"
+assert "list A4 only these fields" test "$(grep -o '\.[A-Za-z]\+' "$GL_TPL" | LC_ALL=C sort -u | tr '\n' ' ')" = ".Commit .File .RuleID .StartLine "
+assert "list A4 the template" test "$(cat "$GL_TPL")" = \
+  '{{range .}}{{printf "\nsecret-scan-leak:%x\t%d\t%q\t%q\t%s\n" .File .StartLine .File .RuleID .Commit}}{{end}}'
+mkdir -p "$R/sub"; : > "$GL_LOG"
+OUT="$(cd "$R/sub" && GL_RC=1 GL_OUT="WRN leaks found: 1" GL_REC="$(rec a 1 r)" "$S" staged 2>&1)"
+assert "list A3 from a subfolder: both at the top" test "$(calls)" = "$first pwd=$TOP"$'\n'"$first $REPORT pwd=$TOP"
+GL_RC=2 GL_OUT="FTL made-up failure" scan staged
+assert "list A3 a failed scan: one run" test "$(calls)" = "$first pwd=$TOP"
+assert_not_contains "list A3 a failed scan: no word of files" "$OUT" "couldn't be listed"
+scan staged
+assert "list A3 a clean scan: one run" test "$(calls)" = "$first pwd=$TOP"
+
+# list A2, A3: a commit's leak
+h="$(git -C "$R" rev-parse HEAD)"; short="$(git -C "$R" rev-parse --short HEAD)"
+GL_RC=1 GL_OUT="WRN leaks found: 1" GL_REC="$(rec a.txt 5 github-pat "$h")" scan commits HEAD HEAD
+assert "list A2 the short commit" test "$(listed)" = "$L a.txt:5 (github-pat) in commit $short"$'\n'"$LEAKS"
+first="path args=git --redact --log-opts=--remerge-diff HEAD..HEAD"
+assert "list A3 commits: the two runs" test "$(calls)" = "$first pwd=$TOP"$'\n'"$first $REPORT pwd=$TOP"
+
+# list A5, A6: the order (bytes, then the line's number), and no duplicates
+unsorted="$(rec b.md 10 r; rec a.md 3 r; rec ž.md 1 r; rec b.md 2 r; rec Z.md 1 r; rec a 7 r; rec a-b 1 r; rec a.md 3 r2; rec a.md 3 r)"
+sorted="$(printf "$L %s\n" 'Z.md:1 (r)' 'a:7 (r)' 'a-b:1 (r)' 'a.md:3 (r)' 'a.md:3 (r2)' 'b.md:2 (r)' 'b.md:10 (r)' 'ž.md:1 (r)')"$'\n'"$LEAKS"
+leak "$unsorted"
+assert "list A5, A6 sorted, without duplicates, two rules stay" test "$(listed)" = "$sorted"
+
+# list A12: the same with only the tools the other repos' tests have
+FEW="$TMP/few"; mkdir -p "$FEW"
+for c in git bash env mktemp rm cat dirname sh sed grep; do ln -sf "$(PATH="$OLDPATH" command -v $c)" "$FEW/$c"; done
+ln -sf "$STUBS/gitleaks" "$FEW/gitleaks"
+PATH="$FEW" leak "$unsorted"
+assert "list A12 few tools: sorted" test "$(listed)" = "$sorted"
+assert_not_contains "list A12 few tools: nothing missing" "$OUT" "not found"
+
+# list A7: at most 20 lines
+lines() { local i; for ((i = $1; i >= 1; i--)); do rec f "$i" r; done; }
+want="$(for i in {1..20}; do echo "$L f:$i (r)"; done)"
+leak "$(lines 20)"
+assert "list A7 20: all, no more line" test "$(listed)" = "$want"$'\n'"$LEAKS"
+leak "$(lines 21)"
+assert "list A7 21: the first 20 and 1 more" test "$(listed)" = "$want"$'\n'"secret scan: … and 1 more"$'\n'"$LEAKS"
+leak "$(lines 20; rec f 7 r)"
+assert "list A7 21 with a duplicate: no more line" test "$(listed)" = "$want"$'\n'"$LEAKS"
+
+# list A8: a listing without records is still a leak; records count whatever the exit code
+for case in "nothing::1" "other text:$SECRET:1" "exit 2::2" "exit 0::0"; do
+  IFS=: read -r name text code <<<"$case"
+  GL_RC2="$code" leak "$text"
+  assert "list A8 $name: exit 1" test "$RC" = 1
+  assert "list A8 $name: output" test "$OUT" = "WRN leaks found: 1"$'\n'"$NOLIST"$'\n'"$LEAKS"
+done
+for code in 0 1 2; do
+  GL_RC2="$code" leak "$(rec a 1 r)"
+  assert "list A8 records and exit $code: listed" test "$(listed)" = "$L a:1 (r)"$'\n'"$LEAKS"
+done
+
+# list A11: odd names stay on one line, in every locale
+odd="$(rec $'k/new\nline.md' 1 r; rec 'k/two words.md' 1 r; rec 'k/a "q".md' 1 r; rec 'k/žltý.md' 1 r; rec $'k/esc\033[31m.md' 1 r)"
+want="$(printf "$L k/%s:1 (r)\n" 'a "q".md' 'esc\x1b[31m.md' 'new\nline.md' 'two words.md' 'žltý.md')"$'\n'"$LEAKS"
+leak "$odd"
+assert "list A11 odd names" test "$(listed)" = "$want"
+assert_not_contains "list A11 no raw escape character" "$OUT" $'\033'
+LC_ALL=C leak "$odd"
+assert "list A11 odd names, LC_ALL=C" test "$(listed)" = "$want"
+assert_not_contains "list A11 no raw escape character, LC_ALL=C" "$OUT" $'\033'
+
+# list A10: gitleaks' extra b/ is dropped, a real folder b stays
+leak "$(rec b/x 1 r)"
+assert "list A10 staged: b/ stays" test "$(listed)" = "$L b/x:1 (r)"$'\n'"$LEAKS"
+PATH="$GITSTUB:$OLDPATH"
+new bpaths
+mkdir "$R/js" "$R/b"; echo x > "$R/js/base"; echo x > "$R/js/ž x"; echo x > "$R/b/real"; git -C "$R" add -A
+commit_file f "$M" leak
+h="$(git -C "$R" rev-parse HEAD)"; short="$(git -C "$R" rev-parse --short HEAD)"
+GL_REC="$(rec c 1 r "$h"; for f in b/js/base js/base 'b/js/ž x' b/real b/b/real b/nowhere; do rec "$f" 1 r "$h"; done)" range
+assert "list A10 commits: only the extra b/ goes, before sorting and duplicates" test "$(listed)" = \
+  "$(printf "$L %s:1 (r) in commit $short\n" b/nowhere b/real c js/base 'js/ž x')"$'\n'"$LEAKS"
+
+# list A6, A9: an octopus range where both runs find leaks
+new octolist
+for b in one two; do git -C "$R" checkout -q -b "$b" main; commit_file "$b" "$b" "$b"; done
+git -C "$R" checkout -q main; commit_file m "$M" main
+git -C "$R" merge -q --no-commit one two >/dev/null 2>&1
+commit_file extra "$M" octopus
+h="$(git -C "$R" rev-parse HEAD)"; short="$(git -C "$R" rev-parse --short HEAD)"
+line="$L extra:1 (r) in commit $short"
+GL_REC="$(rec extra 1 r "$h")" range
+assert "list A6 octopus: two scans, two listings" test "$(runs)" = 4
+assert "list A6 octopus: listed once" test "$(listed)" = "$line"$'\n'"$LEAKS"
+for on in --remerge-diff --min-parents=3; do
+  GL_REC_ON="$on" GL_REC="$(rec extra 1 r "$h")" range
+  assert "list A9 only $on listed: both lines" test "$(listed)" = "$line"$'\n'"$NOLIST"$'\n'"$LEAKS"
+  assert "list A9 only $on listed: exit 1" test "$RC" = 1
+done
+range
+assert "list A9 none listed: said once" test "$(listed)" = "$NOLIST"$'\n'"$LEAKS"
+# a failed first run doesn't keep the second one's leaks from being listed
+GL_FAIL_ON=--remerge-diff GL_REC="$(rec extra 1 r "$h")" range
+assert "list a failed run, then a leak: listed" test "$(listed)" = "$line"$'\n'"$LEAKS"
+assert "list a failed run, then a leak: exit 1" test "$RC" = 1
+
 # --- A17: the README's Tests section
 section="$(sed -n '/^## Tests/,/^## Credits/p' "$ROOT/README.md")"
 assert_contains "A17 README names the script" "$section" "scripts/secret-scan.sh"
 assert_contains "A17 README: merge commits are scanned" "$section" "merge commits included"
+assert_contains "list A17 README: the leaks are named" "$section" "names the file, line and rule of each leak (at most 20), never the secret"
 assert "executable" test -x "$S"
 
 finish

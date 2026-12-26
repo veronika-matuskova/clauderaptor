@@ -22,7 +22,7 @@ fi
 exit "${GL_RC:-0}"
 EOF
 # like gitleaks, it splits --log-opts at spaces; GL_FAIL_ON=<text> fails the run whose arguments have it, and
-# GL_REC_ON=<text> prints records only in the run whose arguments have it
+# GL_REC_ON=<text> prints records only in the run whose arguments have it, GL_REC_OCTO those of the octopus run
 cat > "$GITSTUB/gitleaks" <<'EOF'
 #!/usr/bin/env bash
 echo "args=$*" >> "$GL_LOG"
@@ -38,6 +38,7 @@ done
 out="$(git -C . "${cmd[@]}")" || { echo "ERR stub: git failed"; exit 0; }
 if grep -q '^+.*MADE-UP-MARKER' <<< "$out"; then
   if [[ "$*" == *--report-path* ]]; then
+    [[ "$*" != *--min-parents=3* ]] || GL_REC="${GL_REC_OCTO:-${GL_REC:-}}"
     if [ -n "${GL_REC:-}" ] && [[ "$*" == *"${GL_REC_ON:-}"* ]]; then printf '%s\n' "$GL_REC"; fi
     exit 1
   fi
@@ -320,6 +321,10 @@ assert "list A2 the short commit" test "$(listed)" = "$L a.txt:5 (github-pat) in
 first="path args=git --redact --log-opts=--remerge-diff HEAD..HEAD"
 assert "list A3 commits: the two runs" test "$(calls)" = "$first pwd=$TOP"$'\n'"$first $REPORT pwd=$TOP"
 
+# a commit git can't shorten is shown as it is
+GL_RC=1 GL_OUT="WRN leaks found: 1" GL_REC="$(rec a.txt 5 github-pat nothex)" scan commits HEAD HEAD
+assert "list A2 an unknown commit as it is" test "$(listed)" = "$L a.txt:5 (github-pat) in commit nothex"$'\n'"$LEAKS"
+
 # list A5, A6: the order (bytes, then the line's number), and no duplicates
 unsorted="$(rec b.md 10 r; rec a.md 3 r; rec ž.md 1 r; rec b.md 2 r; rec Z.md 1 r; rec a 7 r; rec a-b 1 r; rec a.md 3 r2; rec a.md 3 r)"
 sorted="$(printf "$L %s\n" 'Z.md:1 (r)' 'a:7 (r)' 'a-b:1 (r)' 'a.md:3 (r)' 'a.md:3 (r2)' 'b.md:2 (r)' 'b.md:10 (r)' 'ž.md:1 (r)')"$'\n'"$LEAKS"
@@ -366,17 +371,21 @@ LC_ALL=C leak "$odd"
 assert "list A11 odd names, LC_ALL=C" test "$(listed)" = "$want"
 assert_not_contains "list A11 no raw escape character, LC_ALL=C" "$OUT" $'\033'
 
+leak "$(rec a 1 'my \"own\" rule')"
+assert "list a rule with quotes and spaces" test "$(listed)" = "$L a:1 (my \"own\" rule)"$'\n'"$LEAKS"
+
 # list A10: gitleaks' extra b/ is dropped, a real folder b stays
 leak "$(rec b/x 1 r)"
 assert "list A10 staged: b/ stays" test "$(listed)" = "$L b/x:1 (r)"$'\n'"$LEAKS"
 PATH="$GITSTUB:$OLDPATH"
 new bpaths
-mkdir "$R/js" "$R/b"; echo x > "$R/js/base"; echo x > "$R/js/ž x"; echo x > "$R/b/real"; git -C "$R" add -A
+mkdir "$R/js" "$R/b"; echo x > "$R/js/base"; echo x > "$R/js/ž x"; echo x > "$R/b/real"
+echo x > "$R/b/both"; echo x > "$R/both"; git -C "$R" add -A
 commit_file f "$M" leak
 h="$(git -C "$R" rev-parse HEAD)"; short="$(git -C "$R" rev-parse --short HEAD)"
-GL_REC="$(rec c 1 r "$h"; for f in b/js/base js/base 'b/js/ž x' b/real b/b/real b/nowhere; do rec "$f" 1 r "$h"; done)" range
+GL_REC="$(rec c 1 r "$h"; for f in b/js/base js/base 'b/js/ž x' b/real b/b/real b/nowhere b/both; do rec "$f" 1 r "$h"; done)" range
 assert "list A10 commits: only the extra b/ goes, before sorting and duplicates" test "$(listed)" = \
-  "$(printf "$L %s:1 (r) in commit $short\n" b/nowhere b/real c js/base 'js/ž x')"$'\n'"$LEAKS"
+  "$(printf "$L %s:1 (r) in commit $short\n" b/both b/nowhere b/real c js/base 'js/ž x')"$'\n'"$LEAKS"
 
 # list A6, A9: an octopus range where both runs find leaks
 new octolist
@@ -389,6 +398,8 @@ line="$L extra:1 (r) in commit $short"
 GL_REC="$(rec extra 1 r "$h")" range
 assert "list A6 octopus: two scans, two listings" test "$(runs)" = 4
 assert "list A6 octopus: listed once" test "$(listed)" = "$line"$'\n'"$LEAKS"
+GL_REC="$(rec z 1 r "$h")" GL_REC_OCTO="$(rec extra 1 r "$h")" range
+assert "list octopus: different leaks of both runs" test "$(listed)" = "$line"$'\n'"$L z:1 (r) in commit $short"$'\n'"$LEAKS"
 for on in --remerge-diff --min-parents=3; do
   GL_REC_ON="$on" GL_REC="$(rec extra 1 r "$h")" range
   assert "list A9 only $on listed: both lines" test "$(listed)" = "$line"$'\n'"$NOLIST"$'\n'"$LEAKS"

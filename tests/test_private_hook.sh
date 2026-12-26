@@ -1,16 +1,17 @@
 # shellcheck shell=bash
 # Tests for .githooks/private/pre-commit, the private repo's secret scan (gitleaks is a stub here): a clean commit,
-# a leak, gitleaks missing or only in HOME, a failed scan, and that the hook is executable and linted.
+# a leak and the places it names, gitleaks missing or only in HOME, a failed scan, and that the hook is executable and linted.
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/lib.sh"
 
 H="$ROOT/.githooks/private"
 R="$TMP/r"; git init -q -b main "$R"; git -C "$R" config core.hooksPath "$H"; mkdir -p "$R/sub"
-# The stub logs its arguments and folder, prints $GL_OUT and exits $GL_RC
+# The stub logs its arguments and folder, prints $GL_OUT and exits $GL_RC; asked for a report, it prints $GL_REC
 STUBS="$TMP/stubs"; mkdir -p "$STUBS" "$TMP/home"
 cat > "$STUBS/gitleaks" <<'EOF'
 #!/usr/bin/env bash
 echo "path args=$* pwd=$(pwd -P)" >> "$GL_LOG"
+if [[ "$*" == *--report-path* ]]; then printf '%s\n' "${GL_REC:-}"; exit 1; fi
 [ -z "${GL_OUT:-}" ] || printf '%s\n' "$GL_OUT" >&2   # like gitleaks, which reports on stderr
 exit "${GL_RC:-0}"
 EOF
@@ -40,6 +41,25 @@ assert "A2 commit refused" test "$RC" != 0
 assert "A2 count unchanged" test "$(count)" = 1
 assert "A2 last line" test "$(last "$OUT")" = "$LEAK"
 assert_contains "A2 shows gitleaks output" "$OUT" "WRN leaks found: 1"
+
+# --- A13, A15 of request 64: the last line names the first place and counts the others
+# rec <file> <line> <rule>: the record gitleaks makes of a leak for scripts/secret-scan.sh
+rec() { printf 'secret-scan-leak:%s\t%s\t"%s"\t"%s"\t\n' "$(printf %s "$1" | od -An -v -tx1 | tr -d ' \n')" "$2" "$1" "$3"; }
+# places <name> <records> <what the last line says after "changes: ">
+places() {
+  GL_RC=1 GL_OUT="WRN leaks found: 1" GL_REC="$2" commit places
+  assert "places $1: refused" test "$RC" != 0
+  assert "places $1: last line" test "$(last "$OUT")" = "${LEAK/changes/changes: $3}"
+  assert_contains "places $1: listed above" "$OUT" "secret scan: leak in ${3%% (and*} (r)"
+}
+places "one" "$(rec kb/example.md 12 r)" "kb/example.md:12"
+places "two" "$(rec b.md 1 r; rec a.md 2 r)" "a.md:2 (and 1 more place)"
+assert_contains "places two: the other is listed too" "$OUT" "secret scan: leak in b.md:1 (r)"
+places "two rules on one line" "$(rec a.md 2 r; rec a.md 2 r2)" "a.md:2 (and 1 more place)"
+places "three" "$(for i in 1 2 3; do rec a.md "$i" r; done)" "a.md:1 (and 2 more places)"
+places "25" "$(for i in {1..25}; do rec a.md "$i" r; done)" "a.md:1 (and 24 more places)"
+places "a name with ' ('" "$(rec 'a (1).md' 3 r)" "a (1).md:3"
+assert "places: count unchanged" test "$(count)" = 1
 
 # --- A4: a scan that failed is refused and not called a leak
 GL_RC=1 GL_OUT="FTL unable to load gitleaks config" commit config

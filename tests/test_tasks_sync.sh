@@ -31,11 +31,12 @@ exit 0
 EOF2
 chmod +x "$BIN/systemctl"
 # gitleaks stub (the secret scan): logs its folder and the staged files, prints $GL_OUT and exits $GL_RC;
-# GL_LEAK_IN=<path>: reports a leak while a change there is staged
+# GL_LEAK_IN=<path>: reports a leak while a change there is staged; asked for a report, it prints $GL_REC
 export GL_LOG="$TMP/gitleaks.log"; : > "$GL_LOG"
 cat > "$BIN/gitleaks" <<'EOF2'
 #!/usr/bin/env bash
 echo "pwd=$(pwd -P) staged=$(git diff --cached --name-only | tr '\n' ' ')" >> "$GL_LOG"
+if [[ "$*" == *--report-path* ]]; then printf '%s\n' "${GL_REC:-}"; exit 1; fi
 if [ -n "${GL_LEAK_IN:-}" ] && ! git diff --cached --quiet -- "$GL_LEAK_IN"; then echo "WRN leaks found: 1" >&2; exit 1; fi
 [ -z "${GL_OUT:-}" ] || printf '%s\n' "$GL_OUT" >&2   # like gitleaks, which reports on stderr
 exit "${GL_RC:-0}"
@@ -520,6 +521,15 @@ assert "scan A6 remote unchanged" test "$(rhead s6)" = "$remote_before"
 assert "scan A6 stays staged" test "$(git -C "$TMP/t/s6" diff --cached --name-only)" = a.txt
 status_failed "scan A6"
 assert_contains "scan A6 status text" "$(cat "$SF")" ": $LEAK"
+# request 64's A16: the reason names the first place, in the error and in the status file (61... is a.txt in hex)
+GL_RC=1 GL_OUT=$'made-up-secret\nWRN leaks found: 1' \
+  GL_REC=$'made-up-secret\nsecret-scan-leak:612e747874\t2\t"a.txt"\t"made-up-rule"\t' run "$S" "$TMP/t/s6"
+PLACE="${LEAK/changes/changes: a.txt:2}"
+assert "scan names the place: exit 1" test "$RC" = 1
+assert "scan names the place: stderr" test "$ERR" = "tasks-sync: $PLACE"
+status_failed "scan names the place"
+assert_contains "scan names the place: status text" "$(cat "$SF")" ": $PLACE"
+assert_not_contains "scan names the place: no secret" "$OUT$ERR$(cat "$SF")" "made-up-secret"
 printf 'one\nfixed\n' > "$TMP/t/s6/a.txt"
 run "$S" "$TMP/t/s6"
 assert "scan A12 exit 0" test "$RC" = 0
@@ -619,6 +629,7 @@ done
 # shellcheck disable=SC2016  # literal text on purpose
 entry="$(grep -F -e '- `secret scan: ...`' <<<"$section")"
 assert_contains "scan A17 README entry: didn't run" "$entry" "the secret scan didn't run: gitleaks, or git inside it, failed"
+assert_contains "scan A17 README entry: names the file" "$entry" 'leaks found in the staged changes: <file>:<line> (and <k> more places)'
 assert_not_contains "scan A17 README entry: old text gone" "$entry" "gitleaks failed (exit <n>)"
 assert "scan A17 README example extends the default rules" \
   test "$(grep -A1 -xE ' +\[extend\]' <<<"$section" | tail -n1 | tr -d ' ')" = 'useDefault=true'

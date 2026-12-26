@@ -23,11 +23,12 @@ exit "${GL_RC:-0}"
 EOF
 # like gitleaks, it splits --log-opts at spaces; GL_FAIL_ON=<text> fails the run whose arguments have it, and
 # GL_REC_ON=<text> prints records only in the run whose arguments have it, GL_REC_OCTO those of the octopus run;
-# GL_DIFF=<file> saves what git printed
+# GL_DIFF=<file> saves what git printed; GL_ATTR=<file> saves the system attributes' path and git's exit code
 cat > "$GITSTUB/gitleaks" <<'EOF'
 #!/usr/bin/env bash
 echo "args=$*" >> "$GL_LOG"
 [ -z "${GL_CFG:-}" ] || git config --get made.up > "$GL_CFG"
+[ -z "${GL_ATTR:-}" ] || { git var GIT_ATTR_SYSTEM; echo "rc=$?"; } > "$GL_ATTR" 2>/dev/null
 if [ -n "${GL_FAIL_ON:-}" ] && [[ "$*" == *"$GL_FAIL_ON"* ]]; then echo "FTL made-up failure"; exit 2; fi
 cmd=()
 for a in "$@"; do
@@ -36,9 +37,10 @@ for a in "$@"; do
     --log-opts=*) read -ra o <<< "${a#--log-opts=}"; cmd=(log -p -U0 "${o[@]}") ;;
   esac
 done
-out="$(git -C . "${cmd[@]}")" || { echo "ERR stub: git failed"; exit 0; }
-[ -z "${GL_DIFF:-}" ] || printf '%s\n' "$out" > "$GL_DIFF"
-if grep -q '^+.*MADE-UP-MARKER' <<< "$out"; then
+# into a file: $(...) would drop NUL bytes, and find the marker in UTF-16 too
+git -C . "${cmd[@]}" > "$GL_LOG.diff" || { echo "ERR stub: git failed"; exit 0; }
+[ -z "${GL_DIFF:-}" ] || cp "$GL_LOG.diff" "$GL_DIFF"
+if grep -aq '^+.*MADE-UP-MARKER' "$GL_LOG.diff"; then
   if [[ "$*" == *--report-path* ]]; then
     [[ "$*" != *--min-parents=3* ]] || GL_REC="${GL_REC_OCTO:-${GL_REC:-}}"
     if [ -n "${GL_REC:-}" ] && [[ "$*" == *"${GL_REC_ON:-}"* ]]; then printf '%s\n' "$GL_REC"; fi
@@ -501,11 +503,163 @@ assert "list a leak, then a failed run: two scans, one listing" test "$(runs)" =
 assert "list a leak, then a failed run: only the leak" test "$(listed)" = "$line"$'\n'"$LEAKS"
 assert "list a leak, then a failed run: exit 1" test "$RC" = 1
 
+# --- Files that git hides (request 66). Its A-numbers are 66's: named "hidden A<n>"
+PATH="$GITSTUB:$OLDPATH"
+# hides <name> <git args...>: this git command prints h's change, but not the marker. In a file: $(...) drops NUL bytes
+hides() {
+  local name="$1"; shift
+  git -C "$R" "$@" > "$TMP/plain.diff"
+  assert "$name: plain git shows the file's change" grep -aq '^diff --git a/h b/h$' "$TMP/plain.diff"
+  assert "$name: plain git hides the marker" test "$(grep -ac "$M" "$TMP/plain.diff")" = 0
+}
+leaks() { assert "$1: exit 1" test "$RC" = 1; assert "$1: last line" test "$(last)" = "$LEAKS"; }
+clean() { assert "$1: exit 0" test "$RC" = 0; assert "$1: no output" test -z "$OUT"; }
+# attrs <line>: commits it as .gitattributes, and scans from there on
+attrs() { commit_file .gitattributes "$1" attributes; BASE="$(git -C "$R" rev-parse HEAD)"; }
+# both <name>: the file h, already written, is hidden and found: staged, then committed
+both() {
+  git -C "$R" add h
+  hides "$1 staged" diff --staged
+  scan staged; leaks "$1 staged"
+  git -C "$R" commit -q -m h
+  hides "$1 commits" log -p --format= "$BASE..HEAD"
+  range; leaks "$1 commits"
+}
+nul() { printf 'a\0b\n%s\n' "$1" > "$R/h"; }
+
+for attr in -diff binary; do
+  new "hidden-attr$attr"; attrs "h $attr"
+  echo "$M" > "$R/h"; both "hidden A1 $attr"
+done
+
+new hidden-textconv; attrs "h diff=mask"
+git -C "$R" config diff.mask.textconv "sed s/$M/masked/"
+echo "$M" > "$R/h"; both "hidden A2 textconv"
+
+new hidden-nul
+nul "$M"; both "hidden A3 NUL byte"
+
+new hidden-octopus; attrs "h -diff"
+for b in one two; do git -C "$R" checkout -q -b "$b" main; commit_file "$b" "$b" "$b"; done
+git -C "$R" checkout -q main; commit_file m main main
+git -C "$R" merge -q --no-commit one two >/dev/null 2>&1
+commit_file h "$M" octopus
+assert "hidden A4 the merge has three parents" test "$(git -C "$R" rev-list --parents -n1 HEAD | wc -w)" = 4
+hides "hidden A4 octopus" log -p -m --min-parents=3 --format= "$BASE..HEAD"
+range; leaks "hidden A4 octopus"
+
+new hidden-global
+echo "$M" > "$R/h"; git -C "$R" add h
+mkdir -p "$TMP/xdg/git"; echo '* -diff' | tee "$TMP/xdg/git/attributes" > "$TMP/attributes"
+git -C "$R" config core.attributesFile "$TMP/attributes"
+hides "hidden A5 core.attributesFile" diff --staged
+scan staged; leaks "hidden A5 core.attributesFile"
+git -C "$R" config --unset core.attributesFile
+export XDG_CONFIG_HOME="$TMP/xdg"
+hides "hidden A5 XDG_CONFIG_HOME" diff --staged
+scan staged; leaks "hidden A5 XDG_CONFIG_HOME"
+unset XDG_CONFIG_HOME
+
+assert "hidden A6 git has system attributes" test -n "$(git var GIT_ATTR_SYSTEM)"
+GL_ATTR="$TMP/attr.seen" scan staged
+assert "hidden A6 gitleaks' git has none" test "$(cat "$TMP/attr.seen")" = "rc=1"
+
+# git may read the unchanged work tree file instead of the staged blob. It does so only for a file older than the
+# index, so h gets an old mtime. worktree_diff is the scan's git without core.autocrlf=input: it does reuse the file.
+old() { touch -d '1 hour ago' "$R/h"; git -C "$R" add h; }
+worktree_diff() {
+  GIT_ATTR_SOURCE="$(git -C "$R" hash-object -t tree --stdin </dev/null)" \
+    git -C "$R" -c diff.default.binary=false -c core.autocrlf=false diff --staged > "$TMP/plain.diff"
+}
+new hidden-encoding; attrs "h working-tree-encoding=UTF-16LE"
+echo "$M" | iconv -t UTF-16LE > "$R/h"; old
+worktree_diff
+assert "hidden A7 git shows the added line" grep -aq '^+' "$TMP/plain.diff"
+assert "hidden A7 git reads the work tree file" test "$(grep -ac "$M" "$TMP/plain.diff")" = 0
+scan staged; leaks "hidden A7 the blob is scanned"
+
+new hidden-filter; attrs "h filter=strip"
+git -C "$R" config filter.strip.clean "sed s/$M/stripped/"
+echo "$M" > "$R/h"; old
+assert "hidden A8 the blob lacks the marker" test "$(git -C "$R" cat-file -p :h)" = stripped
+worktree_diff
+assert "hidden A8 git reads the work tree file" grep -q "^+$M" "$TMP/plain.diff"
+scan staged; clean "hidden A8 the blob is scanned"
+
+# hidden A9: without the empty tree's id, the scan doesn't run
+new hidden-hash
+NOHASH="$NOTRUN git hash-object failed"
+for code in 128 0; do
+  BADHASH="$TMP/badhash-$code"; mkdir "$BADHASH"
+  # shellcheck disable=SC2016  # the stub's text must stay literal
+  printf '#!/usr/bin/env bash\n[ "$1" != hash-object ] || { [ %d = 0 ] || echo "fatal: made-up" >&2; exit %d; }\nexec %q "$@"\n' \
+    "$code" "$code" "$(command -v git)" > "$BADHASH/git"
+  chmod +x "$BADHASH/git"
+  for mode in staged "commits HEAD HEAD"; do
+    # shellcheck disable=SC2086  # the mode's words are separate arguments
+    PATH="$BADHASH:$PATH" scan $mode
+    assert "hidden A9 no id, git exits $code, $mode: exit 2" test "$RC" = 2
+    assert "hidden A9 no id, git exits $code, $mode: line" test "$OUT" = "$NOHASH"
+    assert "hidden A9 no id, git exits $code, $mode: gitleaks not called" test ! -s "$GL_LOG"
+  done
+done
+# the earlier checks still come first
+PATH="$BADHASH:$PATH" scan other
+assert "hidden A9 wrong arguments come first" test "$OUT" = "$USAGE"
+PATH="$BADHASH:$NOGL" scan staged
+assert "hidden A9 a missing gitleaks comes first" test "$OUT" = "$NOTRUN gitleaks not found"
+OUT="$(cd "$TMP/norepo" && PATH="$BADHASH:$PATH" GIT_CEILING_DIRECTORIES="$TMP" "$S" staged 2>&1)"
+assert "hidden A9 no work tree comes first" test "$OUT" = "$NOTRUN no git work tree here"
+
+R="$TMP/hidden-sha256"; git init -q -b main --object-format=sha256 "$R"; attrs "h -diff"
+assert "hidden A10 the repo is SHA-256" test "$(printf %s "$BASE" | wc -c)" = 64
+echo clean > "$R/h"; git -C "$R" add h
+scan staged; clean "hidden A10 SHA-256, clean"
+echo "$M" > "$R/h"; git -C "$R" add h
+hides "hidden A10 SHA-256" diff --staged
+scan staged; leaks "hidden A10 SHA-256"
+
+# hidden A11: the caller's settings don't undo the script's
+new hidden-caller
+nul "$M"; git -C "$R" add h
+git -C "$R" config diff.default.binary true
+hides "hidden A11 diff.default.binary" diff --staged
+scan staged; leaks "hidden A11 diff.default.binary in config"
+git -C "$R" config --unset diff.default.binary
+cp "$TMP/colour/.git/hooks/pre-commit" "$R/.git/hooks/pre-commit"; rm -f "$TMP/hook.rc" "$TMP/hook.out"
+git -C "$R" -c diff.default.binary=true commit -q -m x >/dev/null 2>&1
+assert "hidden A11 git -c diff.default.binary: exit 1" test "$(cat "$TMP/hook.rc")" = 1
+assert "hidden A11 git -c diff.default.binary: last line" test "$(tail -1 "$TMP/hook.out")" = "$LEAKS"
+new hidden-source; attrs "h -diff"
+echo "$M" > "$R/h"; git -C "$R" add h
+export GIT_ATTR_SOURCE=HEAD
+hides "hidden A11 GIT_ATTR_SOURCE" diff --staged
+scan staged; leaks "hidden A11 GIT_ATTR_SOURCE=HEAD"
+unset GIT_ATTR_SOURCE
+
+new hidden-clean
+nul fine; git -C "$R" add h
+git -C "$R" diff --staged > "$TMP/plain.diff"
+assert "hidden A12 git calls the file binary" grep -q '^Binary files' "$TMP/plain.diff"
+scan staged; clean "hidden A12 a clean binary file, staged"
+git -C "$R" commit -q -m h
+range; clean "hidden A12 a clean binary file, commits"
+
+new hidden-readonly; attrs "h -diff"
+echo "$M" > "$R/h"; git -C "$R" add h
+cp "$R/.git/config" "$TMP/config.before"; objects="$(git -C "$R" count-objects -v)"
+scan staged; leaks "hidden A13"
+assert "hidden A13 config unchanged" cmp -s "$R/.git/config" "$TMP/config.before"
+assert "hidden A13 no object written" test "$(git -C "$R" count-objects -v)" = "$objects"
+
 # --- A17: the README's Tests section
 section="$(sed -n '/^## Tests/,/^## Credits/p' "$ROOT/README.md")"
 assert_contains "A17 README names the script" "$section" "scripts/secret-scan.sh"
 assert_contains "A17 README: merge commits are scanned" "$section" "merge commits included"
 assert_contains "list A17 README: the leaks are named" "$section" "names the file, line and rule of each leak (at most 20), never the secret"
+for word in .gitattributes "NUL byte" UTF-16 .git/info/attributes diff.default.textconv 2.41; do
+  assert_contains "hidden A15 README: $word" "$section" "$word"
+done
 assert "executable" test -x "$S"
 
 finish

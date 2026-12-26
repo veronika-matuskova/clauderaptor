@@ -1160,6 +1160,7 @@ invalid prs 'change("b", prs=["made-up-repo#1", 2])'
 invalid prs 'change("b", prs="made-up-repo#1")'
 invalid prs 'change("b", prs=["made-up-repo#x"])'
 invalid prs 'change("b", prs=["#1"])'
+invalid prs 'change("b", prs=["made up repo#1"])'
 valid 'change("b", prs=[])'
 invalid task 'change("b", task="5")'
 invalid task 'change("b", task="@x")'
@@ -1204,6 +1205,8 @@ checked "a formatted id" "$(report "$(row a)" "$(row '**b**')")" "no row for b" 
 
 checked "an aligned separator" "$(report "$(row a)" "$(row b)" | sed 's/^|---|.*/| :--- | ---: | :---: | --- | :--- |/')"
 checked "indented rows" "$(report "  $(row a)" "  $(row b)")"
+checked "spaces after the rows" "$(report "$(row a)  " "$(row b)  ")"
+checked "a row without a closing pipe" "$(report "$(row a)" '| b | 1 | 2 | 2026-01-05 to 2026-01-12 | x')"
 checked "a space after the heading" "$(report "$(row a)" "$(row b)" | sed 's/^## Tracked changes$/&  /')"
 
 # A9: rows count in their section only

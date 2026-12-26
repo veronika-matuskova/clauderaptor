@@ -22,9 +22,11 @@ gl="$(command -v gitleaks || true)"
 [ -n "$gl" ] || { [ -x "${HOME-}/.local/bin/gitleaks" ] && gl="$HOME/.local/bin/gitleaks"; }
 [ -n "$gl" ] || { echo "secret scan: the scan didn't run: gitleaks not found"; exit 3; }
 
-# Colour set to always hides every added line from gitleaks. Appended to GIT_CONFIG_PARAMETERS, which is where
+# Git settings that would mislead gitleaks: colour set to always hides every added line, noprefix makes it drop a path's
+# first folder, and interHunkContext makes it name the wrong line. Appended to GIT_CONFIG_PARAMETERS, which is where
 # `git -c` puts its settings, so this also beats those (GIT_CONFIG_COUNT would lose to them). No config is written.
-export GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }'color.ui=false' 'color.diff=false'"
+settings="'color.ui=false' 'color.diff=false' 'diff.noprefix=false' 'diff.interHunkContext=0'"
+export GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$settings"
 
 leaked=0
 failed=""

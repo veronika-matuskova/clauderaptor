@@ -22,7 +22,8 @@ fi
 exit "${GL_RC:-0}"
 EOF
 # like gitleaks, it splits --log-opts at spaces; GL_FAIL_ON=<text> fails the run whose arguments have it, and
-# GL_REC_ON=<text> prints records only in the run whose arguments have it, GL_REC_OCTO those of the octopus run
+# GL_REC_ON=<text> prints records only in the run whose arguments have it, GL_REC_OCTO those of the octopus run;
+# GL_DIFF=<file> saves what git printed
 cat > "$GITSTUB/gitleaks" <<'EOF'
 #!/usr/bin/env bash
 echo "args=$*" >> "$GL_LOG"
@@ -36,6 +37,7 @@ for a in "$@"; do
   esac
 done
 out="$(git -C . "${cmd[@]}")" || { echo "ERR stub: git failed"; exit 0; }
+[ -z "${GL_DIFF:-}" ] || printf '%s\n' "$out" > "$GL_DIFF"
 if grep -q '^+.*MADE-UP-MARKER' <<< "$out"; then
   if [[ "$*" == *--report-path* ]]; then
     [[ "$*" != *--min-parents=3* ]] || GL_REC="${GL_REC_OCTO:-${GL_REC:-}}"
@@ -189,6 +191,37 @@ done
 GL_CFG="$TMP/cfg.seen" git -C "$R" -c made.up=kept commit -q -m x >/dev/null 2>&1
 assert "A6 git -c: other settings survive" test "$(cat "$TMP/cfg.seen")" = kept
 
+# --- list A1, A2: settings that change the paths or the hunks of a diff don't reach the git that gitleaks starts, so
+# that it names the right file and line
+new places
+mkdir "$R/kb"; printf '%s\n' {1..39} > "$R/kb/example.md"; git -C "$R" add kb; git -C "$R" commit -q -m kb
+sed -i '3s/$/ changed/' "$R/kb/example.md"; echo "$M" >> "$R/kb/example.md"; git -C "$R" add kb
+cp "$TMP/colour/.git/hooks/pre-commit" "$R/.git/hooks/pre-commit"
+export GL_DIFF="$TMP/diff.seen"
+SETTINGS=(diff.noprefix=true diff.interHunkContext=100)
+scan staged; cp "$GL_DIFF" "$TMP/diff.staged"
+assert_contains "places: the path has its prefix" "$(cat "$TMP/diff.staged")" "+++ b/kb/example.md"
+assert_contains "places: the marker's hunk starts at its line" "$(cat "$TMP/diff.staged")" "@@ -39,0 +40 @@"
+for set in "${SETTINGS[@]}"; do
+  assert "places $set: it does change git's diff" test "$(git -C "$R" -c "$set" diff -U0 --staged)" != "$(cat "$TMP/diff.staged")"
+  git -C "$R" config "${set%=*}" "${set#*=}"
+  : > "$GL_DIFF"; scan staged
+  assert "places $set in config, staged: the same diff" cmp -s "$GL_DIFF" "$TMP/diff.staged"
+  git -C "$R" config --unset "${set%=*}"
+  : > "$GL_DIFF"; git -C "$R" -c "$set" commit -q -m x >/dev/null 2>&1
+  assert "places git -c $set: the same diff" cmp -s "$GL_DIFF" "$TMP/diff.staged"
+done
+rm "$R/.git/hooks/pre-commit"; git -C "$R" commit -q -m leak
+scan commits HEAD^ HEAD; cp "$GL_DIFF" "$TMP/diff.commits"
+assert_contains "places: the commit's hunk starts at its line" "$(cat "$TMP/diff.commits")" "@@ -39,0 +40 @@"
+for set in "${SETTINGS[@]}"; do
+  git -C "$R" config "${set%=*}" "${set#*=}"
+  : > "$GL_DIFF"; scan commits HEAD^ HEAD
+  assert "places $set in config, commits: the same diff" cmp -s "$GL_DIFF" "$TMP/diff.commits"
+  git -C "$R" config --unset "${set%=*}"
+done
+unset GL_DIFF
+
 # --- staged from a subfolder scans the whole repo, not just that folder
 new subfolder
 mkdir "$R/sub"; echo "$M" > "$R/top"; git -C "$R" add top
@@ -323,6 +356,15 @@ assert "list A3 commits: the two runs" test "$(calls)" = "$first pwd=$TOP"$'\n'"
 # a commit git can't shorten is shown as it is
 GL_RC=1 GL_OUT="WRN leaks found: 1" GL_REC="$(rec a.txt 5 github-pat nothex)" scan commits HEAD HEAD
 assert "list A2 an unknown commit as it is" test "$(listed)" = "$L a.txt:5 (github-pat) in commit nothex"$'\n'"$LEAKS"
+
+# leaks of two commits: each line names its own, and the same place in both stays two lines
+git -C "$R" commit -q --allow-empty -m second
+h2="$(git -C "$R" rev-parse HEAD)"; short2="$(git -C "$R" rev-parse --short HEAD)"
+recs="$(rec z 1 r "$h"; rec same 5 r "$h2"; rec a 1 r "$h2"; rec same 5 r "$h")"
+GL_RC=1 GL_OUT="WRN leaks found: 4" GL_REC="$recs" scan commits HEAD^ HEAD
+same="$(printf "$L same:5 (r) in commit %s\n" "$short" "$short2" | LC_ALL=C sort)"
+assert "list A2 two commits: each line names its own" test "$(listed)" = \
+  "$L a:1 (r) in commit $short2"$'\n'"$same"$'\n'"$L z:1 (r) in commit $short"$'\n'"$LEAKS"
 
 # list A5, A6: the order (bytes, then the line's number), and no duplicates
 unsorted="$(rec b.md 10 r; rec a.md 3 r; rec ž.md 1 r; rec b.md 2 r; rec Z.md 1 r; rec a 7 r; rec a-b 1 r; rec a.md 3 r2; rec a.md 3 r)"

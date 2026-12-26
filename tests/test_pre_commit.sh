@@ -90,6 +90,11 @@ assert "rename into report.html: blocked" test "$rc" -ne 0
 assert_contains "rename into report.html: names it" "$out" "  report.html"
 git -C "$R" reset -q --hard
 
+# The hook's text points at the rules instead of a way around them.
+hook="$(cat "$ROOT/.githooks/pre-commit")"
+assert_not_contains "hook text: no --no-verify" "$hook" "--no-verify"
+assert_contains "hook text: points at CLAUDE.md" "$hook" "see CLAUDE.md"
+
 # A leak blocks the commit and the suite doesn't run (its stub leaves a marker).
 printf '#!/usr/bin/env bash\ntouch ran\nexit 0\n' > "$R/tests/run.sh"
 n="$(git -C "$R" rev-list --count HEAD)"; rm -f "$R/ran"

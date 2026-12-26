@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Runs every tests/test_*.sh, and shellcheck if installed, at the same time: up to $TESTS_JOBS at once (default:
+# Runs every tests/test_*.sh, and shellcheck, at the same time: up to $TESTS_JOBS at once (default:
 # nproc, at most 8; 2 if nproc fails; a value that isn't a positive whole number is warned about and the default
 # used). Each file's output goes to a temp file and prints as one block after its "== <file>" header when the file
 # ends, so blocks never interleave and come in the order the files finish. Exit code = number of failing files.
+# A failing shellcheck counts as one, and so does a missing one (the test files still run).
 # A file passes if it exits 0 and its last line is lib.sh's finish() line with no failures. INT or TERM stops
 # the files still running; the temp files are always removed.
 cd "$(dirname "$0")/.." || exit 1
@@ -28,14 +29,15 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 set -m  # each job gets a process group of its own: a Ctrl-C reaches only this script, which stops them all
 
-names=()
-if command -v shellcheck >/dev/null 2>&1; then names+=(shellcheck); else echo "== shellcheck not installed, skipped (run scripts/setup/setup-tools.sh)"; fi
+names=(shellcheck)
 for t in tests/test_*.sh; do names+=("$t"); done
 
 # job <i> <name>: runs one file; its output is $d/<i>.out, and $d/<i>.res appears (ok or fail) when it ends.
 job() {
   local i="$1" name="$2" rc
-  if [ "$name" = shellcheck ]; then
+  if [ "$name" = shellcheck ] && ! command -v shellcheck >/dev/null 2>&1; then
+    echo "  FAIL shellcheck is not installed: run scripts/setup/setup-tools.sh" >"$d/$i.out"; echo fail > "$d/$i.tmp"
+  elif [ "$name" = shellcheck ]; then
     if shellcheck -x scripts/*.sh scripts/*/*.sh tests/*.sh .githooks/pre-commit .githooks/private/pre-commit >"$d/$i.out" 2>&1; then
       echo "  ok   no warnings" >> "$d/$i.out"; echo ok > "$d/$i.tmp"; else echo fail > "$d/$i.tmp"; fi
   else

@@ -40,7 +40,8 @@
     `~/code/clauderaptor/claude/skills/orchestrate/SKILL.md`. It also queues the branches itself: that task's
     agents end with their report and don't run `pr-queue.sh add`. Every other task stays as it is above. A plain "ok"
     or "go ahead" doesn't start it: it approves the one brief it answers, and the next brief goes to the user again.
-- The queue reviews each branch before its e2e run, in two fresh `claude -p` sessions at the same time
+- The queue reviews each branch before its e2e run (only a repo that has its own `scripts/e2e-gate.mjs` gets one;
+  clauderaptor has none), in two fresh `claude -p` sessions at the same time
   (`scripts/queue/review.sh`): the code, with the built-in `/code-review`, and the tests (`review.sh --tests`: a mutation
   check, and missing, empty, duplicate or non-atomic tests). Queue migrations, auth or RLS changes with
   `pr-queue.sh add --review high`. When a review finds changes to make, a judge (`review.sh --judge`, a third fresh

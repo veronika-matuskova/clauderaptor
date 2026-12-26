@@ -307,6 +307,12 @@ file zzok "printf '  finished: 0 failed'"
 out="$(TESTS_JOBS=1 run)"
 assert "r67 A9 a passing last block with no final newline: the recap starts its own line" grep -qxF "FAILED tests/test_aacut.sh" <<<"$out"
 
+only out 'echo "  FAIL broke"; exit 1'
+out="$(cd "$R" && PATH="$TMP/bin:$PATH" bash tests/run.sh 2>/dev/null)"
+assert "r67 stdout: the recap and the summary line" test "$(recap "$out")" = "FAILED tests/test_out.sh
+  FAIL broke
+1 test file(s) failed: tests/test_out.sh"
+
 only nul "printf 'a\\0b\\n'; echo '  FAIL after a NUL'; exit 1"
 out="$(run | tr -d '\0')"
 assert_contains "r67 A10 NUL byte: the FAIL line is found" "$(recap "$out")" "FAILED tests/test_nul.sh

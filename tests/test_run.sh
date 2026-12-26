@@ -301,6 +301,12 @@ assert "r67 A9 no final newline: the recap starts its own line" grep -qxF "FAILE
 assert "r67 A9 no final newline: the last lines end"  grep -qxF "  cut off" <<<"$out"
 assert "r67 A9 no final newline: the summary is a line" grep -qxF "1 test file(s) failed: tests/test_cut.sh" <<<"$out"
 
+# the cut-off file passes and its block is the last one, after the failed file's
+only aacut 'echo "  FAIL broke"; exit 1'
+file zzok "printf '  finished: 0 failed'"
+out="$(TESTS_JOBS=1 run)"
+assert "r67 A9 a passing last block with no final newline: the recap starts its own line" grep -qxF "FAILED tests/test_aacut.sh" <<<"$out"
+
 only nul "printf 'a\\0b\\n'; echo '  FAIL after a NUL'; exit 1"
 out="$(run | tr -d '\0')"
 assert_contains "r67 A10 NUL byte: the FAIL line is found" "$(recap "$out")" "FAILED tests/test_nul.sh

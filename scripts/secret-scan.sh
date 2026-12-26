@@ -24,11 +24,20 @@ gl="$(command -v gitleaks || true)"
 
 # Git settings that would mislead gitleaks: colour set to always hides every added line, log.diffMerges those of a merge
 # with three or more parents, and log.showRoot those of a root commit; noprefix and the prefixes make it name the wrong
-# path, and interHunkContext and GIT_DIFF_OPTS the wrong line. Appended to GIT_CONFIG_PARAMETERS, which is where
-# `git -c` puts its settings, so this also beats those (GIT_CONFIG_COUNT would lose to them). No config is written.
+# path, and interHunkContext and GIT_DIFF_OPTS the wrong line.
+# Others hide a file's added lines: attributes (-diff, binary, a textconv) from the user's own file
+# (core.attributesFile), the system's (GIT_ATTR_NOSYSTEM) or .gitattributes (GIT_ATTR_SOURCE, below), and a NUL byte
+# in a file without attributes (diff.default.binary=false makes git show it as text).
+# core.autocrlf=input is there for staged diffs: git may read the unchanged work tree file instead of the staged blob,
+# unless it knows that the content is converted. Without the attributes it no longer sees a filter or a
+# working-tree-encoding, and would scan the wrong bytes; with this setting it always reads the blob.
+# Appended to GIT_CONFIG_PARAMETERS, which is where `git -c` puts its settings, so this also beats those
+# (GIT_CONFIG_COUNT would lose to them). No config is written.
 settings="'color.ui=false' 'color.diff=false' 'diff.noprefix=false' 'diff.interHunkContext=0'"
 settings+=" 'diff.srcPrefix=a/' 'diff.dstPrefix=b/' 'log.diffMerges=separate' 'log.showRoot=true'"
+settings+=" 'core.attributesFile=/dev/null' 'diff.default.binary=false' 'core.autocrlf=input'"
 unset GIT_DIFF_OPTS
+export GIT_ATTR_NOSYSTEM=1
 export GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$settings"
 
 leaked=0
@@ -115,6 +124,12 @@ didnt_run() { echo "secret scan: the scan didn't run: $1"; exit 2; }
 
 # gitleaks and the git it starts look only at the current folder: scan from the top
 { top="$(git rev-parse --show-toplevel 2>/dev/null)" && cd "$top"; } || didnt_run "no git work tree here"
+
+# Attributes are read from the empty tree instead of .gitattributes, so none apply. Its id depends on the repo's hash
+# (SHA-1 or SHA-256); git knows that tree without storing it. Needs git 2.41: an older one ignores the variable.
+{ GIT_ATTR_SOURCE="$(git hash-object -t tree --stdin </dev/null 2>/dev/null)" && [ -n "$GIT_ATTR_SOURCE" ]; } ||
+  didnt_run "git hash-object failed"
+export GIT_ATTR_SOURCE
 
 if [ "$1" = staged ]; then
   scan git --pre-commit --staged --redact

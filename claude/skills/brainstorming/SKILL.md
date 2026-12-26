@@ -30,8 +30,9 @@ Before you start implementing, you must, in order:
 
 1. Lay out the approaches in a message of their own, and have the user
    pick one (see Lay out the approaches).
-2. Show the design in the chat, short or full (see Size the Work), and
-   get the user's approval of it.
+2. Show the design in the chat, short or full (see Size the Work), with
+   its Perspectives part (see Perspectives), and get the user's approval
+   of it.
 3. Write it as the request file (see The Request File) and say where you
    wrote it.
 4. Run `review.sh --plan` on it.
@@ -75,7 +76,8 @@ Move the work forward, with one of these:
   choices can be named, sketch each concretely, with what it trades off
   and which you'd pick. If nothing like that is open, there's one
   sensible way: end with the short design itself (the approach, a line on
-  why the others don't fit, and the design in a few lines) and ask them
+  why the others don't fit, the design in a few lines, and its Perspectives
+  part) and ask them
   to approve it. Their approval covers the approach and the design: write
   the short request file as approved and go on to `review.sh --plan`.
   Specs are often incomplete, so confirm before you build on one.
@@ -239,6 +241,40 @@ If it grows mid-task, stop, say so, and step up a size.
 If this is really several independent projects, say so, agree on an
 order, and brainstorm them one at a time.
 
+## Perspectives
+
+Every design you show, and every request file, short or full, has this part:
+
+```
+**Perspectives:**
+- **UX:** what the user sees and does, the texts, empty and error states
+- **Backend and data:** what is stored or changed, migrations, what happens on failure
+- **Architecture:** the parts that change, what is reused, the effect on other repos
+- **Security and privacy:** access, secrets, untrusted input, what could leak
+- **Tests:** the riskiest behaviours, and how each is proven
+- **Operations:** rollout, undo, cost, docs
+```
+
+All six, in this order, one line or more each. Each line says what was
+decided and why, or "not affected: <reason>". Mark the user's decisions as
+theirs and yours as yours.
+
+**A fresh reviewer.** Before you show the design, start one new agent on it
+if the design touches sign-in or permissions, stored data, secrets,
+production, untrusted input, the computer's setup (installers, timers,
+hooks) or things that run at the same time, or has more than one part. Give
+it the draft, what the user asked for and the repo, not the conversation. It
+changes nothing and returns two lists, each point with its evidence:
+
+1. Per perspective, the gaps that would change what gets built, or "no gaps".
+2. What the design could drop or do more simply and still give the user what
+   they asked for, or "nothing to cut".
+
+Check each point yourself. Fix the real gaps, make the real cuts, and turn a
+choice that is the user's into a question. End the design with one line, such
+as "Reviewed: 4 gaps, 3 fixed, 1 question for you; 2 cuts made". One review
+round, no repeats.
+
 ## The Request File
 
 Once the user approves the design, write it as a request file in the
@@ -255,6 +291,8 @@ Look at the existing request files there and keep their format:
 others were dropped), the parts the user decided as they decided them
 (marked as theirs), your own calls (marked as yours), and what is left
 for the planner.
+
+**Perspectives:** the six lines from the design (see Perspectives).
 
 **Out of scope:** what this request leaves alone.
 ```

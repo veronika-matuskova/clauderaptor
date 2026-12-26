@@ -1120,6 +1120,7 @@ bad_list() { review; refused "$1" "can't use $LIST: $2"; }
 reset; mkdir "$LIST"; bad_list "a folder" "Is a directory"
 reset; echo '[{"id":' >"$LIST"; bad_list "broken JSON" "not JSON"
 reset; printf '["\xff"]\n' >"$LIST"; bad_list "not UTF-8" "not JSON"
+reset; python3 -I -B -c 'print("[" * 100000)' >"$LIST"; bad_list "JSON nested too deep" "not JSON"
 reset; list '{"id": "a"}'; bad_list "an object" "not a list"
 reset; list '[change("a"), "b"]'; bad_list "an item that isn't an object" "change 2: not an object"
 reset; list '[change("a"), change("b"), change("a")]'; bad_list "an id twice" "change 3: id a is used twice"
@@ -1157,8 +1158,12 @@ invalid review 'change("b", review="2026-01-05.txt")'
 invalid prs 'change("b", prs=["made-up-repo1"])'
 invalid prs 'change("b", prs=["made-up-repo#1", 2])'
 invalid prs 'change("b", prs="made-up-repo#1")'
+invalid prs 'change("b", prs=["made-up-repo#x"])'
+invalid prs 'change("b", prs=["#1"])'
 valid 'change("b", prs=[])'
 invalid task 'change("b", task="5")'
+invalid task 'change("b", task="@x")'
+invalid task 'change("b", task="@")'
 valid 'change("b", task="")'
 invalid better 'change("b", better="same")'
 valid 'change("b", better="higher")'
@@ -1191,6 +1196,10 @@ checked "a period that isn't one" "$(report "$(row a)" '| b | 1 | 2 | last week 
 checked "two rows" "$(report "$(row a)" "$(row b)" "$(row b)")" "b: more than one row"
 checked "a row too many" "$(report "$(row a)" "$(row b)" "$(row c)")" "a row for c, which needs none"
 checked "a formatted id" "$(report "$(row a)" "$(row '**b**')")" "no row for b" "a row for **b**, which needs none"
+
+checked "an aligned separator" "$(report "$(row a)" "$(row b)" | sed 's/^|---|.*/| :--- | ---: | :---: | --- | :--- |/')"
+checked "indented rows" "$(report "  $(row a)" "  $(row b)")"
+checked "a space after the heading" "$(report "$(row a)" "$(row b)" | sed 's/^## Tracked changes$/&  /')"
 
 # A9: rows count in their section only
 checked "a row under another section" \

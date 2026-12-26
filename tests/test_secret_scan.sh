@@ -452,6 +452,11 @@ assert "list A9 none listed: said once" test "$(listed)" = "$NOLIST"$'\n'"$LEAKS
 GL_FAIL_ON=--remerge-diff GL_REC="$(rec extra 1 r "$h")" range
 assert "list a failed run, then a leak: listed" test "$(listed)" = "$line"$'\n'"$LEAKS"
 assert "list a failed run, then a leak: exit 1" test "$RC" = 1
+# nor is a failed second run taken for one with leaks
+GL_FAIL_ON=--min-parents=3 GL_REC="$(rec extra 1 r "$h")" range
+assert "list a leak, then a failed run: two scans, one listing" test "$(runs)" = 3
+assert "list a leak, then a failed run: only the leak" test "$(listed)" = "$line"$'\n'"$LEAKS"
+assert "list a leak, then a failed run: exit 1" test "$RC" = 1
 
 # --- A17: the README's Tests section
 section="$(sed -n '/^## Tests/,/^## Credits/p' "$ROOT/README.md")"

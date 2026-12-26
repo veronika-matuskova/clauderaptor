@@ -95,8 +95,9 @@
 # sniff has <n> hard flag(s) left". If the round can't run or its answer fails the checks, the first brief
 # stays, a note says why, and each Request counts as a hard flag left ("unanswered (request <n>)"). The sniff's
 # requests, the planner's answers and the flags are saved as <brief>-sniff.md, printed after the brief with
-# "(sniff saved to <file>)". A sniff that didn't run (sniff.sh missing, or exit 4) only adds a note. A round's
-# cost and time add up in the brief's title and its sidecar (not the sniff sessions').
+# "(sniff saved to <file>)". A sniff that didn't run (sniff.sh missing, or exit 4) only adds a note. The brief's
+# title and sidecar count both planner calls of a round (not the sniff sessions'): time and turns add up, and the
+# cost is the resumed call's total_cost_usd, already the session's total (without one, the first call's stays).
 # A session that leftover background work wakes after its report gives a last answer without the report; Claude
 # Code (2.1.353 and later) then lists the answers before it in "earlier_results". A code or test review, judge or
 # audit is saved with all the answers, oldest first, one blank line between them; the last verdict line counts.
@@ -644,13 +645,15 @@ $reqs"
           reason="the round took longer than ${limit}s (REVIEW_TIMEOUT) and was stopped"
         elif [ "$rc2" -ne 0 ]; then
           reason="the round failed (exit $rc2)"
-        # Both calls' cost, time and turns add up, in $json (the sidecar's); its session_id stays the first's.
+        # In $json (the sidecar's), both calls' time and turns add up, and the cost is the resumed call's (already the
+        # session's running total; without one, the first call's stays). Its session_id stays the first's.
         elif ! res="$(python3 -I -c '
 import json, sys
 a, b = (json.load(open(p)) for p in sys.argv[1:3])
 if not isinstance(a, dict) or not isinstance(b, dict): sys.exit(1)
 num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
-for k in ("total_cost_usd", "duration_ms", "num_turns"):
+if num(b.get("total_cost_usd")): a["total_cost_usd"] = b["total_cost_usd"]
+for k in ("duration_ms", "num_turns"):
     if num(a.get(k)) or num(b.get(k)):
         a[k] = (a[k] if num(a.get(k)) else 0) + (b[k] if num(b.get(k)) else 0)
 with open(sys.argv[1], "w") as f: json.dump(a, f)

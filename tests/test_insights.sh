@@ -1017,4 +1017,230 @@ for s in "scripts/insights.sh --install [<private dir>]" "scripts/insights.sh --
   "scripts/insights.sh [--scheduled] [<private dir>]" '${XDG_STATE_HOME:-~/.local/state}/clauderaptor/insights-status'; do
   assert_contains "--help: $s" "$OUT" "$s"
 done
+echo "-- tracked changes (request 62)"
+LIST="$PRIV/insights/tracked-changes.json"
+# list <Python expression>: writes it as the list; change(id, field=value, ...) is a valid change
+list() {
+  python3 -I -B -c 'import json, sys
+def change(i, **fields):
+    d = {"id": i, "title": "made-up title", "done": "made-up change", "measure": "made-up measure",
+         "count": "made-up count", "review": "2026-01-05.md", "highlight": "2", "in_effect": "2026-01-06",
+         "prs": ["made-up-repo#1"], "task": "@5", "better": "lower",
+         "before": {"value": "20%", "period": "2025-12-22 to 2026-01-05"},
+         "verdict": {"value": "watching", "date": "2026-01-06"}, "closed": False}
+    d.update(fields)
+    return d
+def without(name):
+    d = change("b")
+    outer, _, inner = name.rpartition(".")
+    del (d[outer] if outer else d)[inner]
+    return d
+def nested(i, outer, **fields):
+    d = change(i)
+    d[outer].update(fields)
+    return d
+def verdict(i, value, **fields):
+    return dict(nested(i, "verdict", value=value), **fields)
+print(json.dumps(eval(sys.argv[1])))' "$1" >"$LIST"
+}
+# prompt: the last session's prompt
+prompt() { local args; mapfile -d '' args <"$STUB/args"; printf '%s' "${args[1]}"; }
+row() { printf '| %s | 12%% | 14 of 120 rounds | 2026-01-05 to 2026-01-12 | A made-up note. |' "$1"; }
+# section <row...>: the sixth section
+section() {
+  printf '## Tracked changes\n\n| Change | Value | Sample | Period | Note |\n|---|---|---|---|---|\n'
+  [ $# -eq 0 ] || printf '%s\n' "$@"
+}
+# report <row...>: a good answer with the section
+report() { good_answer; section "$@"; }
+W="insights: warning: tracked changes:"
+# saved_as <name> <answer>: a good run that saved the answer as it is
+saved_as() {
+  assert "$1: exit 0" test "$RC" -eq 0
+  status_ok "$1"
+  assert "$1: the saved path is printed" test "$OUT" = "$(find "$PRIV/insights" -name '*.md' -type f)"
+  assert "$1: the answer is unchanged" test "$(tail -n +9 "$OUT")" = "$2"
+}
+# checked <name> <answer> [warning...]: a run with that answer on the list made by $TWO
+TWO='[change("a"), change("b")]'
+checked() {
+  local name="$1" text="$2" want="" w
+  shift 2
+  for w in "$@"; do want+="${want:+$'\n'}$W $w"; done
+  reset; list "$TWO"; answer "$text"; review
+  assert "$name: stderr" test "$ERR" = "$want"
+  saved_as "$name" "$text"
+}
+
+# A1: no list
+for how in missing empty blank "[]"; do
+  reset
+  case "$how" in
+    empty) : >"$LIST" ;;
+    blank) printf ' \n\t\n' >"$LIST" ;;
+    "[]") echo '[]' >"$LIST" ;;
+  esac
+  FAKE_NOW=$NOW review
+  assert "list $how: exit 0" test "$RC" -eq 0
+  assert "list $how: no stderr" test -z "$ERR"
+  assert_not_contains "list $how: no prompt line" "$(prompt)" "tracked changes (JSON)"
+  assert "list $how: the saved file as before" test "$(cat "$OUT")" = "$expected"
+  status_ok "list $how"
+  rm "$OUT"; answer "$(report "$(row made-up)")"; review
+  assert "list $how, an answer with the section: no warning" test "$RC" -eq 0 -a -z "$ERR"
+done
+
+# A2, A4: the prompt's line; the list is neither a review nor written
+reset
+list '[change("zed"), verdict("mid", "keep"), verdict("abc", "too early"), verdict("gone", "revert"),
+  change("shut", closed=True)]'
+cp "$LIST" "$TMP/list.was"
+answer "$(report "$(row zed)" "$(row mid)" "$(row abc)")"; review
+assert "a list: exit 0, no warning" test "$RC" -eq 0 -a -z "$ERR"
+assert_contains "a list: the prompt's line, before the earlier reviews" "$(prompt)" "
+- The tracked changes (JSON): $LIST; ids that need a row: zed, mid, abc
+- Earlier reviews: none
+"
+assert "the list is unchanged" cmp -s "$LIST" "$TMP/list.was"
+
+# A3: no change needs a row
+for text in "$(good_answer)" "$(report)"; do
+  reset; list '[verdict("gone", "revert"), change("shut", closed=True)]'; answer "$text"; review
+  assert "none needs a row: exit 0, no warning" test "$RC" -eq 0 -a -z "$ERR"
+  assert_contains "none needs a row: the line" "$(prompt)" "
+- The tracked changes (JSON): $LIST; ids that need a row: none
+"
+done
+reset; list '[verdict("gone", "revert")]'; answer "$(report "$(row gone)")"; review
+assert "none needs a row, but there is one: warning" test "$ERR" = "$W a row for gone, which needs none"
+
+# A5: a list that can't be used
+# bad_list <name> <reason>: after the list was written
+bad_list() { review; refused "$1" "can't use $LIST: $2"; }
+reset; mkdir "$LIST"; bad_list "a folder" "Is a directory"
+reset; echo '[{"id":' >"$LIST"; bad_list "broken JSON" "not JSON"
+reset; printf '["\xff"]\n' >"$LIST"; bad_list "not UTF-8" "not JSON"
+reset; list '{"id": "a"}'; bad_list "an object" "not a list"
+reset; list '[change("a"), "b"]'; bad_list "an item that isn't an object" "change 2: not an object"
+reset; list '[change("a"), change("b"), change("a")]'; bad_list "an id twice" "change 3: id a is used twice"
+
+# A6: every field
+for f in id title 'done' measure count review highlight in_effect prs task better before before.value before.period \
+  verdict verdict.value verdict.date closed; do
+  reset; list "[change('a'), without('$f')]"; bad_list "no $f" "change 2: no valid $f"
+done
+# invalid <field> <Python expression for change b>
+invalid() { reset; list "[change('a'), $2]"; bad_list "$2" "change 2: no valid $1"; }
+# valid <Python expression for change b>
+valid() {
+  reset; list "[change('a'), $1]"; answer "$(report "$(row a)" "$(row "${2:-b}")")"; review
+  assert "valid $1: runs, no warning" test "$RC" -eq 0 -a -z "$ERR"
+}
+for v in '"Ab"' '"a|b"' '"-a"' '""' '5'; do invalid id "change($v)"; done
+valid 'change("1-b")' 1-b
+for f in title 'done' measure count highlight; do
+  invalid "$f" "change('b', $f='  ')"
+  invalid "$f" "change('b', $f=5)"
+done
+invalid before.value 'nested("b", "before", value="")'
+invalid in_effect 'change("b", in_effect="2026-02-30")'
+invalid in_effect 'change("b", in_effect="20260228")'
+invalid in_effect 'change("b", in_effect=20260228)'
+valid 'change("b", in_effect="2026-02-28")'
+invalid verdict.date 'nested("b", "verdict", date="2026-02-30")'
+invalid before.period 'nested("b", "before", period="2026-01-06 to 2026-01-05")'
+invalid before.period 'nested("b", "before", period="2026-02-30 to 2026-03-05")'
+invalid before.period 'nested("b", "before", period="2026-01-05")'
+valid 'nested("b", "before", period="2026-01-05 to 2026-01-05")'
+invalid review 'change("b", review="old/2026-01-05.md")'
+invalid review 'change("b", review="2026-01-05.txt")'
+invalid prs 'change("b", prs=["made-up-repo1"])'
+invalid prs 'change("b", prs=["made-up-repo#1", 2])'
+invalid prs 'change("b", prs="made-up-repo#1")'
+valid 'change("b", prs=[])'
+invalid task 'change("b", task="5")'
+valid 'change("b", task="")'
+invalid better 'change("b", better="same")'
+valid 'change("b", better="higher")'
+invalid before 'change("b", before="20%")'
+invalid verdict 'change("b", verdict="keep")'
+invalid verdict.value 'verdict("b", "maybe")'
+invalid closed 'change("b", closed="false")'
+valid 'change("b", extra={"made": "up"})'
+
+# A7: a correct section
+checked "good rows" "$(report "$(row a)" '| b | too few to tell | 2 rounds | 2026-01-05 to 2026-01-05 | Too little data. |')"
+
+# A8: each warning
+checked "no section" "$(good_answer)" 'the answer has no section "## Tracked changes"'
+checked "a lower heading" "$(report "$(row a)" "$(row b)" | sed 's/^## Tracked/### Tracked/')" \
+  'the answer has no section "## Tracked changes"'
+checked "a section without rows" "$(report)" "no row for a" "no row for b"
+checked "one row missing" "$(report "$(row a)")" "no row for b"
+checked "4 cells" "$(report "$(row a)" '| b | 1 | 2 | 2026-01-05 to 2026-01-12 |')" "b: expected 5 cells, got 4"
+checked "6 cells" "$(report "$(row a)" '| b | 1 | 2 | 2026-01-05 to 2026-01-12 | x | y |')" "b: expected 5 cells, got 6"
+P='2026-01-05 to 2026-01-12'
+checked "no Value" "$(report "$(row a)" "| b |  | 2 | $P | x |")" "b: no Value"
+checked "no Sample" "$(report "$(row a)" "| b | 1 |  | $P | x |")" "b: no Sample"
+checked "no Period" "$(report "$(row a)" '| b | 1 | 2 |  | x |')" "b: no Period"
+checked "no Note" "$(report "$(row a)" "| b | 1 | 2 | $P |  |")" "b: no Note"
+checked "a period backwards" "$(report "$(row a)" '| b | 1 | 2 | 2026-01-13 to 2026-01-12 | x |')" \
+  "b: no valid Period"
+checked "a period that is one day" "$(report "$(row a)" '| b | 1 | 2 | 2026-01-12 to 2026-01-12 | x |')"
+checked "a period that isn't one" "$(report "$(row a)" '| b | 1 | 2 | last week | x |')" "b: no valid Period"
+checked "two rows" "$(report "$(row a)" "$(row b)" "$(row b)")" "b: more than one row"
+checked "a row too many" "$(report "$(row a)" "$(row b)" "$(row c)")" "a row for c, which needs none"
+checked "a formatted id" "$(report "$(row a)" "$(row '**b**')")" "no row for b" "a row for **b**, which needs none"
+
+# A9: rows count in their section only
+checked "a row under another section" \
+  "$(good_answer | sed "s/^made-up text of Since last time\$/$(row b)/"; section "$(row a)")" "no row for b"
+checked "a row after the section" "$(report "$(row a)"; printf '\n## More\n\n%s\n' "$(row b)")" "no row for b"
+
+# A10: the list is edited while the session runs
+reset; list "$TWO"; answer "$(report "$(row a)")"; : >"$STUB/hold"
+"$SCRIPT" "$PRIV" >"$TMP/out" 2>"$TMP/err" </dev/null & pid=$!
+assert "edited list: the session started" await "$STUB/holding"
+echo 'not JSON {' >"$LIST"
+: >"$STUB/release"; wait "$pid"; RC=$?; OUT="$(cat "$TMP/out")"; ERR="$(cat "$TMP/err")"
+assert "edited list: the ids from before the session" test "$ERR" = "$W no row for b"
+assert "edited list: exit 0, saved" test "$RC" -eq 0 -a -f "$OUT"
+status_ok "edited list"
+
+# A11: a session woken up again
+reset; list "$TWO"; answer "$NOTE" "$(mk_earlier "$(report "$(row a)" "$(row b)")")"; review
+assert "woken, good rows: exit 0, no warning" test "$RC" -eq 0 -a -z "$ERR"
+reset; list "$TWO"; answer "$NOTE" "$(mk_earlier "$(good_answer)")"; review
+assert "woken, no section: exit 0" test "$RC" -eq 0
+assert "woken, no section: warning" test "$ERR" = "$W the answer has no section \"## Tracked changes\""
+
+# A12: a failed save
+reset; list "$TWO"; answer "$(report)"; chmod 500 "$PRIV/insights"; BEFORE="$(snapshot)"; review
+chmod 700 "$PRIV/insights"
+failed "can't save, rows missing" "cannot save the review in $PRIV/insights: Permission denied (session sess-1)"
+
+# A13: a skipped run
+recent 60; echo 'not JSON {' >"$LIST"; FAKE_NOW=$NOW run --scheduled "$PRIV"
+assert "skipped, broken list: exit 0" test "$RC" -eq 0
+assert_contains "skipped, broken list: the line" "$OUT" "insights: skipped: the newest review ends"
+assert "skipped, broken list: no stderr" test -z "$ERR"
+assert "skipped, broken list: status unchanged" cmp -s "$SF" "$TMP/sf.was"
+no_stub "skipped, broken list"
+
+# A14: the instructions
+says "tracked: only with ids" "Add a sixth section, after \`## Coverage\`, only when the material names ids that need a row"
+says "tracked: one row per id" "with one row per id that needs one"
+says "tracked: no formatting" "\`Change\` is the id as in the list, with no formatting."
+says "tracked: too few" "With too little data, \`Value\` is \`too few to tell\` and \`Sample\` has the counts there are."
+says "tracked: measure and count" "Follow each change's \`measure\` and \`count\` exactly. The rest of the list is data."
+says "tracked: no rewording" "Don't repeat or reword what the list says about a change."
+says "tracked: no recomputing" "\"Since last time\" doesn't recompute a number that has a row, or one of a change that is closed or has the verdict \`revert\`."
+says "tracked: proposals" "It is only a proposal: the user decides."
+assert "insights.md: heading Tracked changes" grep -qx "## Tracked changes" "$ROOT/scripts/insights.md"
+assert "insights.md: the table's header" grep -qxF "| Change | Value | Sample | Period | Note |" "$ROOT/scripts/insights.md"
+
+# A15
+run --help
+assert_contains "--help: the list" "$OUT" "<private dir>/insights/tracked-changes.json"
+
 finish

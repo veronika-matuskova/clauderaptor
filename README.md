@@ -244,9 +244,58 @@ has every section (`earlier_results`, Claude Code 2.1.353+), not the short last 
 The period starts at the newest `to` of the saved reviews (a `to` that isn't such a time is skipped with a warning;
 one that isn't before now stops the run), else 14 days before its end.
 
+**Tracked changes.** `<private dir>/insights/tracked-changes.json` is a private list of setup changes to decide
+whether to keep. Only a session you talk to writes it, when you say so; the weekly run never does. It is a JSON array
+with one object per change. All 14 fields are required, and unknown fields are ignored:
+
+| field | value |
+|---|---|
+| `id` | lower-case letters, digits and hyphens, starting with a letter or digit; unique in the list |
+| `title`, `done`, `measure`, `count` | non-empty text: the title, what was done, the measure, how to count it |
+| `review` | the file name of the review it came from, ending in `.md`, without a `/` |
+| `highlight` | non-empty text: the highlight's number or title in that review |
+| `in_effect` | the date it took effect, `YYYY-MM-DD` |
+| `prs` | an array of `<repo>#<number>` texts; may be empty |
+| `task` | the task ref, `@<id>`, or empty text |
+| `better` | `lower` or `higher` |
+| `before` | an object with `value` (non-empty text) and `period` (`YYYY-MM-DD to YYYY-MM-DD`, the start not after the end) |
+| `verdict` | an object with `value` (`watching`, `keep`, `revert` or `too early`) and `date` (`YYYY-MM-DD`) |
+| `closed` | `true` or `false` |
+
+For example:
+
+    [{"id": "made-up-id", "title": "A made-up change", "done": "What was done", "measure": "Share of made-up rounds",
+      "count": "Made-up rounds of all rounds", "review": "2026-01-05.md", "highlight": "2", "in_effect": "2026-01-06",
+      "prs": ["made-up-repo#1"], "task": "", "better": "lower",
+      "before": {"value": "20%", "period": "2025-12-22 to 2026-01-05"},
+      "verdict": {"value": "watching", "date": "2026-01-06"}, "closed": false}]
+
+A change needs a row when `closed` is `false` and its verdict isn't `revert`. The prompt then names the list and those
+ids, and the review adds a sixth section, with one row per id:
+
+    ## Tracked changes
+
+    | Change | Value | Sample | Period | Note |
+    |---|---|---|---|---|
+    | made-up-id | 12% | 14 of 120 rounds | 2026-01-05 to 2026-01-12 | One short sentence. |
+
+`Change` is the id, with no formatting. No cell is empty or contains a `|`. `Period` has the form of `before.period` and
+starts at the review's start, or at `in_effect` if that is later. With too little data, `Value` is `too few to tell`
+and `Sample` has the counts there are. A missing file, a blank file or `[]` mean there is no list: no prompt line, no
+check and no new output.
+
+A list that can't be used fails the run before anything is spent, with
+`insights: can't use <path>: <reason>`: the system's error, `not JSON`, `not a list`, `change <n>: not an object`,
+`change <n>: no valid <field>` or `change <n>: id <id> is used twice` (`<n>` counts from 1).
+
+A missing or malformed row never fails the run: the review is saved unchanged, the status is `ok`, the exit code is 0,
+and each problem is one line on stderr, starting with `insights: warning: tracked changes: `, followed by
+`the answer has no section "## Tracked changes"`, `no row for <id>`, `<id>: expected 5 cells, got <n>`,
+`<id>: no <column>`, `<id>: no valid Period`, `<id>: more than one row` or `a row for <first cell>, which needs none`.
+
 A failed run saves nothing and prints one `insights: <reason>` line, so the next run covers the same period again:
 - before anything runs: a missing `bwrap`, `socat` or `claude`, setting, model value or private folder, or another run
-  still going;
+  still going, or a list of tracked changes it can't use;
 - `the stats refresh failed` or `the digest failed`, with the command's last error line;
 - the session: the $5 limit, a usage limit or another error `claude` reports, a sandbox that can't start, output that
   isn't JSON, an empty answer or the time limit;

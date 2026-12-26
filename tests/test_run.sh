@@ -180,6 +180,8 @@ sleep 0.3
 assert "A11 INT: the first file is gone"    bash -c "! kill -0 $(cat "$TMP/pid_1") 2>/dev/null"
 assert "A11 INT: the second file is gone"   bash -c "! kill -0 $(cat "$TMP/pid_2") 2>/dev/null"
 assert "A11 INT: no temp files left"        test -z "$(ls -A "$TMP/tmp")"
+assert_not_contains "r67 A13 INT: no recap" "$(cat "$TMP/int.out")" "FAILED "
+assert_not_contains "r67 A13 INT: no summary" "$(cat "$TMP/int.out")" "test file(s) failed"
 
 # a file that kills its own process group (its job dies without a result) is counted as failed, not waited for
 rm -f "$R"/tests/test_*.sh
@@ -192,5 +194,137 @@ assert_contains "dead job: shows its output" "$out" "before-kill"
 assert_contains "dead job: gives the reason" "$out" "tests/test_killer.sh ended without a result (killed?): counted as failed"
 assert_contains "dead job: summary"          "$out" "1 test file(s) failed"
 assert_contains "dead job: the other file still runs" "$out" "== tests/test_fine.sh"
+
+# --- the recap of a failed run (request 67)
+# only &lt;name&gt; &lt;body&gt;: the stand-in file is the only one; recap: the output from the recap's first line to its end
+only() { rm -f "$R"/tests/test_*.sh; file "$1" "$2"; }
+recap() { sed -n '/^FAILED /,$p' <<<"$1"; }
+
+file killer 'echo before-kill; kill -KILL 0'
+out="$(run)"
+assert "r67 A6 killed: its last lines and the reason" test "$(recap "$out")" = "FAILED tests/test_killer.sh
+  before-kill
+  run.sh: tests/test_killer.sh ended without a result (killed?): counted as failed
+1 test file(s) failed: tests/test_killer.sh
+exit=1"
+only dying 'echo "  FAIL dying"; echo after-fail; kill -KILL 0'
+out="$(run)"
+assert "r67 A6 killed after a FAIL: only the FAIL line" test "$(recap "$out")" = "FAILED tests/test_dying.sh
+  FAIL dying
+1 test file(s) failed: tests/test_dying.sh
+exit=1"
+
+only one 'echo "  ok   fine"; echo "  FAIL broke"; echo "       expected to contain: x"; echo "  finished: 1 failed"; exit 1'
+out="$(TESTS_JOBS=1 run)"
+assert_contains "r67 A1 the recap comes right after the last block" "$out" "  finished: 1 failed
+FAILED tests/test_one.sh"
+assert "r67 A1 one failed file: its FAIL line and its name" test "$(recap "$out")" = "FAILED tests/test_one.sh
+  FAIL broke
+1 test file(s) failed: tests/test_one.sh
+exit=1"
+
+# the slow file sorts first and ends last
+only aaslow "$W
+waitfor '$TMP/r67_fast' 5; sleep 0.5; echo '  FAIL slow one'; exit 1"
+file mmpass 'echo "  finished: 0 failed"'
+file zzfast "touch '$TMP/r67_fast'; echo '  FAIL fast one'; echo '  FAIL fast two'; exit 1"
+out="$(TESTS_JOBS=2 run)"
+assert "r67 A2 two failed files: in the blocks' order, all named" test "$(recap "$out")" = "FAILED tests/test_zzfast.sh
+  FAIL fast one
+  FAIL fast two
+FAILED tests/test_aaslow.sh
+  FAIL slow one
+2 test file(s) failed: tests/test_zzfast.sh, tests/test_aaslow.sh
+exit=2"
+
+# numbered &lt;from&gt; &lt;to&gt; &lt;prefix&gt;: the lines "&lt;prefix&gt;&lt;n&gt;"
+numbered() { local n; for n in $(seq "$1" "$2"); do printf '%s%s\n' "$3" "$n"; done; }
+for count in 10 11; do
+  only tail "for n in \$(seq $count); do echo \"line \$n\"; done; exit 1"
+  out="$(run)"
+  assert "r67 A3 $count lines, no FAIL: the last 10, indented" test "$(recap "$out")" = "FAILED tests/test_tail.sh
+$(numbered $((count - 9)) "$count" "  line ")
+1 test file(s) failed: tests/test_tail.sh
+exit=1"
+done
+
+# shellcheck disable=SC2016  # the stand-in's text expands when it runs
+only many 'for n in $(seq 10); do echo "  FAIL f$n"; done; exit 1'
+out="$(run)"
+assert "r67 A4 10 FAIL lines: all, no count" test "$(recap "$out")" = "FAILED tests/test_many.sh
+$(numbered 1 10 "  FAIL f")
+1 test file(s) failed: tests/test_many.sh
+exit=1"
+# shellcheck disable=SC2016
+only many 'for n in $(seq 11); do echo "  FAIL f$n"; done; exit 1'
+out="$(run)"
+assert "r67 A4 11 FAIL lines: 10 and the count" test "$(recap "$out")" = "FAILED tests/test_many.sh
+$(numbered 1 10 "  FAIL f")
+  ... and 1 more FAIL line(s)
+1 test file(s) failed: tests/test_many.sh
+exit=1"
+
+printf '#!/usr/bin/env bash\necho "SC2086: bad thing"\nexit 1\n' > "$TMP/bin/shellcheck"
+only p 'echo "  finished: 0 failed"'
+out="$(run)"
+assert "r67 A5 shellcheck fails: in the recap and the last line" test "$(recap "$out")" = "FAILED shellcheck
+  SC2086: bad thing
+1 test file(s) failed: shellcheck
+exit=1"
+printf '#!/usr/bin/env bash\n' > "$TMP/bin/shellcheck"
+
+only quiet 'exit 0'
+out="$(TESTS_JOBS=1 run)"
+assert_contains "r67 A7 no output: no empty line before the recap" "$out" "== tests/test_quiet.sh
+FAILED tests/test_quiet.sh"
+assert "r67 A7 no output: says so" test "$(recap "$out")" = "FAILED tests/test_quiet.sh
+  (no output)
+1 test file(s) failed: tests/test_quiet.sh
+exit=1"
+
+only ok 'echo "  finished: 0 failed"'
+out="$(TESTS_JOBS=1 run)"
+assert "r67 A8 passing run: the whole output, no recap" test "$out" = "== shellcheck
+  ok   no warnings
+== tests/test_ok.sh
+  finished: 0 failed
+ALL PASSED
+exit=0"
+
+only ok "printf '  finished: 0 failed'"
+assert_contains "r67 A8 passing run, no final newline: as before" "$(TESTS_JOBS=1 run)" "  finished: 0 failedALL PASSED"
+
+# one worker: the cut-off file's block is the last one before the recap
+only cut "printf 'cut off'"
+out="$(TESTS_JOBS=1 run)"
+assert "r67 A9 no final newline: the recap starts its own line" grep -qxF "FAILED tests/test_cut.sh" <<<"$out"
+assert "r67 A9 no final newline: the last lines end"  grep -qxF "  cut off" <<<"$out"
+assert "r67 A9 no final newline: the summary is a line" grep -qxF "1 test file(s) failed: tests/test_cut.sh" <<<"$out"
+
+only nul "printf 'a\\0b\\n'; echo '  FAIL after a NUL'; exit 1"
+out="$(run | tr -d '\0')"
+assert_contains "r67 A10 NUL byte: the FAIL line is found" "$(recap "$out")" "FAILED tests/test_nul.sh
+  FAIL after a NUL
+1 test file(s) failed"
+assert_not_contains "r67 A10 NUL byte: not taken as binary" "$out" "binary file matches"
+
+only quoted 'echo "       |   FAIL quoted"; echo "  FAILURE is not one"; echo "  finished: 0 failed"; exit 1'
+out="$(run)"
+assert "r67 A11 FAIL further along a line: not a FAIL line" test "$(recap "$out")" = "FAILED tests/test_quoted.sh
+         |   FAIL quoted
+    FAILURE is not one
+    finished: 0 failed
+1 test file(s) failed: tests/test_quoted.sh
+exit=1"
+
+# TERM while the recap is printed (the awk stub sends it to run.sh): the temp files are still removed
+only term 'echo "no FAIL line"; exit 1'
+# shellcheck disable=SC2016  # $PPID and $@ expand when the stub runs
+printf '#!/usr/bin/env bash\nkill -TERM "$PPID"\nexec "%s" "$@"\n' "$(command -v awk)" > "$TMP/bin/awk"; chmod +x "$TMP/bin/awk"
+out="$(TMPDIR="$TMP/tmp" run)"
+rm "$TMP/bin/awk"
+assert_contains "r67 TERM in the recap: exit 143" "$out" "exit=143"
+assert_not_contains "r67 TERM in the recap: no summary" "$out" "test file(s) failed"
+assert "r67 TERM in the recap: no temp files left" test -z "$(ls -A "$TMP/tmp")"
 
 finish

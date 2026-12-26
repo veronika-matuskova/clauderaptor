@@ -311,8 +311,7 @@ assert "list A3 from a subfolder: both at the top" test "$(calls)" = "$first pwd
 GL_RC=2 GL_OUT="FTL made-up failure" scan staged
 assert "list A3 a failed scan: one run" test "$(calls)" = "$first pwd=$TOP"
 assert_not_contains "list A3 a failed scan: no word of files" "$OUT" "couldn't be listed"
-scan staged
-assert "list A3 a clean scan: one run" test "$(calls)" = "$first pwd=$TOP"
+# (a clean scan's one run: "A1 args and folder")
 
 # list A2, A3: a commit's leak
 h="$(git -C "$R" rev-parse HEAD)"; short="$(git -C "$R" rev-parse --short HEAD)"
@@ -380,12 +379,12 @@ assert "list A10 staged: b/ stays" test "$(listed)" = "$L b/x:1 (r)"$'\n'"$LEAKS
 PATH="$GITSTUB:$OLDPATH"
 new bpaths
 mkdir "$R/js" "$R/b"; echo x > "$R/js/base"; echo x > "$R/js/ž x"; echo x > "$R/b/real"
-echo x > "$R/b/both"; echo x > "$R/both"; git -C "$R" add -A
+echo x > "$R/js/a\\b"; echo x > "$R/b/both"; echo x > "$R/both"; git -C "$R" add -A
 commit_file f "$M" leak
 h="$(git -C "$R" rev-parse HEAD)"; short="$(git -C "$R" rev-parse --short HEAD)"
-GL_REC="$(rec c 1 r "$h"; for f in b/js/base js/base 'b/js/ž x' b/real b/b/real b/nowhere b/both; do rec "$f" 1 r "$h"; done)" range
+GL_REC="$(rec c 1 r "$h"; for f in b/js/base js/base 'b/js/ž x' 'b/js/a\b' b/real b/b/real b/nowhere b/both; do rec "$f" 1 r "$h"; done)" range
 assert "list A10 commits: only the extra b/ goes, before sorting and duplicates" test "$(listed)" = \
-  "$(printf "$L %s:1 (r) in commit $short\n" b/both b/nowhere b/real c js/base 'js/ž x')"$'\n'"$LEAKS"
+  "$(printf "$L %s:1 (r) in commit $short\n" b/both b/nowhere b/real c 'js/a\\b' js/base 'js/ž x')"$'\n'"$LEAKS"
 
 # list A6, A9: an octopus range where both runs find leaks
 new octolist

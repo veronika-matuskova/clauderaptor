@@ -1183,6 +1183,8 @@ checked "a lower heading" "$(report "$(row a)" "$(row b)" | sed 's/^## Tracked/#
 checked "a section without rows" "$(report)" "no row for a" "no row for b"
 checked "one row missing" "$(report "$(row a)")" "no row for b"
 checked "4 cells" "$(report "$(row a)" '| b | 1 | 2 | 2026-01-05 to 2026-01-12 |')" "b: expected 5 cells, got 4"
+checked "3 cells" "$(report "$(row a)" '| b | 1 | 2 |')" "b: expected 5 cells, got 3"
+checked "a dash as a cell" "$(report "$(row a)" '| b | 1 | - | 2026-01-05 to 2026-01-12 | - |')"
 checked "6 cells" "$(report "$(row a)" '| b | 1 | 2 | 2026-01-05 to 2026-01-12 | x | y |')" "b: expected 5 cells, got 6"
 P='2026-01-05 to 2026-01-12'
 checked "no Value" "$(report "$(row a)" "| b |  | 2 | $P | x |")" "b: no Value"
@@ -1194,6 +1196,9 @@ checked "a period backwards" "$(report "$(row a)" '| b | 1 | 2 | 2026-01-13 to 2
 checked "a period that is one day" "$(report "$(row a)" '| b | 1 | 2 | 2026-01-12 to 2026-01-12 | x |')"
 checked "a period that isn't one" "$(report "$(row a)" '| b | 1 | 2 | last week | x |')" "b: no valid Period"
 checked "two rows" "$(report "$(row a)" "$(row b)" "$(row b)")" "b: more than one row"
+checked "a bad second row" "$(report "$(row a)" "$(row b)" '| b | 1 | 2 | last week | x |')" \
+  "b: more than one row" "b: no valid Period"
+checked "two empty cells" "$(report "$(row a)" '| b |  | 2 | 2026-01-05 to 2026-01-12 |  |')" "b: no Value" "b: no Note"
 checked "a row too many" "$(report "$(row a)" "$(row b)" "$(row c)")" "a row for c, which needs none"
 checked "a formatted id" "$(report "$(row a)" "$(row '**b**')")" "no row for b" "a row for **b**, which needs none"
 

@@ -94,6 +94,27 @@ has "A11" "$run" 'Every decision goes into the log** with its reason' \
 has "A14" "$run" '**No progress messages**, only a stop and the end' 'When they ask for the status, answer in a few lines'
 has "A18" "$run" 'After a context summary**, read this file and the log again before the next step'
 
+# --- A part that can never be complete (request 65): the asserts read that item alone ---
+item="$(awk '/^## / { run = $0 == "## While it runs"; on = 0 } /^- / { on = run && /^- \*\*A part that can never be complete/ } on' "$SKILL" | flat)"
+in_order "open-ended A1: the item's place" "$run" '**A brief:**' '**A part that can never be complete**' '**Sniff flags:**'
+has "open-ended A1" "$item" 'A part that can never be complete' 'a word list' 'recognising free text' 'before an agent starts' \
+  "put this limit into the part's request, and check that its brief has it"
+has "open-ended A2" "$item" 'What must work is a fixed, written list of examples with their right results' 'Each one is tested' \
+  'a wrong or missing result for any of them blocks the merge'
+has "open-ended A3" "$item" "A wrong or missing result for anything outside the list doesn't block" \
+  "An entry the build adds that isn't in the list and has no test doesn't block either: only the listed examples and the brief's rules need tests" \
+  'one follow-up idea in the task store' 'open issues'
+has "open-ended A4" "$item" 'Still blocking: a real bug (a crash, or a rule that does something other than the brief says for a listed example)' \
+  "a missing test for the brief's behaviour" 'lost data' 'anything about security'
+has "open-ended A5" "$item" 'A security check, such as a secret scan, is never such a part'
+has "open-ended A6" "$item" 'The brief holds the list itself and this limit together in one acceptance criterion, not a pointer to the request' \
+  'the judge sees only the brief, and uses it for findings that name a criterion'
+has "open-ended A7" "$item" 'It is a decision you log, not a stop'
+has "open-ended A7: the opening message" "$start" \
+  'what you will decide yourself (also a part you see can never be complete, with the kind of examples)'
+has "open-ended A8" "$item" 'Write the list before the build' 'After a failed round it may grow, but is never cut down to make a finding go away' \
+  'If the approved design already says what must work, the design wins'
+
 # --- A12: The log ---
 log="$(section 'The log')"
 has "A12" "$log" 'in the main checkout: `tasks/<epic>/orchestrate-<id>-<yyyy-mm-dd>.md`' "with the story's number without \`@\`" \

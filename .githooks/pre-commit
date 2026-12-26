@@ -2,7 +2,7 @@
 # Runs the test suite before every commit (enabled by scripts/setup/install.sh via core.hooksPath).
 # Also scans the staged changes with scripts/secret-scan.sh (gitleaks) and refuses the commit when it finds a
 # secret, gitleaks is missing or the scan didn't run.
-# Skip once with: git commit --no-verify
+# Every commit goes through this hook, docs-only ones too: see CLAUDE.md.
 cd "$(git rev-parse --show-toplevel)" || exit 1
 # Stats data (db, events, report) lives in the state dir, never in the repo: refuse it even when force-added.
 # Keep the patterns in step with .gitignore.

@@ -4,8 +4,10 @@
 # used). Each file's output goes to a temp file and prints as one block after its "== <file>" header when the file
 # ends, so blocks never interleave and come in the order the files finish. Exit code = number of failing files.
 # A failing shellcheck counts as one, and so does a missing one (the test files still run).
-# A file passes if it exits 0 and its last line is lib.sh's finish() line with no failures. INT or TERM stops
-# the files still running; the temp files are always removed.
+# A file passes if it exits 0 and its last line is lib.sh's finish() line with no failures. When a file failed,
+# a recap follows the last block: each failed file with its "  FAIL " lines (at most 10, the rest are counted),
+# or its last 10 lines when it has none, and the last line names the failed files. INT or TERM stops the files
+# still running; the temp files are always removed.
 cd "$(dirname "$0")/.." || exit 1
 default="$(nproc 2>/dev/null)" || default=2
 [[ "$default" =~ ^[1-9][0-9]*$ ]] || default=2
@@ -49,7 +51,29 @@ job() {
   mv "$d/$i.tmp" "$d/$i.res"
 }
 
+# recap: each failed file with its FAIL lines, or its last lines when it has none; -a: a NUL byte in the output
+# doesn't make grep treat it as binary.
+recap() {
+  local i out n
+  # The last block may end in the middle of a line: end that line first.
+  if [ -s "$d/$last.out" ] && [ "$(tail -c 1 "$d/$last.out" | wc -l)" -eq 0 ]; then echo; fi
+  for i in "${bad[@]}"; do
+    out="$d/$i.out"
+    echo "FAILED ${names[$i]}"
+    n="$(grep -ac '^  FAIL ' "$out")"
+    if [ "$n" -gt 0 ]; then
+      grep -a -m 10 '^  FAIL ' "$out"
+      [ "$n" -le 10 ] || echo "  ... and $((n - 10)) more FAIL line(s)"
+    elif [ -s "$out" ]; then
+      tail -n 10 "$out" | awk '{ print "  " $0 }'
+    else
+      echo "  (no output)"
+    fi
+  done
+}
+
 failed=0; next=0; running=0; total=${#names[@]}
+bad=(); failed_names=""; last=0
 declare -A shown
 while [ "${#shown[@]}" -lt "$total" ]; do
   while [ "$running" -lt "$jobs_max" ] && [ "$next" -lt "$total" ]; do
@@ -67,10 +91,13 @@ while [ "${#shown[@]}" -lt "$total" ]; do
       [ -f "$d/$i.res" ] || echo fail > "$d/$i.res"
     fi
     shown[$i]=1; running=$((running - 1))
-    echo "== ${names[$i]}"; cat "$d/$i.out"
-    [ "$(cat "$d/$i.res")" = ok ] || failed=$((failed + 1))
+    echo "== ${names[$i]}"; cat "$d/$i.out"; last=$i
+    if [ "$(cat "$d/$i.res")" != ok ]; then
+      failed=$((failed + 1)); bad+=("$i"); failed_names="${failed_names:+$failed_names, }${names[$i]}"
+    fi
   done
 done
+[ "$failed" -eq 0 ] || recap
 trap - EXIT; rm -rf "$d"
-[ "$failed" -eq 0 ] && echo "ALL PASSED" || echo "$failed test file(s) failed"
+[ "$failed" -eq 0 ] && echo "ALL PASSED" || echo "$failed test file(s) failed: $failed_names"
 exit "$failed"

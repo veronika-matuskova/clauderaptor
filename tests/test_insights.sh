@@ -1124,6 +1124,10 @@ reset; python3 -I -B -c 'print("[" * 100000)' >"$LIST"; bad_list "JSON nested to
 reset; list '{"id": "a"}'; bad_list "an object" "not a list"
 reset; list '[change("a"), "b"]'; bad_list "an item that isn't an object" "change 2: not an object"
 reset; list '[change("a"), change("b"), change("a")]'; bad_list "an id twice" "change 3: id a is used twice"
+reset; list '[change("a", closed=True), change("a")]'
+bad_list "an id of a closed change twice" "change 2: id a is used twice"
+reset; list '[verdict("a", "revert"), change("a")]'
+bad_list "an id of a reverted change twice" "change 2: id a is used twice"
 
 # A6: every field
 for f in id title 'done' measure count review highlight in_effect prs task better before before.value before.period \
@@ -1153,6 +1157,7 @@ invalid before.period 'nested("b", "before", period="2026-01-06 to 2026-01-05")'
 invalid before.period 'nested("b", "before", period="2026-02-30 to 2026-03-05")'
 invalid before.period 'nested("b", "before", period="2026-01-05")'
 valid 'nested("b", "before", period="2026-01-05 to 2026-01-05")'
+invalid before.period 'nested("b", "before", period="2026-01-05 to 2026-01-06 (partial)")'
 invalid review 'change("b", review="old/2026-01-05.md")'
 invalid review 'change("b", review="2026-01-05.txt")'
 invalid prs 'change("b", prs=["made-up-repo1"])'
@@ -1179,6 +1184,8 @@ checked "good rows" "$(report "$(row a)" '| b | too few to tell | 2 rounds | 202
 
 # A8: each warning
 checked "no section" "$(good_answer)" 'the answer has no section "## Tracked changes"'
+checked "a longer heading" "$(report "$(row a)" "$(row b)" | sed 's/^## Tracked changes$/& proposed/')" \
+  'the answer has no section "## Tracked changes"'
 checked "a lower heading" "$(report "$(row a)" "$(row b)" | sed 's/^## Tracked/### Tracked/')" \
   'the answer has no section "## Tracked changes"'
 checked "a section without rows" "$(report)" "no row for a" "no row for b"
@@ -1195,6 +1202,8 @@ checked "no Note" "$(report "$(row a)" "| b | 1 | 2 | $P |  |")" "b: no Note"
 checked "a period backwards" "$(report "$(row a)" '| b | 1 | 2 | 2026-01-13 to 2026-01-12 | x |')" \
   "b: no valid Period"
 checked "a period that is one day" "$(report "$(row a)" '| b | 1 | 2 | 2026-01-12 to 2026-01-12 | x |')"
+checked "a period with text after it" "$(report "$(row a)" '| b | 1 | 2 | 2026-01-05 to 2026-01-12 (partial) | x |')" \
+  "b: no valid Period"
 checked "a period that isn't one" "$(report "$(row a)" '| b | 1 | 2 | last week | x |')" "b: no valid Period"
 checked "two rows" "$(report "$(row a)" "$(row b)" "$(row b)")" "b: more than one row"
 checked "a bad second row" "$(report "$(row a)" "$(row b)" '| b | 1 | 2 | last week | x |')" \

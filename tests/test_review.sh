@@ -134,6 +134,13 @@ assert_contains "code high: xhigh effort" "$(flag --effort)" "xhigh"
 assert_contains "title names model and effort" "$(head -1 "$REVIEW_DIR/feat-notes-$sha-high.md")" "61 s, opus at xhigh effort)"
 assert_contains "names the rules in the prompt" "$args" 'rules under "Rules for this review" in your system prompt'
 assert_contains "the verdict goes by those rules" "$args" 'important or breaks one of the rules under "Rules for this review" in your system prompt'
+# What counts for the verdict: not a rule that was broken before, but one the change breaks.
+old_rule="A rule already broken in code the change didn't touch or make worse doesn't make the verdict \"needs changes\": if you report it, mark it pre-existing."
+new_rule="A rule the change itself breaks still counts, including by leaving something out (e.g. a changed script whose tests or header weren't updated)."
+assert_contains "verdict: a rule broken before doesn't count" "$args" "$old_rule"
+assert_contains "verdict: a rule the change breaks counts" "$args" "$new_rule"
+assert_contains "verdict: both come right after the verdict sentence" "$args" \
+  "in your system prompt, otherwise \"Verdict: ready\". $old_rule $new_rule If the skill is not available,"
 sp="$(cat "$STUB/sysprompt")"; mb="$(git -C "$W" merge-base main HEAD)"
 assert_contains "rules: from the base commit"   "$sp" "the repo's at commit ${mb:0:12} (the base of the change, against main)"
 assert_contains "rules: the base's CLAUDE.md"   "$sp" "Base rule: tests live in tests/."

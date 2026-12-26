@@ -141,12 +141,25 @@ assert_contains "A7 shellcheck fails: summary" "$out" "1 test file(s) failed"
 assert_contains "A7 shellcheck fails: its line under its header" "$out" "== shellcheck
 SC2086: bad thing"
 printf '#!/usr/bin/env bash\n' > "$TMP/bin/shellcheck"
-# no shellcheck on PATH: skipped, exit 0 (PATH keeps only the tools run.sh needs)
+# no shellcheck on PATH: counts as one failed file, and the test files still run (PATH keeps only the tools run.sh needs)
 mkdir -p "$TMP/nosc"
 for c in bash env dirname mktemp cat tail rm mv mkdir sleep kill wait nproc; do p="$(command -v "$c" 2>/dev/null)" && [ -x "$p" ] && ln -sf "$p" "$TMP/nosc/$c"; done
-out="$(cd "$R" && PATH="$TMP/nosc" "$(command -v bash)" tests/run.sh 2>&1; echo "exit=$?")"
-assert_contains "A8 no shellcheck: message stays" "$out" "shellcheck not installed, skipped"
-assert_contains "A8 no shellcheck: exit 0"  "$out" "exit=0"
+nosc() { (cd "$R" && PATH="$TMP/nosc" "$(command -v bash)" tests/run.sh 2>&1); echo "exit=$?"; }
+out="$(nosc)"
+assert_contains "A8 no shellcheck: exit 1"  "$out" "exit=1"
+assert_contains "A8 no shellcheck: summary" "$out" "1 test file(s) failed"
+assert_not_contains "A8 no shellcheck: not ALL PASSED" "$out" "ALL PASSED"
+assert_contains "A8 no shellcheck: the test file still runs" "$out" "== tests/test_p.sh
+  finished: 0 failed"
+assert_contains "A8 no shellcheck: its block says why and how to fix it" "$out" "== shellcheck
+  FAIL shellcheck is not installed: run scripts/setup/setup-tools.sh"
+assert_not_contains "A8 no shellcheck: not called skipped" "$out" "skipped"
+# it adds to the other failures
+file bad 'echo "  finished: 1 failed"; exit 1'
+out="$(nosc)"
+assert_contains "A8 no shellcheck and a failing file: exit 2" "$out" "exit=2"
+assert_contains "A8 no shellcheck and a failing file: summary" "$out" "2 test file(s) failed"
+rm "$R/tests/test_bad.sh"
 
 # the exit code is the number of failed files
 file bad1 'echo "  finished: 1 failed"; exit 1'

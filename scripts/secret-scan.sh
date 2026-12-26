@@ -9,9 +9,9 @@
 # exit prints gitleaks' output, then one last line that starts "secret scan: ".
 #
 # Between the two, leaks are named one a line, never with the secret: "secret scan: leak in <file>:<line> (<rule>)",
-# plus " in commit <short commit>" in commits mode. Sorted by file and line, without duplicates, at most 20, then
-# "secret scan: … and <n> more". They come from a second gitleaks run, which only names the files: when it fails,
-# "secret scan: the files couldn't be listed" is printed, and it is still a leak.
+# plus " in commit <short commit>" in commits mode, when gitleaks gives the commit. Sorted by file and line, without
+# duplicates, at most 20, then "secret scan: … and <n> more". They come from a second gitleaks run, which only names the
+# files: when it fails, "secret scan: the files couldn't be listed" is printed, and it is still a leak.
 # Tools: only bash, git, sed and grep. The other repos' tests run this with a PATH that has no sort or awk.
 
 case "${1-}:$#" in
@@ -22,10 +22,13 @@ gl="$(command -v gitleaks || true)"
 [ -n "$gl" ] || { [ -x "${HOME-}/.local/bin/gitleaks" ] && gl="$HOME/.local/bin/gitleaks"; }
 [ -n "$gl" ] || { echo "secret scan: the scan didn't run: gitleaks not found"; exit 3; }
 
-# Git settings that would mislead gitleaks: colour set to always hides every added line, noprefix makes it drop a path's
-# first folder, and interHunkContext makes it name the wrong line. Appended to GIT_CONFIG_PARAMETERS, which is where
+# Git settings that would mislead gitleaks: colour set to always hides every added line, log.diffMerges those of a merge
+# with three or more parents, and log.showRoot those of a root commit; noprefix and the prefixes make it name the wrong
+# path, and interHunkContext and GIT_DIFF_OPTS the wrong line. Appended to GIT_CONFIG_PARAMETERS, which is where
 # `git -c` puts its settings, so this also beats those (GIT_CONFIG_COUNT would lose to them). No config is written.
 settings="'color.ui=false' 'color.diff=false' 'diff.noprefix=false' 'diff.interHunkContext=0'"
+settings+=" 'diff.srcPrefix=a/' 'diff.dstPrefix=b/' 'log.diffMerges=separate' 'log.showRoot=true'"
+unset GIT_DIFF_OPTS
 export GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$settings"
 
 leaked=0
@@ -59,7 +62,8 @@ show_leaks() {
     file="${file:1:-1}"; file="${file//\\\"/\"}"
     rule="${rule:1:-1}"; rule="${rule//\\\"/\"}"
     text=""
-    if [ "$mode" = commits ]; then
+    # The commit is empty when gitleaks can't read git's header of it, e.g. for a date with an odd time zone
+    if [ "$mode" = commits ] && [ -n "$commit" ]; then
       # gitleaks leaves git's b/ on the paths of a merge's conflicts: drop it, unless there is such a folder
       if [[ "$file" == b/* ]]; then
         # shellcheck disable=SC2001  # & in ${hex//} needs bash 5.2
@@ -84,7 +88,7 @@ show_leaks() {
   done
   for key in "${first[@]}"; do printf '%s\n' "${key#* * }"; done
   [ "$total" -le "$max" ] || echo "secret scan: … and $((total - max)) more"
-  [ "$unlisted" -eq 0 ] || echo "secret scan: the files couldn't be listed"
+  if [ "$unlisted" -eq 1 ] || [ "$total" -eq 0 ]; then echo "secret scan: the files couldn't be listed"; fi
 }
 
 # scan <gitleaks args...>: one gitleaks run; notes a leak or a failure, and shows the output of either. This run alone
@@ -126,6 +130,11 @@ else
   [ -z "$octopus" ] || scan git --redact --log-opts="-m --min-parents=3 $2..$3"
 fi
 
-[ "$leaked" -eq 0 ] || { show_leaks; echo "secret scan: leaks found (redacted above)"; exit 1; }
+if [ "$leaked" -eq 1 ]; then
+  # In a subshell: a bash error in it would otherwise skip the exit 1, and the leak would pass
+  (show_leaks) || echo "secret scan: the files couldn't be listed"
+  echo "secret scan: leaks found (redacted above)"
+  exit 1
+fi
 [ -z "$failed" ] || didnt_run "$failed"
 exit 0

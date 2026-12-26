@@ -198,9 +198,10 @@ mkdir "$R/kb"; printf '%s\n' {1..39} > "$R/kb/example.md"; git -C "$R" add kb; g
 sed -i '3s/$/ changed/' "$R/kb/example.md"; echo "$M" >> "$R/kb/example.md"; git -C "$R" add kb
 cp "$TMP/colour/.git/hooks/pre-commit" "$R/.git/hooks/pre-commit"
 export GL_DIFF="$TMP/diff.seen"
-SETTINGS=(diff.noprefix=true diff.interHunkContext=100)
+SETTINGS=(diff.noprefix=true diff.interHunkContext=100 diff.srcPrefix=x/ diff.dstPrefix= diff.dstPrefix=x/y/)
 scan staged; cp "$GL_DIFF" "$TMP/diff.staged"
 assert_contains "places: the path has its prefix" "$(cat "$TMP/diff.staged")" "+++ b/kb/example.md"
+assert_contains "list A23 git sees a/ and b/" "$(cat "$TMP/diff.staged")" "diff --git a/kb/example.md b/kb/example.md"
 assert_contains "places: the marker's hunk starts at its line" "$(cat "$TMP/diff.staged")" "@@ -39,0 +40 @@"
 for set in "${SETTINGS[@]}"; do
   assert "places $set: it does change git's diff" test "$(git -C "$R" -c "$set" diff -U0 --staged)" != "$(cat "$TMP/diff.staged")"
@@ -211,6 +212,10 @@ for set in "${SETTINGS[@]}"; do
   : > "$GL_DIFF"; git -C "$R" -c "$set" commit -q -m x >/dev/null 2>&1
   assert "places git -c $set: the same diff" cmp -s "$GL_DIFF" "$TMP/diff.staged"
 done
+assert "places GIT_DIFF_OPTS: it does change git's diff" test \
+  "$(GIT_DIFF_OPTS=-u9 git -C "$R" diff -U0 --staged)" != "$(cat "$TMP/diff.staged")"
+: > "$GL_DIFF"; GIT_DIFF_OPTS=-u9 scan staged
+assert "places GIT_DIFF_OPTS: the same diff" cmp -s "$GL_DIFF" "$TMP/diff.staged"
 rm "$R/.git/hooks/pre-commit"; git -C "$R" commit -q -m leak
 scan commits HEAD^ HEAD; cp "$GL_DIFF" "$TMP/diff.commits"
 assert_contains "places: the commit's hunk starts at its line" "$(cat "$TMP/diff.commits")" "@@ -39,0 +40 @@"
@@ -289,6 +294,12 @@ assert "A9 octopus: all runs redact" test "$(calls)" = \
   "args=git --redact --log-opts=--remerge-diff $BASE..$h"$'\n'"$octo"$'\n'"$octo $REPORT"
 assert "A9 octopus: exit 1" test "$RC" = 1
 assert "A9 octopus: last line" test "$(last)" = "$LEAKS"
+# log.diffMerges changes what -m shows
+git -C "$R" config log.diffMerges off
+assert "A9 log.diffMerges: it does hide the leak from git" test -z "$(git -C "$R" log -p -m --min-parents=3 --format= "$BASE..HEAD")"
+range
+assert "A9 octopus, log.diffMerges=off: exit 1" test "$RC" = 1
+git -C "$R" config --unset log.diffMerges
 GL_FAIL_ON=--min-parents=3 range
 assert "A9 second run fails: two runs" test "$(runs)" = 2
 assert "A9 second run fails: exit 2" test "$RC" = 2
@@ -298,6 +309,15 @@ commit_file later "$M" later
 GL_FAIL_ON=--min-parents=3 range
 assert "A9 leak and failed run: exit 1" test "$RC" = 1
 assert "A9 leak and failed run: last line" test "$(last)" = "$LEAKS"
+
+# a leak in a root commit that a merge brings in
+new root
+git -C "$R" checkout -q --orphan other; commit_file r "$M" root; git -C "$R" checkout -q main
+git -C "$R" merge -q --no-edit --allow-unrelated-histories -X ours other >/dev/null 2>&1
+git -C "$R" config log.showRoot false
+assert "log.showRoot: it does hide the leak from git" test -z "$(git -C "$R" log -p --format= other)"
+range
+assert "log.showRoot=false: exit 1" test "$RC" = 1
 
 # a clean second run doesn't undo a failed first one
 new octofail
@@ -356,6 +376,29 @@ assert "list A3 commits: the two runs" test "$(calls)" = "$first pwd=$TOP"$'\n'"
 # a commit git can't shorten is shown as it is
 GL_RC=1 GL_OUT="WRN leaks found: 1" GL_REC="$(rec a.txt 5 github-pat nothex)" scan commits HEAD HEAD
 assert "list A2 an unknown commit as it is" test "$(listed)" = "$L a.txt:5 (github-pat) in commit nothex"$'\n'"$LEAKS"
+
+# list A21: a leak without a commit is listed without it, its path as reported (a path without a commit is looked up in
+# the index, which has js/base)
+mkdir "$R/js"; echo x > "$R/js/base"; git -C "$R" add js
+GL_RC=1 GL_OUT="WRN leaks found: 2" GL_REC="$(rec b/js/base 3 r; rec c.txt 5 r "$h")" scan commits HEAD HEAD
+assert "list A21 whole output" test "$OUT" = \
+  "WRN leaks found: 2"$'\n'"$L b/js/base:3 (r)"$'\n'"$L c.txt:5 (r) in commit $short"$'\n'"$LEAKS"
+assert "list A21 exit 1" test "$RC" = 1
+git -C "$R" rm -qrf js
+
+# list A22: a bash error in a function that lists the leaks doesn't let them pass
+for f in show_leaks list_leaks; do
+  # shellcheck disable=SC2016  # the copy's text must stay literal
+  sed "s/^$f() {\$/&\n  local -A broken; broken[\$nothing]=1/" "$S" > "$TMP/broken-$f"; chmod +x "$TMP/broken-$f"
+  assert "list A22 $f: the copy is broken" test "$(grep -c 'broken\[' "$TMP/broken-$f")" = 1
+  for args in staged "commits HEAD HEAD"; do
+    # shellcheck disable=SC2086  # the mode's words are separate arguments
+    OUT="$(cd "$R" && GL_RC=1 GL_OUT="WRN leaks found: 1" GL_REC="$(rec a 1 r)" "$TMP/broken-$f" $args 2>&1)"; RC=$?
+    assert_contains "list A22 $f, $args: the error happened" "$OUT" "bad array subscript"
+    assert "list A22 $f, $args: exit 1" test "$RC" = 1
+    assert "list A22 $f, $args: said, then the last line" test "$(listed)" = "$NOLIST"$'\n'"$LEAKS"
+  done
+done
 
 # leaks of two commits: each line names its own, and the same place in both stays two lines
 git -C "$R" commit -q --allow-empty -m second

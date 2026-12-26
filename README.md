@@ -154,7 +154,7 @@ version 1 (the new fields empty, no `theme_colours`) and version 2; a theme with
 Every change also writes the readable backup `tasks.json` (version 2: epics with `repo`, stories with `theme` and
 `status_changed`, and a top-level `theme_colours` list of `{"repo", "theme", "colour"}`) in the tasks folder: `--tasks-dir` (after any
 subcommand), else `$CLAUDERAPTOR_TASKS_DIR`, else the `tasks/` folder of the main checkout (also from a worktree),
-which git ignores. A db with no epics never overwrites a `tasks.json` that holds a backup. The stats app's Tasks and Done pages read the
+which git ignores. A db with no epics never overwrites a `tasks.json` that holds a backup. The stats app's Tasks page reads the
 db with `tasks.load(db)`. A version-1 db is brought up to version 2 in place by the first change (`load()`, `list`
 and `themes` only read it, and give the new fields as empty).
 

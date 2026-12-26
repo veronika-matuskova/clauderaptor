@@ -137,6 +137,11 @@ git -C "$PRIV" config core.hooksPath /old/hooks
 out="$(run)"
 assert "other value: replaced" test "$(hp "$PRIV")" = "$HOOKS"
 assert "other value: names the old one" grep -qxF "enabled the secret scan in $PRIV (core.hooksPath=$HOOKS) (it was /old/hooks)" <<<"$out"
+# the old value is the private repo's own, not one from the global config
+git -C "$PRIV" config --unset core.hooksPath
+printf '[core]\n\thooksPath = /global/hooks\n' > "$TMP/gitconfig"
+out="$(GIT_CONFIG_GLOBAL="$TMP/gitconfig" run)"
+assert "global value only: line without it was" grep -qxF "enabled the secret scan in $PRIV (core.hooksPath=$HOOKS)" <<<"$out"
 # a checkout reached through a symlink: still the private repo's own top
 ln -s "$SRC" "$TMP/linked"
 git -C "$PRIV" config --unset core.hooksPath

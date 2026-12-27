@@ -1145,6 +1145,14 @@ for pat in '### Back up tasks/ and kb/ to a private repo' 'tasks-sync.sh --insta
            'sync-status' 'tasks sync failed' 'tasks sync stale' 'SessionStart'; do
   assert "A17 README has: $pat" grep -qF -e "$pat" "$ROOT/README.md"
 done
+# Step 1 of the setup: the secret scan is on before the first commit, and the commit is there before the push
+# shellcheck disable=SC2016  # literal text on purpose
+step1="$(sed -n '/^1\. Make `private\/`/,/^2\. /p' "$ROOT/README.md" | grep -E '^ {7}' | sed 's/^ *//')"
+order="$(grep -oE '^git -C private init|^scripts/setup/install\.sh$|git -C private commit|^gh repo create .*--push$' <<<"$step1" | cut -d' ' -f1-4 | paste -sd,)"
+assert "README setup order: init, scan on, commit, push" \
+  test "$order" = "git -C private init,scripts/setup/install.sh,git -C private commit,gh repo create <you>/<name>"
+# shellcheck disable=SC2016  # literal text on purpose
+assert_not_contains "README: no git init as the fix for a checkout or a clone" "$section" '`git -C <dir> init`'
 assert "A19 old not-shown note is gone" bash -c "! grep -qF \"isn't shown anywhere else yet\" '$ROOT/README.md'"
 assert "A19 Settings bullet mentions SessionStart" bash -c "grep '^- Settings:' '$ROOT/README.md' | grep -qF SessionStart"
 assert "A17 tasks bullet links to the subsection" grep -q 'Clone repos you work on.*(#back-up-tasks-and-kb-to-a-private-repo)' "$ROOT/README.md"

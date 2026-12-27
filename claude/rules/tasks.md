@@ -9,7 +9,7 @@ A ref is `<epic>/<number>` or `@<id>`, as `tasks.py list` prints them. The epic 
 `tasks/`; a file is written relative to the epic folder (`requests/7b-x.md`, not `tasks/...` and not absolute).
 
 - **You write a request file in `tasks/<epic>/…`:** write the file first, then add it to its story with `--file` or
-  `--add-file`: `tasks.py` refuses a file that isn't there. First run `tasks.py list <epic>`.
+  `--add-file`. First run `tasks.py list <epic>`.
   - No story for it: `tasks.py add <epic> "<title>" --number <n> --desc "<one line>" --status in-progress --file <path>`.
     Add `--parent <epic>/<m>` when it is a part of request `<m>`. If the epic is missing, run `tasks.py add-epic <folder> --repo <repo>` first (the repo the request's work goes
     into; `tasks.py edit-epic <epic> --repo <repo>` sets it on an epic that has none).
@@ -37,14 +37,9 @@ A ref is `<epic>/<number>` or `@<id>`, as `tasks.py list` prints them. The epic 
   match or several, ask the user which (offer `tasks.py add-epic`) and add nothing. Then
   `tasks.py add <epic> "<short title>" --desc "<whole text, line breaks turned into spaces>"` (status idea, no
   number). Quote the `added @<id> …` line in the reply.
-- **`tasks: <reason>` (exit 2):** follow its hint (e.g. `tasks.py import` when the db is empty but `tasks.json`
-  holds a backup; a db that has epics needs `tasks.py import --replace`) or show the error to the user. Never edit
-  `tasks.db` or `tasks.json` by hand, and never repoint `$CLAUDERAPTOR_TASKS_STATE_DIR` or `$CLAUDERAPTOR_TASKS_DIR`
-  to get past a guard.
-
-Where it lives: the db is `${XDG_STATE_HOME:-~/.local/state}/clauderaptor-tasks/tasks.db` (or
-`$CLAUDERAPTOR_TASKS_STATE_DIR`), never in a checkout. Every change rewrites `tasks.json` in the main checkout's
-`tasks/`, also when run from a worktree.
+- **`tasks: <reason>` (exit 2):** follow its hint or show the error to the user. Never edit `tasks.db` or
+  `tasks.json` by hand, and never repoint `$CLAUDERAPTOR_TASKS_STATE_DIR` or `$CLAUDERAPTOR_TASKS_DIR` to get past
+  a guard.
 
 Privacy: nothing from the store, `tasks.json` or `tasks/` (titles, descriptions, epic names, file text) goes into a
 public repo: not its files, tests, commits, PR bodies or issues. Tests use made-up data. Request numbers in commit

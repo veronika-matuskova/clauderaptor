@@ -350,9 +350,9 @@ rule="$(awk '/^- / { on = /^- To the main session: after a branch is queued/ } /
 # shellcheck disable=SC2088  # the rule's text, with its ~
 assert_contains "A19: the command" "$rule" '~/code/clauderaptor/scripts/queue/pr-queue.sh wait <checkout> <branch>'
 # shellcheck disable=SC2016  # the rule's backticks
-for text in 'once per queued branch' 'run_in_background: true' 'timeout: 7200000' '10-minute default would stop it' \
-  "another session's runner" '0: merged' '2: failed' '3: after a `pr-queue:` message, do what it says and start `wait` again' \
-  '1: wrong arguments or settings' 'write no loops of your own' 'never wait for the queue' \
+for text in 'once per queued branch' 'run_in_background: true' 'timeout: 7200000' \
+  "another session's runner" 'exit 0, the branch is merged' 'With 2 it failed: handle the line it printed as above' \
+  'With any other code, do what it printed; a READY or DROPPED line is the result' 'write no loops of your own' 'never wait for the queue' \
   'run `cd <main checkout> && ~/code/clauderaptor/scripts/queue/pr-queue.sh wait' \
   'Start `pr-queue.sh run` with the same `cd <main checkout> &&`' 'reports exit 1 for any command whose folder is gone'; do
   assert_contains "A19: $text" "$(tr '\n' ' ' <<<"$rule" | tr -s ' ')" "$text"

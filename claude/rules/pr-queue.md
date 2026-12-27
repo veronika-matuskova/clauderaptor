@@ -4,6 +4,16 @@
 - When agents work in parallel, merge their branches through `~/code/clauderaptor/scripts/queue/pr-queue.sh`, one at a time per
   repo (each repo has its own queue; `pr-queue.sh run` works on all of them side by side). Agents
   commit and queue; they don't push, open PRs or merge on their own, so they can't mess up each other's branches.
+- Name every branch `<type>/<id>-<slug>`, e.g. `fix/431-keep-pr-body`: a type in lower-case letters, the id of its task
+  (the store's `@<id>` without the `@`; for a part of a request, the part's own id), and a slug of letters, digits,
+  `.`, `_` or `-`. `pr-queue.sh add` refuses any other name, except an old one whose latest job didn't merge.
+  - Every branch has a task, a small fix and a docs-only change too: add the story before you make the branch.
+  - Name the branch right from the start: saved reviews are found by the branch's name, so a rename loses them.
+  - The queue adds ` (task <id>)` to the PR's title, which becomes the squash commit's subject. Don't write it, or
+    `(request <n>)`, in the description you give to `add`.
+  - A PR you open by hand in a repo of the user's own: put ` (task <id>)` at the end of its title. In someone else's
+    repo, neither the branch nor the title gets the id.
+  - Never set `PR_QUEUE_BRANCH_CHECK` to get a branch through: it is for the tests only. Rename the branch.
 - Before agents start on a requested task, write its brief in a fresh session:
   `~/code/clauderaptor/scripts/queue/review.sh --plan <checkout> <request file>`. It writes the requirements,
   acceptance criteria A1…, what's out of scope, the risk and queue flags with its size estimate, and open

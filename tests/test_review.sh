@@ -1928,7 +1928,7 @@ done
 assert_contains "A9 (69): the real rules: the line names the three" "$sp" "$LEFT $C/rules/kb.md, $C/rules/pr-queue.md, $C/rules/tasks.md. $READ_THEM"
 for t in "General rules" Tests; do assert_contains "A9 (69): the real rules: $t" "$sp" $'\n'"# $t"$'\n'; done
 assert_contains "A10 (69): the privacy rule reaches the reviewers" "$(flat <<<"$sp")" \
-  '- Nothing from the knowledge base (`~/code/clauderaptor/kb/`), the task store, `tasks.json` or `tasks/` (titles, descriptions, epic names, file text) goes into a public repo: not its files, tests, commits, PR bodies or issues. Tests use made-up data. Request numbers in commit subjects, such as `(request 28c)`, are fine.'
+  '- Nothing from the knowledge base (`~/code/clauderaptor/kb/`), the task store, `tasks.json` or `tasks/` (titles, descriptions, epic names, file text) goes into a public repo: not its files, tests, commits, PR bodies or issues. Tests use made-up data. Request numbers and task ids in branch names, PR titles and commit subjects, such as `(request 28c)` and `(task 431)`, are fine.'
 for f in kb tasks; do
   assert_not_contains "A10 (69): $f.md no longer has it" "$(flat < "$ROOT/claude/rules/$f.md")" "public repo"
 done

@@ -8,6 +8,7 @@
 #   - the test review: at the same time as the code review; either one's "needs changes" fails the job
 #   - the test review's own switches: --tests none|on (kept on a re-queue), PR_QUEUE_TEST_REVIEW=0
 #   - add --brief: stored with the job, given to both reviews (not the judge), kept on a re-queue
+#   - a re-queue that can't store its body, brief or job leaves the queued job as it was
 #   - jobs of the old single queue move to their repos' queues
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/lib.sh"
@@ -216,6 +217,58 @@ out="$(Q add "$TMP/wt-brief2" fix "Later")"
 assert_contains "brief: kept from the latest queued job" "$out" "keeping the brief from the earlier job"
 assert "brief: the latest one"               grep -q "Brief: y" "$(find "$RQ/queue" -name '*fix-brief.brief')"
 rm -f "$RQ"/queue/*fix-brief.*
+
+# --- a re-queue that can't store its files (e.g. a full disk): the queued job stays as it was, and nothing else is left ---
+reset_pr; mkwt keepjob
+echo "old body" > "$TMP/keep-old.md"; echo "new body" > "$TMP/keep-new.md"
+echo "old brief" > "$TMP/keep-brief-old.md"; echo "new brief" > "$TMP/keep-brief-new.md"
+Q add --brief "$TMP/keep-brief-old.md" "$TMP/wt-keepjob" fix "Old" "$TMP/keep-old.md" >/dev/null
+snapshot() { (cd "$RQ/queue" && grep -r "" . | sort); }
+before="$(snapshot)"; events_before="$(cat "$EVENTS")"
+assert "keep job: the first add stored a job, a body and a brief" test "$(find "$RQ/queue" -name '*-fix-keepjob.*' | wc -l)" = 3
+# full/cp and full/mv: write half the target and fail for a target that ends in $FULL_FOR. full/mktemp: temp files in $TQ/kept.
+mkdir -p "$TQ/full" "$TQ/kept"
+for cmd in cp mv; do
+  # shellcheck disable=SC2016  # expands in the stub
+  printf '#!/usr/bin/env bash\ncase "${!#}" in *"$FULL_FOR") echo half > "${!#}"; exit 1 ;; esac\nexec %q "$@"\n' "$(command -v "$cmd")" > "$TQ/full/$cmd"
+done
+# With mv, a half-written target would be a .job: a failed rename leaves none.
+sed -i 's/echo half > "[^"]*"; //' "$TQ/full/mv"
+# shellcheck disable=SC2016  # expands in the stub
+printf '#!/usr/bin/env bash\nexec %q -p "$TQ/kept" "$@"\n' "$(command -v mktemp)" > "$TQ/full/mktemp"
+# full/date: with $FULL_TIME, the time in the new job's name.
+# shellcheck disable=SC2016  # expands in the stub
+printf '#!/usr/bin/env bash\nif [ -n "${FULL_TIME:-}" ] && [ "$1" = +%%s%%N ]; then echo "$FULL_TIME"; else exec %q "$@"; fi\n' "$(command -v date)" > "$TQ/full/date"
+chmod +x "$TQ"/full/*
+# requeue_full <suffix that can't be written> <name in the message> [<add option>...]
+requeue_full() {
+  local suffix="$1" what="$2" rc; shift 2
+  out="$(FULL_FOR="$suffix" PATH="$TQ/full:$PATH" Q add "$@" "$TMP/wt-keepjob" fix "New" "$TMP/keep-new.md")"; rc=$?
+  assert "keep job ($suffix $*): says so"    grep -qxF "pr-queue: can't store the $what" <<<"$out"
+  assert "keep job ($suffix $*): exits with an error" test "$rc" = 1
+  assert "keep job ($suffix $*): the queue is as it was" test "$(snapshot)" = "$before"
+  assert "keep job ($suffix $*): no event"   test "$(cat "$EVENTS")" = "$events_before"
+  assert "keep job ($suffix $*): no temp file left" test -z "$(ls -A "$TQ/kept")"
+}
+requeue_full .body body
+requeue_full .brief brief --brief "$TMP/keep-brief-new.md"
+requeue_full .brief brief
+requeue_full .job job
+# The job file itself can't be written: a folder has its name.
+mkdir "$RQ/queue/99-fix-keepjob.new"; export FULL_TIME=99
+requeue_full .none job
+unset FULL_TIME; rmdir "$RQ/queue/99-fix-keepjob.new"
+out="$(PATH="$TQ/full:$PATH" FULL_FOR=.none Q add --brief "$TMP/keep-brief-new.md" "$TMP/wt-keepjob" fix "New" "$TMP/keep-new.md")"
+assert_contains "keep job: a re-queue that works says so" "$out" "queued fix/keepjob (1 in the queue"
+assert "keep job: then only the new job's files are left" test "$(find "$RQ/queue" -type f | wc -l)" = 3
+assert "keep job: the new job"               grep -qx "description=New" "$(find "$RQ/queue" -name '*-fix-keepjob.job')"
+assert "keep job: the new body"              grep -qx "new body" "$(find "$RQ/queue" -name '*-fix-keepjob.body')"
+assert "keep job: the new brief"             grep -qx "new brief" "$(find "$RQ/queue" -name '*-fix-keepjob.brief')"
+out="$(PATH="$TQ/full:$PATH" FULL_FOR=.none Q add "$TMP/wt-keepjob" fix "Again")"
+assert "keep job: a kept brief is stored"    grep -qx "new brief" "$(find "$RQ/queue" -name '*-fix-keepjob.brief')"
+assert "keep job: and its temp copy removed" test -z "$(ls -A "$TQ/kept")"
+rm -f "$RQ"/queue/*
+
 reset_pr; rm -f "$TQ/brief.log"; mkwt nobrief
 Q add "$TMP/wt-nobrief" fix "No brief" >/dev/null; out="$(Q run)"
 assert "brief: none without --brief"         test ! -s "$TQ/brief.log"

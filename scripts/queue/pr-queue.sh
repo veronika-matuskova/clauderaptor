@@ -9,6 +9,13 @@
 #   pr-queue.sh wait <checkout> <branch>                             wait for the result of the branch's latest job
 #   pr-queue.sh lock <command...>                                    run a command holding the e2e lock
 #
+# A job with a brief (--brief <file>, or the one kept from the branch's earlier job) needs a "Not proven:" line in the
+# body `run` would use: the body file, else the body of the branch's open PR (read with gh in the worktree). `add`
+# refuses it, and leaves an already queued job of the branch as it is, when the body file or the PR's body has no
+# such line, there is no body file and no open PR, or the PR's body can't be read. The line may be in any case and
+# start with spaces, a list mark (-, *, +) or heading marks (#), and be bold ("**Not proven:** none"); what follows
+# the colon isn't checked, nor are the single criteria. Without a brief, or with --brief none, the body isn't read.
+#
 # `drop` appends "<time> DROPPED <branch>: <reason>" to the results.log of the checkout's repo and prints the line; it
 # changes nothing else. The reason's line breaks become spaces. It refuses a folder that isn't a git checkout, a repo
 # with no queue, an empty reason, a branch with a queued or running job, and a branch whose last result isn't FAILED.
@@ -190,6 +197,23 @@ jobs_for() {
   done
 }
 
+# need_not_proven <worktree> <branch> <body file or "">: for a job with a brief. Dies unless the body `run` would
+# use (the body file, else the branch's open PR's) has a "Not proven:" line (see the header).
+need_not_proven() {
+  local pr text fine='("Not proven: none" is fine)' why="which a job with a brief needs"
+  local re='^[[:space:]]*(([-*+]|#+)[[:space:]]+)?(\*\*)?not proven(\*\*)?:'
+  if [ -n "$3" ]; then
+    grep -qiE "$re" "$3" || die "the body file $3 has no \"Not proven:\" line, $why: add one $fine"
+    return
+  fi
+  pr="$(cd "$1" && gh pr view "$2" --json number,state -q 'select(.state=="OPEN") | .number' 2>/dev/null)"
+  [ -n "$pr" ] || die "$2 has no body file and gh shows no open PR, so there is no \"Not proven:\" line, $why: pass a body file with one $fine"
+  text="$(cd "$1" && gh pr view "$pr" --json body -q .body 2>/dev/null)" ||
+    die "can't read the body of the open PR #$pr to find its \"Not proven:\" line, $why: pass a body file with one $fine"
+  grep -qiE "$re" <<<"$text" ||
+    die "the body of the open PR #$pr has no \"Not proven:\" line, $why: add one to the PR or pass a body file with one $fine"
+}
+
 add() {
   local review="" tests="" brief=""
   while :; do
@@ -246,6 +270,7 @@ add() {
   if [ -n "$latest" ] && [ "$(dirname "$latest")" != "$RQ/done" ] && [ -f "${latest%.job}.brief" ]; then
     old_brief="${latest%.job}.brief"
   fi
+  if [ "$brief" != none ] && [ -n "$brief$old_brief" ]; then need_not_proven "$wt" "$branch" "$body"; fi
   if [ "$brief" = none ]; then
     brief=""; old_brief=""; echo "pr-queue: no brief for this job"
   fi

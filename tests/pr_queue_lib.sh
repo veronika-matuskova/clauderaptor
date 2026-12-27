@@ -16,6 +16,7 @@ Q() { PATH="$TQ/bin:$PATH" bash "$ROOT/scripts/queue/pr-queue.sh" "$@" </dev/nul
 cat > "$TQ/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >> "$TQ/gh.log"
+echo "$PWD: $*" >> "$TQ/gh.cwd"
 origin="$(dirname "$TQ")/origin.git"
 case "$1 $2" in
   "pr view")

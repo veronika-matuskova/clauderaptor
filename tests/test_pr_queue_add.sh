@@ -8,6 +8,7 @@
 #   - the test review: at the same time as the code review; either one's "needs changes" fails the job
 #   - the test review's own switches: --tests none|on (kept on a re-queue), PR_QUEUE_TEST_REVIEW=0
 #   - add --brief: stored with the job, given to both reviews (not the judge), kept on a re-queue
+#   - a job with a brief needs a "Not proven:" line in the body file, else in the open PR's body
 #   - jobs of the old single queue move to their repos' queues
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/lib.sh"
@@ -187,7 +188,8 @@ assert_contains "re-queue: new flags, merged" "$out" "MERGED fix/flags"
 # --- add --brief: stored with the job, given to both reviews (not the judge), kept on a re-queue ---
 reset_pr; rm -f "$TQ/brief.log"; echo "needs changes" > "$TQ/verdict"; mkwt brief
 printf '# Brief: x\nA1: the brief text\n' > "$TMP/brief.md"
-out="$(Q add --brief "$TMP/brief.md" "$TMP/wt-brief" fix "Brief")"
+printf 'Summary\n\nNot proven: none\n' > "$TMP/proof.md"   # the body a job with a brief needs
+out="$(Q add --brief "$TMP/brief.md" "$TMP/wt-brief" fix "Brief" "$TMP/proof.md")"
 assert_contains "brief: queued"              "$out" "queued fix/brief"
 assert "brief: stored with the job"          grep -q "the brief text" "$(find "$RQ/queue" -name '*fix-brief.brief')"
 rm "$TMP/brief.md"; out="$(Q run)"
@@ -196,7 +198,7 @@ assert_contains "brief: the test review gets it" "$(cat "$TQ/brief.log")" "tests
 assert_contains "brief: the judge gets it too"   "$(cat "$TQ/brief.log")" "judge # Brief: x"
 assert "brief: kept with the failed job"     test -n "$(find "$RQ/failed" -name '*fix-brief.brief')"
 rm -f "$TQ/verdict" "$TQ/brief.log"
-out="$(Q add "$TMP/wt-brief" fix "Brief")"; assert_contains "brief: a re-queue keeps it" "$out" "keeping the brief from the earlier job"
+out="$(Q add "$TMP/wt-brief" fix "Brief" "$TMP/proof.md")"; assert_contains "brief: a re-queue keeps it" "$out" "keeping the brief from the earlier job"
 assert "brief: the kept copy is stored"      grep -q "the brief text" "$(find "$RQ/queue" -name '*fix-brief.brief')"
 out="$(Q run)"
 assert_contains "brief: the re-queue's reviews get it" "$(cat "$TQ/brief.log")" "code # Brief: x"
@@ -207,12 +209,12 @@ out="$(Q add "$TMP/wt-brief2" fix "Later")"
 assert_contains "brief: the later branch is queued" "$out" "queued fix/brief"
 assert_not_contains "brief: not from a job that merged" "$out" "keeping the brief"
 assert "brief: so the new job has none"      test -z "$(find "$RQ/queue" -name '*fix-brief.brief')"
-printf '# Brief: y\n' > "$TMP/brief2.md"; Q add --brief "$TMP/brief2.md" "$TMP/wt-brief2" fix "Later" >/dev/null
+printf '# Brief: y\n' > "$TMP/brief2.md"; Q add --brief "$TMP/brief2.md" "$TMP/wt-brief2" fix "Later" "$TMP/proof.md" >/dev/null
 out="$(Q add --brief none "$TMP/wt-brief2" fix "Later")"
 assert_contains "brief: --brief none drops it" "$out" "no brief for this job"
 assert "brief: none stored"                  test -z "$(find "$RQ/queue" -name '*fix-brief.brief')"
-Q add --brief "$TMP/brief2.md" "$TMP/wt-brief2" fix "Later" >/dev/null
-out="$(Q add "$TMP/wt-brief2" fix "Later")"
+Q add --brief "$TMP/brief2.md" "$TMP/wt-brief2" fix "Later" "$TMP/proof.md" >/dev/null
+out="$(Q add "$TMP/wt-brief2" fix "Later" "$TMP/proof.md")"
 assert_contains "brief: kept from the latest queued job" "$out" "keeping the brief from the earlier job"
 assert "brief: the latest one"               grep -q "Brief: y" "$(find "$RQ/queue" -name '*fix-brief.brief')"
 rm -f "$RQ"/queue/*fix-brief.*
@@ -242,6 +244,103 @@ out="$(PR_QUEUE_TEST_REVIEW=yes Q run)";    assert_contains "run: bad PR_QUEUE_T
 for poll in 0 0.0 x 1.2.3; do
   out="$(PR_QUEUE_POLL=$poll Q run)";       assert_contains "run: PR_QUEUE_POLL=$poll refused" "$out" "PR_QUEUE_POLL must be a number of seconds above 0"
 done
+
+# --- a job with a brief needs a "Not proven:" line in the body file, else in the open PR's body ---
+reset_pr; rm -f "$RQ"/queue/*; mkwt np; mkdir -p "$TMP/np-tmp"
+printf '# Brief: np\n' > "$TMP/np-brief.md"
+B="$TMP/np-body.md"
+why="which a job with a brief needs"; fine='("Not proven: none" is fine)'
+no_file="pr-queue: the body file $B has no \"Not proven:\" line, $why: add one $fine"
+no_pr="pr-queue: fix/np has no body file and gh shows no open PR, so there is no \"Not proven:\" line, $why: pass a body file with one $fine"
+no_line="pr-queue: the body of the open PR #7 has no \"Not proven:\" line, $why: add one to the PR or pass a body file with one $fine"
+unread="pr-queue: can't read the body of the open PR #7 to find its \"Not proven:\" line, $why: pass a body file with one $fine"
+# np_add [<body file>]: queues fix/np with the brief, from a folder that is no checkout; sets out and rc.
+np_add() { out="$(cd "$TMP/plain" && TMPDIR="$TMP/np-tmp" Q add --brief "$TMP/np-brief.md" "$TMP/wt-np" fix "Np" "$@")"; rc=$?; }
+np_jobs() { find "$RQ/queue" -name '*fix-np.*' | sort; }
+events_count() { wc -l < "$EVENTS"; }
+
+before="$(events_count)"; : > "$TQ/gh.cwd"
+np_add
+assert "not proven: no body file and no PR: exit 1" test "$rc" = 1
+assert "not proven: no body file and no PR: the message" test "$out" = "$no_pr"
+assert "not proven: refused, nothing queued"  test -z "$(np_jobs)"
+assert "not proven: refused, no event"        test "$(events_count)" = "$before"
+assert "not proven: refused, no temp file"    test -z "$(ls -A "$TMP/np-tmp")"
+assert_contains "not proven: gh looks the PR up from the worktree" "$(cat "$TQ/gh.cwd")" "$TMP/wt-np: pr view fix/np --json number,state"
+for state in CLOSED MERGED; do
+  echo "$state" > "$TQ/pr_state"; echo "Not proven: none" > "$TQ/pr_body"; np_add
+  assert "not proven: a $state PR is no open PR" test "$out" = "$no_pr"
+done
+echo OPEN > "$TQ/pr_state"; rm -f "$TQ/pr_body"; np_add
+assert "not proven: the PR body can't be read: exit 1" test "$rc" = 1
+assert "not proven: the PR body can't be read: the message" test "$out" = "$unread"
+printf 'template\r\n' > "$TQ/pr_body"; np_add
+assert "not proven: the open PR's body lacks it" test "$out" = "$no_line"
+assert "not proven: the PR refusals queue nothing" test -z "$(np_jobs)"
+: > "$TQ/gh.cwd"; printf 'Summary\r\n\r\n**Not proven:** none\r\n' > "$TQ/pr_body"; np_add
+assert_contains "not proven: the open PR's body has it (CRLF)" "$out" "queued fix/np"
+assert_contains "not proven: gh reads the body from the worktree" "$(cat "$TQ/gh.cwd")" "$TMP/wt-np: pr view 7 --json body"
+rm -f "$RQ"/queue/*
+
+# The body file wins over the open PR's body, and gh isn't asked.
+: > "$TQ/gh.log"; echo "Summary" > "$B"; np_add "$B"
+assert "not proven: a body file without it, though the PR has it: exit 1" test "$rc" = 1
+assert "not proven: the body file's message"  test "$out" = "$no_file"
+: > "$B"; np_add "$B"
+assert "not proven: an empty body file"       test "$out" = "$no_file"
+echo "template" > "$TQ/pr_body"; echo "Not proven: none" > "$B"; np_add "$B"
+assert_contains "not proven: a body file with it, though the PR lacks it" "$out" "queued fix/np"
+assert "not proven: a body file: gh isn't called" test ! -s "$TQ/gh.log"
+rm -f "$RQ"/queue/*
+out="$(cd "$TMP" && Q add --brief "$TMP/np-brief.md" "$TMP/wt-np" fix "Np" np-body.md)"
+assert_contains "not proven: a body file relative to the caller's folder" "$out" "queued fix/np"
+rm -f "$RQ"/queue/*
+
+rm -f "$TQ/pr_state" "$TQ/pr_body"
+for line in 'Not proven: none' 'not proven: none' 'NOT PROVEN: A3' '  Not proven: none' $'\tNot proven: none' \
+  '- Not proven: A3' '* Not proven: A3' '+ Not proven: A3' '  - Not proven: A3' '# Not proven: none' '## Not proven:' \
+  '**Not proven:** none' '**Not proven**: none' '- **Not proven:** none' '## **Not proven:**' 'Not proven:' \
+  $'Not proven: none\r' $'## Not proven:\r'; do
+  printf 'Summary\n\n%s\n\nMore\n' "$line" > "$B"; np_add "$B"
+  assert_contains "not proven: accepted: $(printf '%q' "$line")" "$out" "queued fix/np"
+  rm -f "$RQ"/queue/*
+done
+for line in 'This is not proven: none' 'See the Not proven: line' 'A3 (not proven: no test)' 'Not proven' 'Not proven none' \
+  '**Not proven** none' 'Not proven - none' 'Not-proven: none' '-Not proven: none' 'Proven: all'; do
+  printf 'Summary\n\n%s\n' "$line" > "$B"; np_add "$B"
+  assert "not proven: refused: $line" test "$out" = "$no_file"
+  rm -f "$RQ"/queue/*
+done
+
+# A refused re-queue leaves the queued job as it is.
+echo "Not proven: A2" > "$B"; np_add "$B"
+jobs="$(np_jobs)"; before="$(events_count)"
+assert "not proven: a job, a body and a brief are queued" test "$(wc -l <<<"$jobs")" = 3
+echo "no line" > "$B"; np_add "$B"
+assert "not proven: a re-queue with a new brief is checked" test "$out" = "$no_file"
+out="$(TMPDIR="$TMP/np-tmp" Q add "$TMP/wt-np" fix "Np" "$B")"
+assert "not proven: a re-queue with the kept brief is checked" test "$out" = "$no_file"
+out="$(TMPDIR="$TMP/np-tmp" Q add "$TMP/wt-np" fix "Np")"
+assert "not proven: a kept brief, no body file, no PR" test "$out" = "$no_pr"
+assert "not proven: refused re-queues keep the old job's files" test "$(np_jobs)" = "$jobs"
+assert_contains "not proven: and its body" "$(cat "$RQ"/queue/*fix-np.body)" "Not proven: A2"
+assert "not proven: refused re-queues emit no event" test "$(events_count)" = "$before"
+assert "not proven: refused re-queues leave no temp file" test -z "$(ls -A "$TMP/np-tmp")"
+echo OPEN > "$TQ/pr_state"; echo "Not proven: none" > "$TQ/pr_body"
+out="$(Q add "$TMP/wt-np" fix "Np")"
+assert_contains "not proven: a kept brief, the open PR has the line" "$out" "keeping the brief from the earlier job"
+assert_contains "not proven: a kept brief: queued" "$out" "queued fix/np"
+
+# Without a brief nothing is checked, and gh isn't called.
+echo "no line" > "$B"; : > "$TQ/gh.log"; rm -f "$TQ/pr_state"
+out="$(Q add --brief none "$TMP/wt-np" fix "Np" "$B")"
+assert_contains "not proven: --brief none drops the check with the brief" "$out" "queued fix/np"
+out="$(Q add --brief none "$TMP/wt-np" fix "Np")"
+assert_contains "not proven: --brief none, no body" "$out" "queued fix/np"
+out="$(Q add "$TMP/wt-np" fix "Np")"
+assert_contains "not proven: no brief, no body" "$out" "queued fix/np"
+assert "not proven: without a brief gh isn't called" test ! -s "$TQ/gh.log"
+rm -f "$RQ"/queue/*
 
 # --- jobs of the old single queue move to their repos' queues ---
 reset_pr; mkwt old; old_branch_job() { printf 'worktree=%s\nbranch=%s\ntype=fix\ndescription=x\nreview=\ntests=\n' "$1" "$2"; }
@@ -322,6 +421,7 @@ assert_contains "A8: sonnet without it" "$rule_model" "If it doesn't, set \`sonn
 assert_contains "A8: no brief goes by the queue flags" "$rule_model" "A small fix with no brief goes by the flags it will be queued with"
 rule_model_flat="$(printf '%s' "$rule_model" | tr '\n' ' ' | sed 's/  */ /g')"
 assert_contains "A9: the rule: review.conf keeps the other models" "$rule_model_flat" "Planners, sniffs and the queue's reviews keep the models in \`scripts/queue/review.conf\`"
+assert_contains "request 12: the rule: add refuses a body without the line" "$(tr '\n' ' ' <<<"$rule" | tr -s ' ')" "\`add\` refuses it when the PR body has no \"Not proven:\" line"
 assert_contains "A10: README: an agent ends after add" "$readme_pa" "and ends, without waiting for the queue"
 assert_contains "A10: README: a new agent for each fix round" "$readme_pa" "each fix round (a failed job) goes to a new agent for the branch, on Sonnet, or on Opus for \`--review high\`"
 assert_not_contains "A10: README: no more back to its agent" "$readme_pa" "fails the job back to its agent"

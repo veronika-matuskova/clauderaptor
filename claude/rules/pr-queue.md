@@ -33,7 +33,7 @@
   - Give the agent the approved brief. Its report and PR body list each criterion with its proof (the test, or
     the command and its output), and a "Not proven:" line with the criteria it couldn't prove (or "none").
   - Queue the branch with `pr-queue.sh add --brief <brief file>`: both reviews check the change against the
-    criteria.
+    criteria, and `add` refuses it when the PR body has no "Not proven:" line.
   - A small fix with nothing to decide may go without a brief.
   - Exception: a task that the user started by typing `/orchestrate <task>`. For that task only, the session that runs
     it approves the briefs, answers their open questions and handles their sniff flags itself, within the limits of

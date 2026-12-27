@@ -24,7 +24,8 @@ case "$1 $2" in
   "pr view")
     [ -f "$TQ/pr_state" ] || exit 1
     case "$5" in
-      number,state) [ "$(cat "$TQ/pr_state")" = OPEN ] && echo 7 ;;
+      # Only the query that selects open PRs gets nothing for a CLOSED or MERGED one, as with the real gh.
+      number,state) if [ "$7" != 'select(.state=="OPEN") | .number' ] || [ "$(cat "$TQ/pr_state")" = OPEN ]; then echo 7; fi ;;
       number) echo 7 ;;
       body) [ -f "$TQ/body_fail" ] && { echo "gh: body lookup failed" >&2; exit 1; }; cat "$TQ/pr_body" ;;
       state) cat "$TQ/pr_state" ;;

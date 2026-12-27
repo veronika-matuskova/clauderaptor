@@ -26,6 +26,20 @@
 # READY and abandoned jobs all count). PR_QUEUE_BRANCH_CHECK=0 turns off this refusal and nothing else. It is for the
 # tests only.
 #
+# `status` shows for each repo, under its heading, one line on who runs its queue, then the running and queued
+# branches and the last results. The line is one of:
+#   - "Runner: pid <pid>, since <YYYY-MM-DD HH:MM:SS>, session "<name>" (<id>)", with the local time the process
+#     started, and the Claude session that started it: its CLAUDE_CODE_SESSION_ID, and the name from the last
+#     modified ${CLAUDE_CONFIG_DIR:-~/.claude}/sessions/*.json with that sessionId that has one;
+#   - "Runner: pid <pid>, since <time>, session <id>": no usable name;
+#   - "Runner: pid <pid>, since <time>, not started by a Claude session": no id in its environment, or an empty one;
+#   - "Runner: pid <pid>, since <time>, session unknown": its environment can't be read, or reads as empty;
+#   - "Runner: none": nobody runs the queue.
+# The runner is the bash process that has the repo's run.lock open and whose parent hasn't; of several, the one that
+# started first. So after a kill of a runner's pid alone, the line shows the job that lives on. Control characters
+# and line breaks are taken out of the name and the id, and nothing else of the environment is shown. The line is
+# looked up in /proc each time: nothing is stored, and the lock is never taken.
+#
 # `drop` appends "<time> DROPPED <branch>: <reason>" to the results.log of the checkout's repo and prints the line; it
 # changes nothing else. The reason's line breaks become spaces. It refuses a folder that isn't a git checkout, a repo
 # with no queue, an empty reason, a branch with a queued or running job, and a branch whose last result isn't FAILED.
@@ -876,6 +890,80 @@ runner_alive() {
   return 1
 }
 
+# printable <text>: the text without control characters (C0, DEL, C1) and the line breaks U+2028 and U+2029, so
+# that it can't fake a line or send escape codes. It works on bytes, so it is the same in every locale.
+printable() {
+  local LC_ALL=C s="$1" was
+  # Until nothing changes: taking one out can join the bytes around it into another.
+  while was="$s"; s="${s//[[:cntrl:]]/}"; s="${s//$'\xc2'[$'\x80'-$'\x9f']/}"; s="${s//$'\xe2\x80'[$'\xa8'$'\xa9']/}"
+    [ "$s" != "$was" ]; do :; done
+  printf '%s' "$s"
+}
+
+# session_name <session id>: the name of that Claude session, from its sessions/*.json file (the last modified one
+# that has a usable name), cleaned like printable; nothing when there is none.
+session_name() {
+  python3 -I -X utf8 -c '
+import glob, json, os, sys, unicodedata
+folder, sid = sys.argv[1:]
+breaks = (chr(0x2028), chr(0x2029))
+found = []
+for path in glob.glob(os.path.join(glob.escape(folder), "*.json")):
+    try:
+        if not os.path.isfile(path):  # opening a pipe would hang
+            continue
+        with open(path, encoding="utf-8") as f:
+            session = json.load(f)
+        if session["sessionId"] != sid or not isinstance(session["name"], str):
+            continue
+        name = "".join(c for c in session["name"] if unicodedata.category(c) != "Cc" and c not in breaks)
+        if name:
+            found.append((os.stat(path).st_mtime_ns, name.encode()))
+    except Exception:  # unreadable or malformed: as if it were not there
+        pass
+if found:
+    sys.stdout.buffer.write(max(found)[1])
+' "${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}/sessions" "$1" 2>/dev/null
+}
+
+# runner_line: status's "Runner:" line of the current repo (see the header). Like runner_alive, it looks in /proc
+# and never takes the lock. A process that ends while it looks is passed over.
+runner_line() {
+  local fd pid comm stat best="" start=0 since sid="" name var
+  local -a f env=()
+  local -A held=()   # the pids that have the lock file open
+  if [ -e "$RQ/run.lock" ]; then
+    for fd in /proc/[0-9]*/fd/*; do
+      if [ "$fd" -ef "$RQ/run.lock" ]; then pid="${fd#/proc/}"; held[${pid%%/*}]=1; fi
+    done
+  fi
+  # The runner: a bash among them whose parent hasn't the file open (not a child that inherited it). Of several,
+  # the one that started first.
+  for pid in "${!held[@]}"; do
+    { read -r comm < "/proc/$pid/comm" && stat="$(< "/proc/$pid/stat")"; } 2>/dev/null || continue
+    [ "$comm" = bash ] || continue
+    [ -n "$stat" ] || continue   # reaped between the open and the read: the file reads as empty, without an error
+    read -r -a f <<< "${stat##*) }"   # after "pid (comm) ": f[1] is the parent, f[19] the start in clock ticks
+    [ -z "${held[${f[1]}]:-}" ] || continue
+    if [ -z "$best" ] || [ "${f[19]}" -lt "$start" ]; then best="$pid"; start="${f[19]}"; fi
+  done
+  [ -n "$best" ] || { echo "  Runner: none"; return; }
+  # /proc counts in ticks of 1/100 s since the boot.
+  since="$(date -d "@$(($(sed -n 's/^btime //p' /proc/stat) + start / 100))" '+%F %T')"
+  since="  Runner: pid $best, since $since"
+  mapfile -d '' -t env < <(cat "/proc/$best/environ" 2>/dev/null)
+  # An empty read is no answer either: an ending process gives one.
+  if ! wait $! || [ "${#env[@]}" -eq 0 ]; then echo "$since, session unknown"; return; fi
+  for var in "${env[@]}"; do
+    if [[ "$var" == CLAUDE_CODE_SESSION_ID=* ]]; then sid="${var#*=}"; break; fi
+  done
+  if [ -z "$(printable "$sid")" ]; then echo "$since, not started by a Claude session"; return; fi
+  name="$(session_name "$sid")" || name=""
+  sid="$(printable "$sid")"
+  if [ -n "$name" ]; then printf '%s, session "%s" (%s)\n' "$since" "$name" "$sid"
+  else printf '%s, session %s\n' "$since" "$sid"; fi
+}
+
 # queue_tree: the git tree id of this script's folder at HEAD, or nothing when git can't read it.
 queue_tree() { git -C "$HERE" rev-parse --verify -q HEAD:./ 2>/dev/null; }
 
@@ -1036,6 +1124,7 @@ status() {
     [ -d "$d" ] || continue
     set_repo "${d%/}"; any=1
     echo "$REPO ($(cat "$RQ/checkout" 2>/dev/null)):"
+    runner_line
     echo "  Running:"; for job in "$RUNNING"/*.job; do [ -f "$job" ] && echo "    $(field branch "$job")"; done
     echo "  Queued:"; find "$QUEUE" -name '*.job' | sort | while read -r job; do echo "    $(field branch "$job")"; done
     echo "  Last results:"; tail -n "${1:-10}" "$RESULTS" 2>/dev/null | sed 's/^/    /'

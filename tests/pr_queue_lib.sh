@@ -13,6 +13,7 @@ Q() { PATH="$TQ/bin:$PATH" bash "$ROOT/scripts/queue/pr-queue.sh" "$@" </dev/nul
 # gh: one PR, number 7. Its state, branch and body live in files under $TQ; its head is the branch on origin.
 # $TQ/checks_seq: check results to report, one per call (the last repeats): pass, fail, pending, cancel, none.
 # $TQ/head_lag: report a stale head this many times. $TQ/on_checks: a script run once, at the first checks call.
+# With $TQ/create_fail, `pr create` fails; with $TQ/edit_fail, `pr edit` fails and leaves the body.
 cat > "$TQ/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >> "$TQ/gh.log"
@@ -32,6 +33,7 @@ case "$1 $2" in
         git --git-dir="$origin" rev-parse "refs/heads/$(cat "$TQ/pr_branch")" ;;
     esac ;;
   "pr create")
+    [ -f "$TQ/create_fail" ] && exit 1
     shift 2; title=""; body=""; head=""
     while [ $# -gt 0 ]; do
       case "$1" in --title) title="$2" ;; --body-file) body="$2" ;; --head) head="$2" ;; esac; shift
@@ -39,7 +41,7 @@ case "$1 $2" in
     [ -f "$body" ] || { echo "open $body: no such file or directory" >&2; exit 1; }
     echo "gh-create $title" >> "$TQ/created.log"
     cp "$body" "$TQ/pr_body"; echo OPEN > "$TQ/pr_state"; echo "$head" > "$TQ/pr_branch" ;;
-  "pr edit") cp "$5" "$TQ/pr_body" ;;
+  "pr edit") [ -f "$TQ/edit_fail" ] && exit 1; cp "$5" "$TQ/pr_body" ;;
   "pr checks")
     [ -f "$TQ/on_checks" ] && { bash "$TQ/on_checks"; rm -f "$TQ/on_checks"; }
     s=pass
@@ -183,7 +185,7 @@ reset_pr() {
     "$TQ/verdict" "$TQ/tests_verdict" "$TQ/judge_verdict" "$TQ/judge_hang" "$TQ/claude_fail" "$TQ/sync" "$TQ"/started-* "$TQ/sync.log" \
     "$TQ/e2e_nopass" "$TQ/push_reject" "$TQ/awake.pids" "$TQ/awake.args" "$TQ/awake.ended" "$TQ/awake_fail" \
     "$TQ/awake.seq" "$TQ/awake.fds" "$TQ/awake_slow" "$TQ/bench_seq" "$TQ/bench_fail" "$PR_QUEUE_DIR/speed-baseline" \
-    "$TQ/code_sniff" "$TQ/tests_sniff" "$TQ/judge_sniff"
+    "$TQ/code_sniff" "$TQ/tests_sniff" "$TQ/judge_sniff" "$TQ/create_fail" "$TQ/edit_fail"
   : > "$TQ/gh.log"; : > "$TQ/created.log"; : > "$TQ/npm.log"; : > "$TQ/claude.log"; : > "$TQ/bench.log"
 }
 # code_reviews / test_reviews: the review sessions claude.log shows since the last reset

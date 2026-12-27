@@ -5,7 +5,7 @@
 #   - the keep-awake helper (the powershell.exe stub): one per job, held while it runs, released when it ends
 #   - a job left in running/ by a dead runner goes to failed/
 #   - a job whose process ends without failjob (here: a SIGKILL during its e2e run) goes to failed/, abandoned
-#   - one runner at a time per repo, and the lock command
+#   - one runner at a time per repo, and the lock command (it waits for the e2e lock and returns the command's code)
 #   - each repo has its own queue
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/lib.sh"
@@ -205,6 +205,24 @@ hold "$RQ/run.lock"
 out="$(Q run)";                              assert_contains "second runner exits" "$out" "repo: a runner is already working on the queue"
 assert "second runner: the job stays queued" test -n "$(find "$RQ/queue" -name '*busy2.job')"
 release; rm -f "$RQ"/queue/*
+# `lock` waits while another process holds e2e.lock. $TQ/order gets "ran" from the command and "released" just
+# before the release: the order shows whether it waited. The release comes once the lock command has become a
+# flock (or its command has run), and 1 s more, in which a command that didn't wait shows up.
+rm -f "$TQ/order"; : > "$TQ/order"
+hold "$PR_QUEUE_DIR/e2e.lock"
+# shellcheck disable=SC2016  # expands in the locked command
+bash "$ROOT/scripts/queue/pr-queue.sh" lock sh -c 'echo ran >> "$TQ/order"; exit 7' </dev/null >/dev/null 2>&1 &
+lpid=$!
+for _ in $(seq 600); do
+  [ -s "$TQ/order" ] && break
+  [ "$(head -z -n 1 "/proc/$lpid/cmdline" 2>/dev/null | tr -d '\0')" = flock ] && break
+  sleep 0.05
+done
+for _ in $(seq 20); do [ -s "$TQ/order" ] && break; sleep 0.05; done
+echo released >> "$TQ/order"; release
+wait "$lpid"; rc=$?
+assert "lock: the command runs only once the e2e lock is free" test "$(paste -sd, "$TQ/order")" = released,ran
+assert "lock: returns the command's exit code" test "$rc" = 7
 
 # --- each repo has its own queue ---
 # R2: a second main checkout (a clone of the same origin, so the stubs work), with its own queue. Its jobs fail at

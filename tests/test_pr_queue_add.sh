@@ -2,6 +2,7 @@
 # Tests for pr-queue.sh (add, reviews, e2e failure, the old single queue, the rule and README checks). One part of the old tests/test_pr_queue.sh; the shared setup is in
 # tests/pr_queue_lib.sh. Covers these sections of pr-queue.sh behaviour:
 #   - add
+#   - add's refusals (usage, detached HEAD, a brief that can't be kept or stored) and "is being processed now"
 #   - happy path: behind main, needs e2e, gets a body
 #   - merge conflict: aborted, no PR
 #   - review: "needs changes" or no review -> no e2e, no PR; --review sets the level; a ready commit isn't reviewed twice
@@ -26,6 +27,55 @@ mkwt dirty; echo x >> "$TMP/wt-dirty/dirty.txt"
 out="$(Q add "$TMP/wt-dirty" fix x)";        assert_contains "add: dirty tree refused"    "$out" "uncommitted changes"
 git -C "$R" worktree add -q "$TMP/wt-empty" -b fix/empty origin/main 2>/dev/null
 out="$(Q add "$TMP/wt-empty" fix x)";        assert_contains "add: no commits refused"    "$out" "no commits ahead"
+
+# --- add's refusals: each exits with an error and queues no job; "is being processed now" is only a message ---
+queued() { find "$RQ/queue" -name '*.job' 2>/dev/null | wc -l; }
+mkwt refuse
+usage_line='  pr-queue.sh add [--review <level>] [--tests on|none] [--brief <file>|none] <worktree> <type> "<description>" [body-file]   queue a committed branch'
+for n in 0 2; do
+  args=("$TMP/wt-refuse" fix); out="$(Q add "${args[@]:0:$n}")"; rc=$?
+  assert "add: $n arguments: the usage" grep -qxF "$usage_line" <<<"$out"
+  assert "add: $n arguments: exits with an error" test "$rc" = 1
+  assert "add: $n arguments: nothing queued" test "$(queued)" = 0
+done
+git -C "$TMP/wt-refuse" checkout -q --detach
+out="$(Q add "$TMP/wt-refuse" fix x)"; rc=$?
+assert "add: a detached HEAD is refused" test "$out" = "pr-queue: $TMP/wt-refuse is not on a branch"
+assert "add: detached HEAD: exits with an error" test "$rc" = 1
+assert "add: detached HEAD: nothing queued"  test "$(queued)" = 0
+git -C "$TMP/wt-refuse" checkout -q fix/refuse
+# A queued job with a brief, which a re-queue without --brief has to copy.
+echo "the brief" > "$TMP/refuse-brief.md"
+Q add --brief "$TMP/refuse-brief.md" "$TMP/wt-refuse" fix "First" >/dev/null
+first="$(find "$RQ/queue" -name '*fix-refuse.job')"
+mkdir -p "$TQ/nomktemp" "$TQ/nocp" "$TQ/nostore"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$TQ/nomktemp/mktemp"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$TQ/nocp/cp"
+# nostore/cp: fails only for the copy into a job's .brief file.
+# shellcheck disable=SC2016  # expands in the stub
+printf '#!/usr/bin/env bash\ncase "${!#}" in *.brief) exit 1 ;; esac\nexec %q "$@"\n' "$(command -v cp)" > "$TQ/nostore/cp"
+chmod +x "$TQ/nomktemp/mktemp" "$TQ/nocp/cp" "$TQ/nostore/cp"
+for stub in nomktemp nocp; do
+  out="$(PATH="$TQ/$stub:$PATH" Q add "$TMP/wt-refuse" fix x)"; rc=$?
+  assert "add ($stub): the earlier brief can't be kept: says so" grep -qxF "pr-queue: can't keep the brief of the earlier job" <<<"$out"
+  assert "add ($stub): brief not kept: exits with an error" test "$rc" = 1
+  assert "add ($stub): brief not kept: only the earlier job queued" test "$(find "$RQ/queue" -name '*.job')" = "$first"
+done
+rm -f "$RQ"/queue/*
+out="$(PATH="$TQ/nostore:$PATH" Q add --brief "$TMP/refuse-brief.md" "$TMP/wt-refuse" fix x)"; rc=$?
+assert "add: a brief that can't be stored: says so" grep -qxF "pr-queue: can't store the brief" <<<"$out"
+assert "add: brief not stored: exits with an error" test "$rc" = 1
+assert "add: brief not stored: nothing queued" test "$(queued)" = 0
+processing="pr-queue: fix/refuse is being processed now; this commit is queued to follow (its worktree and branch are kept)"
+printf 'worktree=%s\nbranch=fix/refuse\n' "$TMP/wt-refuse" > "$RQ/running/1-fix-refuse.job"
+out="$(Q add "$TMP/wt-refuse" fix x)"; rc=$?
+assert "add: a running job: says it is being processed" grep -qxF "$processing" <<<"$out"
+assert "add: a running job: exits 0"         test "$rc" = 0
+assert "add: a running job: the new one is queued" test "$(queued)" = 1
+rm -f "$RQ"/running/* "$RQ"/queue/*
+out="$(Q add "$TMP/wt-refuse" fix x)"
+assert_not_contains "add: no running job: no such message" "$out" "is being processed now"
+rm -f "$RQ"/queue/*
 
 # --- happy path: behind main, needs e2e, gets a body ---
 reset_pr; mkwt happy; advance unrelated.txt main

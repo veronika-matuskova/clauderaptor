@@ -131,6 +131,52 @@ assert "A7: setup: an unrelated bash has it open" has_lock "${others[0]}"
 st; shown "A7: not an unrelated bash that opened it later" "session \"made-up runner\" ($SID)"
 touch "$TQ/others_go"; wait "${others[@]}"
 
+# A15: a process that has the lock file open ends while status looks at it. $TQ/hook.sh, which status's bash reads
+# at its start (BASH_ENV), runs before each of its commands, so it acts right before the read of that process's comm
+# or stat: it ends the process, or has its stat read as empty, as a process reaped between the open and the read does.
+cat > "$TQ/hook.sh" <<'EOF'
+victim_hook() {
+  [ "${pid:-}" = "$VICTIM" ] && [[ "$BASH_COMMAND" == "$AT"* ]] && [ ! -e "$TQ/hooked" ] || return 0
+  touch "$TQ/hooked"
+  if [ "$DO" = empty ]; then pid="..$TQ/reaped"; return 0; fi   # /proc/..<folder>/stat is <folder>/stat
+  kill -KILL "$VICTIM"
+  for _ in $(seq 500); do [ -e "/proc/$VICTIM" ] || return 0; sleep 0.01; done
+}
+set -T
+trap victim_hook DEBUG
+EOF
+mkdir -p "$TQ/reaped"; : > "$TQ/reaped/stat"
+# meanwhile <name> <start of the command to act before> <end|empty>: status with another bash on the lock file.
+meanwhile() {
+  local victim
+  rm -f "$TQ/hooked" "$TQ/victim_up" "$TQ/others_go"
+  # Started by a subshell that ends at once, so that it is reaped as soon as it is killed.
+  # shellcheck disable=SC2016  # expands in the other bash
+  victim="$(bash -c 'exec 5<"$1"; touch "$2"; for _ in $(seq 600); do [ -e "$3" ] && break; sleep 0.05; done' _ \
+    "$RQ/run.lock" "$TQ/victim_up" "$TQ/others_go" </dev/null >/dev/null 2>&1 & echo $!)"
+  for _ in $(seq 200); do [ -e "$TQ/victim_up" ] && break; sleep 0.05; done
+  assert "A15: $1: setup: another bash has the file open" has_lock "$victim"
+  st BASH_ENV="$TQ/hook.sh" VICTIM="$victim" AT="$2" DO="$3"
+  assert "A15: $1: setup: status came to it" test -e "$TQ/hooked"
+  shown "A15: $1" "session \"made-up runner\" ($SID)"
+  touch "$TQ/others_go"
+  for _ in $(seq 200); do [ -e "/proc/$victim" ] || break; sleep 0.05; done
+}
+meanwhile "it ends before its comm is read" "read -r comm " end
+meanwhile "it ends before its stat is read" "stat=" end
+meanwhile "its stat reads as empty" "stat=" empty
+
+# python runs isolated: a json.py in the folder status is run from is not its json
+mkdir -p "$TMP/planted"; printf 'open(%s, "w").close()\n' "'$TQ/planted_ran'" > "$TMP/planted/json.py"
+( cd "$TMP/planted" && env -u PYTHONSAFEPATH python3 -c 'import json' )
+assert "python -I: setup: python3 without it imports the planted file" test -e "$TQ/planted_ran"
+rm -rf "$TQ/planted_ran" "$TMP/planted/__pycache__"
+cd "$TMP/planted" || exit 1
+st -u PYTHONSAFEPATH
+cd "$ROOT" || exit 1
+assert "python -I: a planted json.py is not run" test ! -e "$TQ/planted_ran"
+shown "python -I: the line is as without it" "session \"made-up runner\" ($SID)"
+
 # A9: bad session files
 bad() { st; shown "A9: $1" "session $SID"; clear_sessions; }
 clear_sessions

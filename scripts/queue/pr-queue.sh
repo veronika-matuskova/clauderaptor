@@ -942,6 +942,7 @@ runner_line() {
   for pid in "${!held[@]}"; do
     { read -r comm < "/proc/$pid/comm" && stat="$(< "/proc/$pid/stat")"; } 2>/dev/null || continue
     [ "$comm" = bash ] || continue
+    [ -n "$stat" ] || continue   # reaped between the open and the read: the file reads as empty, without an error
     read -r -a f <<< "${stat##*) }"   # after "pid (comm) ": f[1] is the parent, f[19] the start in clock ticks
     [ -z "${held[${f[1]}]:-}" ] || continue
     if [ -z "$best" ] || [ "${f[19]}" -lt "$start" ]; then best="$pid"; start="${f[19]}"; fi

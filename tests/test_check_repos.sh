@@ -101,6 +101,7 @@ assert_contains "no upstream: says so"      "$noup" "branch topic has no upstrea
 assert_contains "no upstream: advice"       "$noup" "cd repos/noup && git push -u origin topic"
 assert_contains "no upstream: changes"      "$noup" "branch topic: 1 uncommitted change(s)"
 assert_contains "no upstream: other branch" "$noup" "other branch wip: not pushed (no upstream)"
+assert_not_contains "no upstream: no sync status" "$noup" "in sync with"
 assert_not_contains "stderr: no integer errors" "$err" "integer expected"
 assert_not_contains "stderr: no fatal"          "$err" "fatal"
 assert_contains "other branch ahead" "$(block sidework)" "other branch side: [ahead 1] vs origin/side"

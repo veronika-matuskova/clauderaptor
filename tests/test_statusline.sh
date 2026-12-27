@@ -11,13 +11,13 @@ SF="$XDG_STATE_HOME/clauderaptor-tasks/sync-status"
 strip() { sed 's/\x1b\[[0-9;]*m//g'; }   # drop colour codes
 
 git init -q -b main "$TMP/r"; git -C "$TMP/r" commit -q --allow-empty -m init
-now=$(date +%s)
+# resets_at is taken at each call, so "2h 1m" holds however long the file has run
 json() { cat <<EOF
 {"model":{"display_name":"Opus"},"thinking":{"enabled":true},"effort":{"level":"xhigh"},
  "workspace":{"current_dir":"$TMP/r"},
  "context_window":{"total_input_tokens":150500,"context_window_size":1000000,"used_percentage":15},
  "cost":{"total_duration_ms":3725000,"total_cost_usd":1.234},
- "rate_limits":{"five_hour":{"used_percentage":30,"resets_at":$((now + 7290))},"seven_day":{"used_percentage":90}}}
+ "rate_limits":{"five_hour":{"used_percentage":30,"resets_at":$(($(date +%s) + 7290))},"seven_day":{"used_percentage":90}}}
 EOF
 }
 
@@ -31,6 +31,10 @@ assert_contains "branch, clean"    "$out" "| main | ✓"
 assert_contains "5h limit + reset" "$out" "5h: 70% - 2h 1m"
 assert_contains "7d limit"         "$out" "7d: 10%"
 assert_contains "limit separator in bar" "$out" "│"
+# A reset days away: 3d 2h 1m, plus 30 s so that the run's own time doesn't reach the next minute down
+assert_contains "7d reset: days" \
+  "$(echo "{\"rate_limits\":{\"seven_day\":{\"used_percentage\":90,\"resets_at\":$(($(date +%s) + 266490))}}}" | python3 "$SL" | strip)" \
+  "7d: 10% - 3d 2h 1m"
 # ctx <context_window JSON>: the bar and the token counts of line 1, without colours; stderr in $TMP/err
 ctx() { echo "{\"context_window\":$1}" | python3 "$SL" 2>"$TMP/err" | strip | head -1 | cut -d'|' -f3- | sed 's/^ //; s/ | 0s | .*//'; }
 E10="░░░░░░░░░" EMPTY="░░░░░░░░░░░░░░░░░░░░"

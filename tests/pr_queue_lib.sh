@@ -7,14 +7,16 @@ export CLAUDE_CONFIG_DIR="$TMP/claude-config"; mkdir -p "$CLAUDE_CONFIG_DIR"
 echo "Stand-in user rule." > "$CLAUDE_CONFIG_DIR/CLAUDE.md"
 unset REVIEW_DIR REVIEW_TIMEOUT PR_QUEUE_REVIEW REVIEW_MODEL REVIEW_EFFORT REVIEW_CONFIG   # reviews go to $PR_QUEUE_DIR/reviews, not a real folder
 unset SNIFF_CONFIG SNIFF_IN_SESSION REVIEW_SNIFF REVIEW_BY REVIEW_BRIEF   # REVIEW_BY, REVIEW_BRIEF: a test review of this repo sets them
+export PR_QUEUE_BRANCH_CHECK=0   # the tests' branches have no task id; tests/test_pr_queue_task_id.sh unsets it
 mkdir -p "$TQ/bin" "$TQ/passed"
 Q() { PATH="$TQ/bin:$PATH" bash "$ROOT/scripts/queue/pr-queue.sh" "$@" </dev/null 2>&1; }
 
-# gh: one PR, number 7. Its state, branch and body live in files under $TQ; its head is the branch on origin.
+# gh: one PR, number 7. Its state, branch, title and body live in files under $TQ; its head is the branch on origin.
 # $TQ/checks_seq: check results to report, one per call (the last repeats): pass, fail, pending, cancel, none.
 # $TQ/head_lag: report a stale head this many times. $TQ/on_checks: a script run once, at the first checks call.
 # With $TQ/create_fail, `pr create` fails; with $TQ/edit_fail, `pr edit` fails and leaves the body; with
-# $TQ/body_fail, `pr view --json body` fails.
+# $TQ/body_fail, `pr view --json body` fails; with $TQ/title_fail, `pr view --json title` fails. `pr merge` writes
+# its --subject to $TQ/merge_subject (no file without one).
 cat > "$TQ/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >> "$TQ/gh.log"
@@ -28,6 +30,7 @@ case "$1 $2" in
       number,state) if [ "$7" != 'select(.state=="OPEN") | .number' ] || [ "$(cat "$TQ/pr_state")" = OPEN ]; then echo 7; fi ;;
       number) echo 7 ;;
       body) [ -f "$TQ/body_fail" ] && { echo "gh: body lookup failed" >&2; exit 1; }; cat "$TQ/pr_body" ;;
+      title) [ -f "$TQ/title_fail" ] && { echo "gh: title lookup failed" >&2; exit 1; }; cat "$TQ/pr_title" ;;
       state) cat "$TQ/pr_state" ;;
       mergeCommit) echo 1234567890abcdef ;;
       headRefOid)
@@ -43,6 +46,7 @@ case "$1 $2" in
     done
     [ -f "$body" ] || { echo "open $body: no such file or directory" >&2; exit 1; }
     echo "gh-create $title" >> "$TQ/created.log"
+    printf '%s\n' "$title" > "$TQ/pr_title"
     cp "$body" "$TQ/pr_body"; echo OPEN > "$TQ/pr_state"; echo "$head" > "$TQ/pr_branch" ;;
   "pr edit") [ -f "$TQ/edit_fail" ] && exit 1; cp "$5" "$TQ/pr_body" ;;
   "pr checks")
@@ -61,6 +65,7 @@ case "$1 $2" in
     [ -f "$TQ/merge_fail" ] && exit 1
     want="$(sed -n 's/.*--match-head-commit \([^ ]*\).*/\1/p' <<<"$*")"
     [ "$want" = "$(git --git-dir="$origin" rev-parse "refs/heads/$(cat "$TQ/pr_branch")")" ] || exit 1
+    prev=""; for a in "$@"; do [ "$prev" = --subject ] && printf '%s\n' "$a" > "$TQ/merge_subject"; prev="$a"; done
     echo MERGED > "$TQ/pr_state" ;;
 esac
 EOF
@@ -167,7 +172,7 @@ mkdir -p "$R/scripts"; touch "$R/scripts/e2e-gate.mjs"
 echo a > "$R/a.txt"
 cat > "$R/scripts/create-pr.sh" <<'EOF'
 #!/usr/bin/env bash
-echo "$*" >> "$TQ/created.log"
+echo "$*" >> "$TQ/created.log"; printf '%s\n' "$1: $2" > "$TQ/pr_title"
 git push -q -u origin HEAD 2>/dev/null
 echo OPEN > "$TQ/pr_state"; git branch --show-current > "$TQ/pr_branch"
 printf 'template\n\n## Local end-to-end run\n\n%s\n' "$(node scripts/e2e-gate.mjs pr-line)" > "$TQ/pr_body"
@@ -188,7 +193,8 @@ reset_pr() {
     "$TQ/verdict" "$TQ/tests_verdict" "$TQ/judge_verdict" "$TQ/judge_hang" "$TQ/claude_fail" "$TQ/sync" "$TQ"/started-* "$TQ/sync.log" \
     "$TQ/e2e_nopass" "$TQ/push_reject" "$TQ/awake.pids" "$TQ/awake.args" "$TQ/awake.ended" "$TQ/awake_fail" \
     "$TQ/awake.seq" "$TQ/awake.fds" "$TQ/awake_slow" "$TQ/bench_seq" "$TQ/bench_fail" "$PR_QUEUE_DIR/speed-baseline" \
-    "$TQ/code_sniff" "$TQ/tests_sniff" "$TQ/judge_sniff" "$TQ/create_fail" "$TQ/edit_fail" "$TQ/body_fail"
+    "$TQ/code_sniff" "$TQ/tests_sniff" "$TQ/judge_sniff" "$TQ/create_fail" "$TQ/edit_fail" "$TQ/body_fail" \
+    "$TQ/pr_title" "$TQ/title_fail" "$TQ/merge_subject"
   : > "$TQ/gh.log"; : > "$TQ/created.log"; : > "$TQ/npm.log"; : > "$TQ/claude.log"; : > "$TQ/bench.log"
 }
 # code_reviews / test_reviews: the review sessions claude.log shows since the last reset

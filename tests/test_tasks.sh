@@ -19,9 +19,9 @@ mk() { local f; for f; do mkdir -p "$(dirname "$CLAUDERAPTOR_TASKS_DIR/$f")"; : 
 fails() { assert "$1: exit 2" test "$RC" -eq 2; assert_contains "$1: message" "$OUT" "$2"; }
 jq_py() { python3 -I -B -c "import json,sys; d=json.load(open(sys.argv[1])); $2" "$1"; }
 snap() { cp "$TJ" "$TMP/before.json"; }
-# asv1 <file>: a tasks.json as version 1 would hold it (no repo, theme, status_changed or theme_colours), as one line
+# asv1 <file>: a tasks.json as version 1 would hold it (no repo, theme, status_changed, due or theme_colours), as one line
 asv1() { python3 -I -B -c 'import json, sys
-def s1(s): return {k: [s1(x) for x in v] if k == "stories" else v for k, v in s.items() if k not in ("theme", "status_changed")}
+def s1(s): return {k: [s1(x) for x in v] if k == "stories" else v for k, v in s.items() if k not in ("theme", "status_changed", "due")}
 d = json.load(open(sys.argv[1]))
 print(json.dumps([{"name": e["name"], "stories": [s1(x) for x in e["stories"]]} for e in d["epics"]], sort_keys=True))' "$1"; }
 same() { assert "$1: tasks.json unchanged" cmp "$TJ" "$TMP/before.json"; }
@@ -32,7 +32,7 @@ assert_contains "add-epic prints" "$OUT" "added epic e1"
 assert "state dir 0700" test "$(stat -c %a "$CLAUDERAPTOR_TASKS_STATE_DIR")" = 700
 assert "db 0600" test "$(stat -c %a "$DB")" = 600
 assert "tasks.json 0600" test "$(stat -c %a "$TJ")" = 600
-assert "tasks.json content" test "$(jq_py "$TJ" 'print(d == {"version": 2, "epics": [{"name": "e1", "repo": None, "stories": []}], "theme_colours": []})')" = True
+assert "tasks.json content" test "$(jq_py "$TJ" 'print(d == {"version": 3, "epics": [{"name": "e1", "repo": None, "stories": []}], "theme_colours": []})')" = True
 assert "no temp file left" test -z "$(find "$CLAUDERAPTOR_TASKS_DIR" -maxdepth 1 -name '.tasks-*')"
 
 echo "-- db location (A2)"
@@ -69,7 +69,7 @@ t add e1 Sub --parent e1/24
 assert "add line 2 (unnumbered)" test "$OUT" = "added @2 e1: Sub (idea)"
 t add e1 Third
 assert "third story" test "$OUT" = "added @3 e1: Third (idea)"
-assert "tasks.json first story" test "$(jq_py "$TJ" 's=d["epics"][0]["stories"]; print(list(s[0]), s[0]["title"], s[0]["files"], s[0]["description"], s[0]["status"])')" = "['id', 'number', 'title', 'description', 'status', 'theme', 'status_changed', 'files', 'stories'] Přidat nápad ['requests/24.md', 'improvements.md#24'] one line done"
+assert "tasks.json first story" test "$(jq_py "$TJ" 's=d["epics"][0]["stories"]; print(list(s[0]), s[0]["title"], s[0]["files"], s[0]["description"], s[0]["status"])')" = "['id', 'number', 'title', 'description', 'status', 'theme', 'status_changed', 'due', 'files', 'stories'] Přidat nápad ['requests/24.md', 'improvements.md#24'] one line done"
 assert "tasks.json sub-story" test "$(jq_py "$TJ" 's=d["epics"][0]["stories"]; print(s[0]["stories"][0]["number"], repr(s[0]["stories"][0]["description"]), s[0]["stories"][0]["files"], s[1]["title"])')" = "None '' [] Third"
 assert "Czech text kept as is" grep -q "Přidat nápad" "$TJ"
 t add e1 A --status in-progress; assert_contains "in-progress stored with a space" "$OUT" "(in progress)"
@@ -286,7 +286,7 @@ assert "tasks.json holds 'in progress'" test "$(jq_py "$TJ" 'print(d["epics"][0]
 ln "$TJ" "$TMP/hardlink.json"; cp "$TJ" "$TMP/hardlink.before"
 t add e1 U; assert "tasks.json replaced, not written in place" cmp "$TMP/hardlink.json" "$TMP/hardlink.before"
 assert "and the new tasks.json has the change" grep -q '"U"' "$TJ"
-assert "schema_version holds 2" test "$(python3 -I -B -c "import sqlite3,sys; c = sqlite3.connect(sys.argv[1]); print(c.execute('SELECT version FROM schema_version').fetchall(), c.execute('SELECT MAX(version) FROM schema_version').fetchone()[0])" "$DB")" = "[(2,)] 2"
+assert "schema_version holds 3" test "$(python3 -I -B -c "import sqlite3,sys; c = sqlite3.connect(sys.argv[1]); print(c.execute('SELECT version FROM schema_version').fetchall(), c.execute('SELECT MAX(version) FROM schema_version').fetchone()[0])" "$DB")" = "[(3,)] 3"
 chmod 644 "$DB"; t add e1 V
 assert "an existing db is tightened to 0600" test "$(stat -c %a "$DB")" = 600
 t list --tasks-dir "$TMP/A"; assert "list accepts --tasks-dir" test "$RC" -eq 0
@@ -318,7 +318,7 @@ assert "epic pos 1, 2" test "$(python3 -I -B -c "import sqlite3,sys; print(sqlit
 assert "story pos per sibling group" test "$(python3 -I -B -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('SELECT title, pos FROM stories ORDER BY id').fetchall())" "$DB")" = "[('A', 1), ('B', 2), ('C', 1), ('D', 1), ('E', 2)]"
 fresh; t add-epic e1 >/dev/null; mk e1/a.md e1/b.md; t add e1 "Přidat" --number 1 --file a.md --file "b.md#h" >/dev/null
 D="$(jq_py "$TJ" 'print(d["epics"][0]["stories"][0]["status_changed"])')"
-printf '%s\n' '{' '  "version": 2,' '  "epics": [' '    {' '      "name": "e1",' '      "repo": null,' '      "stories": [' '        {' '          "id": 1,' '          "number": "1",' '          "title": "Přidat",' '          "description": "",' '          "status": "idea",' '          "theme": null,' "          \"status_changed\": \"$D\"," '          "files": [' '            "a.md",' '            "b.md#h"' '          ],' '          "stories": []' '        }' '      ]' '    }' '  ],' '  "theme_colours": []' '}' > "$TMP/expected.json"
+printf '%s\n' '{' '  "version": 3,' '  "epics": [' '    {' '      "name": "e1",' '      "repo": null,' '      "stories": [' '        {' '          "id": 1,' '          "number": "1",' '          "title": "Přidat",' '          "description": "",' '          "status": "idea",' '          "theme": null,' "          \"status_changed\": \"$D\"," '          "due": null,' '          "files": [' '            "a.md",' '            "b.md#h"' '          ],' '          "stories": []' '        }' '      ]' '    }' '  ],' '  "theme_colours": []' '}' > "$TMP/expected.json"
 assert "tasks.json raw text, indent 2" cmp "$TJ" "$TMP/expected.json"
 fresh
 
@@ -405,10 +405,10 @@ echo "-- import: restore into an empty db (A6)"
 fresh; t add-epic e1 >/dev/null; t add-epic e2 >/dev/null
 mk e1/a.md
 t add e1 "Přidat nápad" --number 24 --file "a.md#nadpis" --desc "Popis s háčky" >/dev/null
-t add e1 "Podúkol" --parent e1/24 --number 24a >/dev/null
+t add e1 "Podúkol" --parent e1/24 --number 24a --due 2031-02-03 >/dev/null
 t add e1 "Hluboký" --parent @2 --status "done" >/dev/null
 t add e1 "Nápad bez čísla" >/dev/null
-t add e1 "Druhý" --number 25 >/dev/null; t move e1/25 --first >/dev/null
+t add e1 "Druhý" --number 25 --due 2032-12-31 >/dev/null; t move e1/25 --first >/dev/null
 t add e2 "Jiný" --number 1 --status dropped >/dev/null
 t list; LIST0="$OUT"; cp "$TJ" "$TMP/a6.json"
 rm -rf "$CLAUDERAPTOR_TASKS_STATE_DIR"
@@ -523,7 +523,21 @@ cases += [
     ("tcnokey", f2(colours=[{"repo": None, "theme": "A"}]), "theme_colours[0]: missing key colour"),
     ("coloursobj", dict(f2(), theme_colours={}), "theme_colours: an object, not a list"),
     ("nocolours", nocolours, "theme_colours: missing"),
-    ("v1colours", dict(f(), theme_colours=[tc("a b", "x", "black")]), "theme_colours: only in version 2"),
+    ("v1colours", dict(f(), theme_colours=[tc("a b", "x", "black")]), "theme_colours: only from version 2 on"),
+]
+def st3(i, **kw):
+    s = st2(i, due=None)
+    s.update(kw)
+    return s
+def f3(*stories):
+    return {"version": 3, "epics": [{"name": "ok", "repo": None, "stories": [st3(50)]}, e2(*stories)], "theme_colours": []}
+cases += [
+    ("v1due", f(e(st(1, due="2031-02-03"))), P + ": unknown key due"),
+    ("v2due", f2(e2(st2(1, due="2031-02-03"))), P + ": unknown key due"),
+    ("nodue", f3(st2(1)), P + ": missing key due"),
+    ("dueint", f3(st3(1, due=5)), P + ".due: a number, not a string"),
+    ("dueempty", f3(st3(1, due="")), P + '.due: bad due date "": use YYYY-MM-DD, a real calendar day'),
+    ("due30feb", f3(st3(1, due="2031-02-30")), P + '.due: bad due date "2031-02-30": use YYYY-MM-DD, a real calendar day'),
 ]
 for name, data, reason in cases:
     with open("%s/%s.json" % (d, name), "w") as out:
@@ -589,12 +603,15 @@ done
 fresh; idfile 1 1 ""; t import "$TMP/id.json"; assert "version 1 accepted" test "$RC:$OUT" = "0:imported 1 epics, 1 stories from $TMP/id.json"
 fresh; printf '%s\n' '{"version": 2, "epics": [{"name": "e1", "repo": null, "stories": [{"id": 1, "number": null, "title": "T", "description": "", "status": "idea", "theme": null, "status_changed": null, "files": [], "stories": []}]}], "theme_colours": []}' > "$TMP/v2.json"
 t import "$TMP/v2.json"; assert "version 2 accepted" test "$RC:$OUT" = "0:imported 1 epics, 1 stories from $TMP/v2.json"
-for v in 0 3 '"2"' '"1"' true null; do
+assert "version 2: no due date" test "$(jq_py "$TJ" 'print(d["version"], d["epics"][0]["stories"][0]["due"])')" = "3 None"
+fresh; sed 's/"version": 2/"version": 3/; s/"files"/"due": null, "files"/' "$TMP/v2.json" > "$TMP/v3.json"
+t import "$TMP/v3.json"; assert "version 3 accepted" test "$RC:$OUT" = "0:imported 1 epics, 1 stories from $TMP/v3.json"
+for v in 0 4 '"3"' '"1"' true null; do
   fresh; idfile "$v" 1 ""; t import "$TMP/id.json"
-  fails "version $v" "tasks: can't import $TMP/id.json: version $v, but this tasks.py reads version 1 or 2; nothing changed"
+  fails "version $v" "tasks: can't import $TMP/id.json: version $v, but this tasks.py reads version 1, 2 or 3; nothing changed"
 done
 fresh; printf '{"epics": []}\n' > "$TMP/nov.json"; t import "$TMP/nov.json"
-fails "no version" "tasks: can't import $TMP/nov.json: version null, but this tasks.py reads version 1 or 2; nothing changed"
+fails "no version" "tasks: can't import $TMP/nov.json: version null, but this tasks.py reads version 1, 2 or 3; nothing changed"
 
 echo "-- import of another file into an empty db (A12)"
 guard() { echo "tasks: $TJ holds a backup but the db $DB has no epics: it would be overwritten. Restore it with tasks.py import, or move the file away to start a new store; nothing changed"; }
@@ -674,14 +691,14 @@ t edit e1/25 --desc ""; assert "clear desc line" test "$OUT" = "@1 e1/25: edited
 assert "desc cleared" test "$(story 1 'repr(s["description"])')" = "''"
 t edit @4 --remove-file c.md --remove-file "b.md#h"; assert "all files removed" test "$(story 4 's["files"]')" = "[]"
 t edit e1/25 --number 25; assert "own number accepted" test "$RC:$OUT" = "0:@1 e1/25: edited number"
-t edit @1 --title T2 --desc d3 --number 26 --add-file z.md
-assert "all fields, in order" test "$OUT" = "@1 e1/26: edited title, description, number, files"
+t edit @1 --title T2 --desc d3 --number 26 --theme Q --due 2031-02-03 --add-file z.md
+assert "all fields, in order" test "$OUT" = "$(printf '@1 e1/26: edited title, description, number, theme, due, files\nnew theme Q (no repo): blue')"
 t edit e1/26 --number 25 >/dev/null
 assert "status, parent and order unchanged" test "$(shape)" = "$SHAPE0"
 
 echo "-- edit refusals (A17)"
 t add e2 Y --number 34 >/dev/null; snap
-t edit e1/25; fails "nothing to edit" "tasks: nothing to edit: give --title, --desc, --number, --theme, --add-file or --remove-file"; same "nothing to edit"
+t edit e1/25; fails "nothing to edit" "tasks: nothing to edit: give --title, --desc, --number, --theme, --due, --add-file or --remove-file"; same "nothing to edit"
 for ti in "" "  "; do t edit e1/25 --title "$ti"; fails "title '$ti'" "tasks: the title is empty"; same "title '$ti'"; done
 t edit e1/25 --title $'a\nb'; fails "newline title" "tasks: the title must be one line"; same "edit newline title"
 t edit e1/25 --desc $'a\nb'; fails "newline desc" "tasks: the description must be one line"; same "edit newline desc"
@@ -727,14 +744,15 @@ c.commit()' "$DB" "$V1SCHEMA"; chmod 600 "$DB"; }
 DATEPAT='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
 maxver() { python3 -I -B -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('SELECT MAX(version) FROM schema_version').fetchone()[0])" "$DB"; }
 mkv1; assert "v1 db: version 1 before" test "$(maxver)" = 1
-t add e1 X; assert "add on a v1 db" test "$RC:$OUT" = "0:added @4 e1: X (idea)"
-assert "migrated to version 2" test "$(maxver)" = 2
+t add e1 X --due 2031-02-03; assert "add on a v1 db" test "$RC:$OUT" = "0:added @4 e1: X (idea)"
+assert "migrated to version 3" test "$(maxver)" = 3
 assert "old stories unchanged, new fields null" test "$(jq_py "$TJ" '
 e = d["epics"][0]; p = e["stories"][0]; k = p["stories"][0]; dp = k["stories"][0]
-print(e["name"], e["repo"], [(s["id"], s["number"], s["title"], s["description"], s["status"], s["files"], s["theme"], s["status_changed"]) for s in (p, k, dp)])')" = "e1 None [(1, '1', 'P', 'd', 'in progress', ['a.md'], None, None), (2, None, 'Kid', '', 'done', [], None, None), (3, None, 'Deep', '', 'idea', [], None, None)]"
+print(e["name"], e["repo"], [(s["id"], s["number"], s["title"], s["description"], s["status"], s["files"], s["theme"], s["status_changed"], s["due"]) for s in (p, k, dp)])')" = "e1 None [(1, '1', 'P', 'd', 'in progress', ['a.md'], None, None, None), (2, None, 'Kid', '', 'done', [], None, None, None), (3, None, 'Deep', '', 'idea', [], None, None, None)]"
+assert "X has its due date" test "$(jq_py "$TJ" 'print(d["epics"][0]["stories"][1]["due"])')" = 2031-02-03
 assert "X has a date" grep -qE "$DATEPAT" <<<"$(jq_py "$TJ" 'print(d["epics"][0]["stories"][1]["status_changed"])')"
-assert "theme_colours empty" test "$(jq_py "$TJ" 'print(d["version"], d["theme_colours"])')" = "2 []"
-t add e1 Y >/dev/null; assert "a migrated db opens again" test "$RC:$(maxver)" = "0:2"
+assert "theme_colours empty" test "$(jq_py "$TJ" 'print(d["version"], d["theme_colours"])')" = "3 []"
+t add e1 Y >/dev/null; assert "a migrated db opens again" test "$RC:$(maxver)" = "0:3"
 
 echo "-- version-1 db: concurrent first opens (request 36 A3)"
 mkv1
@@ -743,7 +761,7 @@ wait
 assert "all 8 exit 0" test "$(cat "$TMP"/v?.rc | sort -u | tr '\n' ' ')" = "0 "
 assert "no duplicate column" test "$(cat "$TMP"/v?.out | grep -c 'duplicate column')" = 0
 t list e1; assert "list shows the 8 new stories" test "$(grep -cE '^  @[0-9]+ T[1-8] \[idea\]$' <<<"$OUT")" -eq 8
-assert "version 2 after the race" test "$(maxver)" = 2
+assert "version 3 after the race" test "$(maxver)" = 3
 
 echo "-- version-1 db: load, list and themes only read it (request 36 A4)"
 mkv1; cp "$DB" "$TMP/v1.db"
@@ -849,13 +867,13 @@ t add e1 New >/dev/null; assert "add sets a date" grep -qE "$DATEPAT" <<<"$(date
 
 echo "-- import of version 1 and 2 (request 36 A11)"
 fresh; t import "$TMP/a7.json" >/dev/null
-assert "v1 file: new fields null" test "$(jq_py "$TJ" 'e = d["epics"][0]; s = e["stories"][0]; print(e["repo"], s["theme"], s["status_changed"], s["stories"][0]["theme"], s["stories"][0]["status_changed"], d["theme_colours"])')" = "None None None None None []"
+assert "v1 file: new fields null" test "$(jq_py "$TJ" 'e = d["epics"][0]; s = e["stories"][0]; print(e["repo"], s["theme"], s["status_changed"], s["stories"][0]["theme"], s["stories"][0]["status_changed"], s["due"], s["stories"][0]["due"], d["theme_colours"])')" = "None None None None None None None []"
 fresh; t add-epic e1 --repo r >/dev/null; t add-epic e2 >/dev/null
 t add e1 "Přidat" --number 1 --theme "Téma" >/dev/null; t add e1 Sub --parent e1/1 --theme B >/dev/null
 t add e2 X --theme Q --status "done" >/dev/null; t edit @3 --theme Z >/dev/null; t status @1 "done" >/dev/null
 cp "$TJ" "$TMP/round.json"; rm -rf "$CLAUDERAPTOR_TASKS_STATE_DIR"
-t import; assert "v2 import: no new-theme lines" test "$OUT" = "imported 2 epics, 3 stories from $TJ"
-assert "v2 round trip: byte-identical" cmp "$TJ" "$TMP/round.json"
+t import; assert "import with colours: no new-theme lines" test "$OUT" = "imported 2 epics, 3 stories from $TJ"
+assert "round trip with colours: byte-identical" cmp "$TJ" "$TMP/round.json"
 python3 -I -B -c 'import json, sys
 d = json.load(open(sys.argv[1])); d["theme_colours"] = [c for c in d["theme_colours"] if c["theme"] != "B"]
 d["theme_colours"].append({"repo": "r", "theme": "Other", "colour": "green"})
@@ -871,7 +889,7 @@ json.dump(d, open(sys.argv[2], "w"))' "$TMP/round.json" "$TMP/repl.json"
 t import "$TMP/repl.json" --replace
 assert "--replace with colours: line" test "$OUT" = "imported 2 epics, 2 stories from $TMP/repl.json (replaced 2 epics, 3 stories)"
 assert "--replace: theme_colours equal the file's" test "$(colours)" = "r/Téma=pink None/Q=red None/Z=violet"
-# padded themes in a v2 file are stored stripped, in the stories and in theme_colours
+# padded themes in a file are stored stripped, in the stories and in theme_colours
 python3 -I -B -c 'import json, sys
 d = json.load(open(sys.argv[1])); d["epics"][0]["stories"][0]["theme"] = " Téma "
 d["theme_colours"][0]["theme"] = "Téma  "
@@ -1033,6 +1051,156 @@ if [ "$(id -u)" -ne 0 ]; then
   chmod 755 "$E/e1/locked"
 fi
 fresh
+
+echo "-- due date: add and edit (request 73)"
+# dues: [id, due] of every story in tasks.json, sub-stories after their parent
+dues() { jq_py "$TJ" '
+def walk(ss):
+    for s in ss:
+        yield s; yield from walk(s["stories"])
+print(" ".join("%d=%s" % (s["id"], s["due"]) for e in d["epics"] for s in walk(e["stories"])))'; }
+fresh; t add-epic e1 >/dev/null
+t add e1 Top --number 1 --status in-progress --due 2031-02-03; assert "add --due: the line as before" test "$RC:$OUT" = "0:added @1 e1/1: Top (in progress)"
+t add e1 Sub --parent e1/1 --status "done" --due 2031-02-04; assert "add --due, sub-story: the line" test "$RC:$OUT" = "0:added @2 e1: Sub (done)"
+t add e1 Idea --due 2031-02-05; assert "add --due, idea: the line" test "$RC:$OUT" = "0:added @3 e1: Idea (idea)"
+t add e1 Undated; assert "add without --due: the line" test "$RC:$OUT" = "0:added @4 e1: Undated (idea)"
+assert "due dates in tasks.json" test "$(dues)" = "1=2031-02-03 2=2031-02-04 3=2031-02-05 4=None"
+t list; assert "list shows the dates" test "$OUT" = 'e1 (2 open, 1 done)
+  @1 1 Top [in progress, 1/1 done, due 2031-02-03]
+    @2 Sub [done, due 2031-02-04]
+  @3 Idea [idea, due 2031-02-05]
+  @4 Undated [idea]'
+t edit @4 --due 2031-03-01; assert "edit sets the date: line" test "$RC:$OUT" = "0:@4 e1: edited due"
+assert "edit sets the date" test "$(story 4 's["due"]')" = 2031-03-01
+t edit e1/1 --due 2031-03-02; assert "edit changes the date: line" test "$RC:$OUT" = "0:@1 e1/1: edited due"
+assert "edit changes the date" test "$(story 1 's["due"]')" = 2031-03-02
+t edit e1/1 --due ""; assert "edit clears the date: line" test "$RC:$OUT" = "0:@1 e1/1: edited due"
+assert "edit clears only that date" test "$(dues)" = "1=None 2=2031-02-04 3=2031-02-05 4=2031-03-01"
+
+echo "-- due date: which values are accepted (request 73)"
+fresh; t add-epic e1 >/dev/null; t add e1 T >/dev/null
+for v in 2028-02-29 2027-04-30 2027-12-31; do
+  t add e1 "D$v" --due "$v"; assert "add accepts $v" test "$RC:$(jq_py "$TJ" 'print(d["epics"][0]["stories"][-1]["due"])')" = "0:$v"
+  t edit @1 --due "$v"; assert "edit accepts $v" test "$RC:$(story 1 's["due"]')" = "0:$v"
+done
+snap
+# the value as the message shows it (JSON); the last two have Arabic-Indic digits
+for v in 2027-02-29 2027-04-31 2027-13-01 2031-2-3 2031-2-03 2031-02-3 20310203 03.02.2031 2031-02-03T00:00:00Z " " " 2031-02-03" $'2031-02-03\n' ٢٠٣١-02-03 ٢٠٣١-٠٢-٠٣; do
+  n="${v//$'\n'/\\n}"
+  bad="tasks: bad due date \"$n\": use YYYY-MM-DD, a real calendar day"
+  t add e1 X --due "$v"; refused "add --due '$n'" "$bad"
+  t edit @1 --due "$v"; refused "edit --due '$n'" "$bad"
+done
+t add e1 X --due ""; refused "add --due ''" 'tasks: bad due date "": use YYYY-MM-DD, a real calendar day'
+t edit @1 --title New --due 2031-02-30; refused "a bad date with a good title" 'tasks: bad due date "2031-02-30": use YYYY-MM-DD, a real calendar day'
+t list; assert_contains "a bad date with a good title: the db keeps the title and the date" "$OUT" "@1 T [idea, due 2027-12-31]"
+
+echo "-- due date: other changes keep it, and it keeps status_changed (request 73)"
+fresh; t import "$TMP/dates.json" >/dev/null
+t edit e1/1 --due 2031-02-03 >/dev/null; assert "edit --due keeps status_changed" test "$(story 1 's["due"], s["status_changed"]')" = "2031-02-03 2020-01-01T00:00:00Z"
+t edit e1/1 --due "" >/dev/null; assert "clearing keeps status_changed" test "$(story 1 's["due"], s["status_changed"]')" = "None 2020-01-01T00:00:00Z"
+t edit e1/1 --due 2031-02-03 >/dev/null
+t status e1/1 "done" >/dev/null; assert "status keeps the due date" test "$(story 1 's["status"], s["due"]')" = "done 2031-02-03"
+t move e1/1 --last >/dev/null; assert "move keeps the due date" test "$(dues)" = "2=None 1=2031-02-03"
+t edit e1/1 --title Renamed >/dev/null; assert "edit --title keeps the due date" test "$(story 1 's["title"], s["due"]')" = "Renamed 2031-02-03"
+t edit-epic e1 --repo r2 >/dev/null; assert "edit-epic keeps the due date" test "$(story 1 's["due"]')" = 2031-02-03
+
+echo "-- due date: a tasks.json written by an older copy (request 73)"
+python3 -I -B -c 'import json, sys
+d = json.load(open(sys.argv[1])); d["version"] = 2
+for s in d["epics"][0]["stories"]: del s["due"]
+json.dump(d, open(sys.argv[1], "w"))' "$TJ"
+assert "the older copy's file has no dates" test "$(grep -c '"due"' "$TJ")" = 0
+t status @2 "done" >/dev/null
+assert "the next write brings the dates back" test "$(jq_py "$TJ" 'print(d["version"])') $(dues)" = "3 2=None 1=2031-02-03"
+
+echo "-- version-2 db: the due column (request 73)"
+# mkv2: a fresh store whose db is version 2, with the schema tasks.py had before request 73: epic e1 (repo r) with P
+# (e1/1, theme A) and its sub-story Kid; theme A is pink, which a new theme would not get
+mkv2() {
+  fresh; mkdir -p "$CLAUDERAPTOR_TASKS_STATE_DIR"
+  python3 -I -B - "$DB" <<'PY'
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.executescript("""
+CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
+CREATE TABLE epics (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, pos INTEGER NOT NULL, repo TEXT);
+CREATE TABLE stories (
+  id INTEGER PRIMARY KEY,
+  epic_id INTEGER NOT NULL REFERENCES epics(id),
+  parent_id INTEGER REFERENCES stories(id),
+  number TEXT,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL CHECK (status IN ('idea', 'in progress', 'done', 'dropped')),
+  files TEXT NOT NULL DEFAULT '[]',
+  pos INTEGER NOT NULL,
+  theme TEXT,
+  status_changed TEXT,
+  UNIQUE (epic_id, number));
+CREATE TABLE theme_colours (
+  id INTEGER PRIMARY KEY, repo TEXT, theme TEXT NOT NULL, colour TEXT NOT NULL);
+CREATE UNIQUE INDEX theme_colours_key ON theme_colours (COALESCE(repo, ''), theme);
+INSERT INTO schema_version VALUES (2);
+INSERT INTO epics VALUES (1, 'e1', 1, 'r');
+INSERT INTO stories VALUES (1, 1, NULL, '1', 'P', 'd', 'in progress', '["a.md"]', 1, 'A', '2020-01-01T00:00:00Z');
+INSERT INTO stories VALUES (2, 1, 1, NULL, 'Kid', '', 'done', '[]', 1, NULL, NULL);
+INSERT INTO theme_colours VALUES (1, 'r', 'A', 'pink');
+""")
+PY
+  chmod 600 "$DB"; }
+mkv2; cp "$DB" "$TMP/v2.db"
+t list; assert "list on v2" test "$RC:$OUT" = "$(printf '0:e1 (0 open, 1 done)\n  @1 1 P [in progress, 1/1 done]\n    @2 Kid [done]')"
+assert "load on v2: due None" test "$(python3 -I -B -c "
+import importlib.util, sys
+s = importlib.util.spec_from_file_location('tasks', sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+p = m.load(sys.argv[2])[0]['stories'][0]; print(p['title'], p['due'], p['stories'][0]['due'])" "$TS" "$DB")" = "P None None"
+assert "v2 db unchanged by reading" cmp "$DB" "$TMP/v2.db"
+t add e1 X --due 2031-02-03; assert "add --due on a v2 db" test "$RC:$OUT:$(maxver)" = "0:added @3 e1: X (idea):3"
+assert "v2 db: old data kept, due null" test "$(jq_py "$TJ" 'e = d["epics"][0]; del e["stories"][1]; print(d == {"version": 3, "epics": [{"name": "e1", "repo": "r", "stories": [
+  {"id": 1, "number": "1", "title": "P", "description": "d", "status": "in progress", "theme": "A", "status_changed": "2020-01-01T00:00:00Z", "due": None, "files": ["a.md"], "stories": [
+    {"id": 2, "number": None, "title": "Kid", "description": "", "status": "done", "theme": None, "status_changed": None, "due": None, "files": [], "stories": []}]}]}],
+  "theme_colours": [{"repo": "r", "theme": "A", "colour": "pink"}]})')" = True
+t edit @1 --due 2031-02-04; assert "a second change on the v2 db" test "$RC:$(dues)" = "0:1=2031-02-04 2=None 3=2031-02-03"
+
+echo "-- version-2 db: concurrent first opens (request 73)"
+# racer <args...>: tasks.py, but whoever sees no due column waits 1 s before adding it. Each of the 8 would see none, and
+# all but one fail, if looking and adding were not in one transaction.
+racer() { python3 -I -B -c "
+import importlib.util, sys, time
+s = importlib.util.spec_from_file_location('tasks', sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+real = m.columns
+def slow(conn, table):
+    c = real(conn, table)
+    if table == 'stories' and 'due' not in c:
+        time.sleep(1)
+    return c
+m.columns = slow; sys.exit(m.main(sys.argv[2:]))" "$TS" "$@"; }
+mkv2
+for i in 1 2 3 4 5 6 7 8; do (racer add e1 "T$i" --due "2031-02-0$i" >"$TMP/w$i.out" 2>&1; echo $? >"$TMP/w$i.rc") & done
+wait
+assert "all 8 exit 0" test "$(cat "$TMP"/w?.rc | tr '\n' ' ')" = "0 0 0 0 0 0 0 0 "
+assert_not_contains "v2 race: no duplicate column" "$(cat "$TMP"/w?.out)" "duplicate column"
+assert "all 8 dates stored, each with its story" test "$(jq_py "$TJ" 'print(sorted((s["title"], s["due"]) for s in d["epics"][0]["stories"][1:]) == [("T%d" % i, "2031-02-0%d" % i) for i in range(1, 9)])')" = True
+
+echo "-- due date: the rule and the docs (request 73)"
+assert "rules/tasks.md: first line" test "$(head -n 1 "$ROOT/claude/rules/tasks.md")" = "<!-- main session only -->"
+# the due-date bullet alone, as one line
+rule="$(awk '/^- /{on = /^- \*\*Something has to be done or checked on a certain day/} on' "$ROOT/claude/rules/tasks.md" | tr -s '\n ' ' ')"
+for w in '--due <YYYY-MM-DD>' "never only a note in Claude's memory" 'checking the first run of a new timer' 'tasks.py edit <ref> --due' 'Name the task to the user' 'a date alone starts nothing' \
+  'Agents in worktrees still never change the store: they put such a follow-up in their report'; do
+  assert_contains "the due-date rule says: $w" "$rule" "$w"
+done
+t -h
+for c in add edit; do assert_contains "-h: --due on the $c line" "$(grep "^  tasks.py $c " <<<"$OUT")" "[--due D]"; done
+readme="$(sed -n '/^## Task store$/,/^## Artifacts list$/p' "$ROOT/README.md" | tr '\n' ' ')"
+# shellcheck disable=SC2016
+for w in 'tasks.py add <epic> <title> [--number N] [--desc D] [--status S] [--parent REF] [--theme T] [--due D]' \
+  'tasks.py edit <ref> [--title T] [--desc D] [--number N] [--theme T] [--due D]' 'edit --due ""' 'version 3' \
+  'an older copy of `tasks.py` that writes to the same db leaves the due dates out of `tasks.json` until the next write'; do
+  assert_contains "README's Task store says: $w" "$readme" "$w"
+done
 
 echo "-- help and docs (A20)"
 t -h; assert "-h exits 0" test "$RC" -eq 0

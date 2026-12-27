@@ -123,19 +123,19 @@ the stats db it is never written inside a git checkout (exit 2).
 
     scripts/tasks.py add-epic <name> [--repo R]
     scripts/tasks.py edit-epic <name> --repo R
-    scripts/tasks.py add <epic> <title> [--number N] [--desc D] [--status S] [--parent REF] [--theme T] [--file F]...
+    scripts/tasks.py add <epic> <title> [--number N] [--desc D] [--status S] [--parent REF] [--theme T] [--due D] [--file F]...
     scripts/tasks.py status <ref> <status>
     scripts/tasks.py list [<epic>]
     scripts/tasks.py move <ref> (--before REF | --after REF | --first | --last)
     scripts/tasks.py import [FILE] [--replace]
-    scripts/tasks.py edit <ref> [--title T] [--desc D] [--number N] [--theme T] [--add-file F]... [--remove-file F]...
+    scripts/tasks.py edit <ref> [--title T] [--desc D] [--number N] [--theme T] [--due D] [--add-file F]... [--remove-file F]...
     scripts/tasks.py themes [<repo>]
 
 A story is `<epic>/<number>` or `@<id>`; `list` prints both. A bare number is refused. Statuses are `idea`, `in
 progress` (or `in-progress`), `done` and `dropped`. A story with sub-stories counts as done only when all of them do.
 `add-epic` also makes the folder `<tasks dir>/<name>/` when it is missing.
 `move` reorders a story among its siblings (same epic and parent). `edit` changes a story's title, description,
-number, theme and files; removes run before adds.
+number, theme, due date and files; removes run before adds.
 `add --file` and `edit --add-file` refuse a file that isn't in the epic's folder (or leads outside the tasks folder)
 and change nothing; the message names the files of that name elsewhere in the epic's folder. `import` and
 `--remove-file` don't check.
@@ -151,17 +151,23 @@ colour, also when no story uses it any more. The themes of epics with no repo ar
 `tasks.py themes [<repo>]` lists each theme with its colour and how many stories use it, so a new story can reuse one.
 `tasks.load_theme_colours(db)` returns `{(repo, theme): colour}`.
 
+A story can have a due date, the day somebody has to act on it: `--due YYYY-MM-DD` on `add` and `edit`, a real calendar
+day with no time. `edit --due ""` clears it. `list` shows it last in the brackets, `[idea, due 2031-02-03]`, only on
+stories that have one. A date starts nothing and changes no other field.
+
 `tasks.py import` restores the db from `tasks.json` (or the FILE given) and keeps the story ids. It checks the
 whole file first and changes nothing when anything is wrong, such as stories nested deeper than 100 levels. A db
 that has epics needs `--replace`, which deletes all of them and their stories in the same transaction. It reads
-version 1 (the new fields empty, no `theme_colours`) and version 2; a theme with no `theme_colours` entry gets a colour.
+versions 1 (no repo, theme or `status_changed`, no `theme_colours`), 2 (no due dates) and 3; a theme with no
+`theme_colours` entry gets a colour.
 
-Every change also writes the readable backup `tasks.json` (version 2: epics with `repo`, stories with `theme` and
-`status_changed`, and a top-level `theme_colours` list of `{"repo", "theme", "colour"}`) in the tasks folder: `--tasks-dir` (after any
+Every change also writes the readable backup `tasks.json` (version 3: epics with `repo`, stories with `theme`,
+`status_changed` and `due` (null without a date), and a top-level `theme_colours` list of `{"repo", "theme", "colour"}`) in the tasks folder: `--tasks-dir` (after any
 subcommand), else `$CLAUDERAPTOR_TASKS_DIR`, else the `tasks/` folder of the main checkout (also from a worktree),
 which git ignores. A db with no epics never overwrites a `tasks.json` that holds a backup. The stats app's Tasks page reads the
-db with `tasks.load(db)`. A version-1 db is brought up to version 2 in place by the first change (`load()`, `list`
-and `themes` only read it, and give the new fields as empty).
+db with `tasks.load(db)`. A version-1 or version-2 db is brought up to version 3 in place by the first change (`load()`,
+`list` and `themes` only read it, and give the fields it lacks as empty). Known limit: an older copy of `tasks.py` that
+writes to the same db leaves the due dates out of `tasks.json` until the next write by this one. The db keeps them.
 
 ## Artifacts list
 `private/artifacts.json` lists your claude.ai artifacts, Claude Docs included. `scripts/artifacts-hook.py` keeps it: a

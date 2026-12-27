@@ -17,6 +17,9 @@
 #   - PR_QUEUE_MERGE=0 leaves the PR open
 #   - events: e2e_waiting before the e2e lock, e2e_started once it's held; an up-to-date branch is "clean"
 #   - an events path the queue can't write to changes no outcome
+#   - a merge keeps a worktree that got an untracked file while the job ran
+#   - a re-queue without a body file keeps the open PR's description; sections after the pass line's stay
+#   - the PR failures (create-pr.sh, gh pr create, no PR found), and a body that can't be set (a warning only)
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/lib.sh"
 # shellcheck source=tests/pr_queue_lib.sh
@@ -368,5 +371,66 @@ reset_pr; mkwt evoff
 Q add "$TMP/wt-evoff" fix "Events off" >/dev/null; out="$(STATS_EVENTS=0 Q run)"
 assert_contains "STATS_EVENTS=0: still merged" "$out" "MERGED fix/evoff"
 assert "STATS_EVENTS=0: only the add's events" test "$(ev fix/evoff 'names()')" = job_queued
+
+# --- a merge keeps a worktree that got an untracked file while the job ran ---
+# The file appears at the first checks call, after the job's own clean check.
+reset_pr; mkwt leftover
+echo "echo notes > '$TMP/wt-leftover/notes.txt'" > "$TQ/on_checks"
+Q add --review none --tests none "$TMP/wt-leftover" fix "Leftover" >/dev/null; out="$(Q run)"
+assert "untracked in the worktree: the file is still there" test "$(cat "$TMP/wt-leftover/notes.txt")" = notes
+assert "untracked in the worktree: says it left it" grep -qxF "   left the worktree $TMP/wt-leftover (not clean)" <<<"$out"
+assert_contains "untracked in the worktree: still merged" "$out" "MERGED fix/leftover: #7"
+assert "untracked in the worktree: job in done/" in_done leftover
+git -C "$R" worktree remove --force "$TMP/wt-leftover"; git -C "$R" branch -D -q fix/leftover
+
+# --- a re-queue without a body file keeps the open PR's description; sections after the pass line's stay ---
+reset_pr; mkwt keepbody
+echo OPEN > "$TQ/pr_state"; echo fix/keepbody > "$TQ/pr_branch"
+printf '%s\n' "The PR's own description" "" "## Local end-to-end run" "" "the old pass line" "" \
+  "## Screenshots" "" "a later section" > "$TQ/pr_body"
+Q add --review none --tests none "$TMP/wt-keepbody" fix "Keep body" >/dev/null
+sha="$(git -C "$TMP/wt-keepbody" rev-parse HEAD)"; out="$(Q run)"
+body="$(cat "$TQ/pr_body")"
+assert_contains "open PR, no body file: merged" "$out" "MERGED fix/keepbody: #7"
+assert_contains "open PR, no body file: its description stays" "$body" "The PR's own description"
+assert_contains "open PR, no body file: the fresh pass line" "$body" "Full end-to-end suite passed locally on \`$sha\`"
+assert_contains "a section after the pass line's: stays, with its text" "$body" $'## Screenshots\n\na later section'
+assert_not_contains "a section after the pass line's: the old pass line goes" "$body" "the old pass line"
+assert "a section after the pass line's: one pass section" test "$(grep -c '^## Local end-to-end run$' "$TQ/pr_body")" = 1
+
+# --- the PR failures: create-pr.sh, gh pr create, no PR found; a body that can't be set is only a warning ---
+# prjob <name> [body file]: queues fix/<name> (no reviews) and runs the queue; the output is in $out.
+prjob() {
+  Q add --review none --tests none "$TMP/wt-$1" fix "PR $1" ${2:+"$2"} >/dev/null; out="$(Q run)"
+}
+# create_pr <name> <line>: the branch's scripts/create-pr.sh is just this line.
+create_pr() {
+  printf '#!/usr/bin/env bash\n%s\n' "$2" > "$TMP/wt-$1/scripts/create-pr.sh"
+  git -C "$TMP/wt-$1" commit -qam create-pr
+}
+reset_pr; mkwt prscript; create_pr prscript "exit 1"; prjob prscript
+assert_contains "create-pr.sh fails: says so" "$out" "FAILED fix/prscript: scripts/create-pr.sh failed (log: "
+assert "create-pr.sh fails: job in failed/" in_failed prscript
+assert "events: create-pr.sh fails" test "$(ev fix/prscript 'failed()')" = pr/pr
+assert_not_contains "create-pr.sh fails: no checks" "$(cat "$TQ/gh.log")" "pr checks"
+reset_pr; mkwt prgh; git -C "$TMP/wt-prgh" rm -q scripts/create-pr.sh; git -C "$TMP/wt-prgh" commit -qm rm
+touch "$TQ/create_fail"; prjob prgh
+assert_contains "gh pr create fails: says so" "$out" "FAILED fix/prgh: gh pr create failed (log: "
+assert "gh pr create fails: job in failed/" in_failed prgh
+assert "events: gh pr create fails" test "$(ev fix/prgh 'failed()')" = pr/pr
+assert_not_contains "gh pr create fails: no checks" "$(cat "$TQ/gh.log")" "pr checks"
+reset_pr; mkwt prnone; create_pr prnone "exit 0"; prjob prnone
+assert_contains "no PR after create-pr.sh: says so" "$out" "FAILED fix/prnone: no PR found for fix/prnone (log: "
+assert "no PR after create-pr.sh: job in failed/" in_failed prnone
+assert "events: no PR found" test "$(ev fix/prnone 'failed()')" = pr/pr
+assert_not_contains "no PR after create-pr.sh: no checks" "$(cat "$TQ/gh.log")" "pr checks"
+reset_pr; mkwt editopen; echo OPEN > "$TQ/pr_state"; echo fix/editopen > "$TQ/pr_branch"; echo "old body" > "$TQ/pr_body"
+touch "$TQ/edit_fail"; prjob editopen
+assert "open PR, body not set: warns" grep -qxF "   could not set the body of #7" <<<"$out"
+assert_contains "open PR, body not set: the job goes on" "$out" "MERGED fix/editopen: #7"
+reset_pr; mkwt editnew; touch "$TQ/edit_fail"; prjob editnew "$TQ/body.md"
+assert_contains "new PR from create-pr.sh, body not set: create-pr.sh opened it" "$(cat "$TQ/created.log")" "fix PR editnew"
+assert "new PR from create-pr.sh, body not set: warns" grep -qxF "   could not set the body of #7" <<<"$out"
+assert_contains "new PR from create-pr.sh, body not set: the job goes on" "$out" "MERGED fix/editnew: #7"
 
 finish

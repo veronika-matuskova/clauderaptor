@@ -1103,7 +1103,8 @@ assert_contains "plan.md: the planner also reads the request files the request n
    the same folder outside the repo, so read them with `cat`, like the request.'
 assert_contains "the rule: batch planning runs review.sh --plan one after another" "$(grep -n "plan several requests" "$ROOT/claude/rules/pr-queue.md" -A1)" 'for r in <request file>...; do ~/code/clauderaptor/scripts/queue/review.sh --plan <checkout> "$r"; done'
 assert_contains "the rule: batch planning is one after another, never at the same time" "$(grep -n "plan several requests" "$ROOT/claude/rules/pr-queue.md" -A1)" 'one after another, never at the same'
-assert_contains "the rule: batch planning names the 8 GB limit" "$(grep -n "plan several requests" "$ROOT/claude/rules/pr-queue.md" -A1)" 'time (WSL has 8 GB)'
+assert_contains "the rule: batch planning says why" "$(grep -n "plan several requests" "$ROOT/claude/rules/pr-queue.md" -A1)" 'time (memory is limited)'
+assert_contains "the rule: --plan's exit 1 also means hard sniff flags" "$(tr '\n' ' ' < "$ROOT/claude/rules/pr-queue.md" | tr -s ' ')" '(exit 1: it has open questions, or its sniff has hard flags)'
 LP2=$'## Later parts\nThese parts are not part of this change.\n- Part 2: the page, about 200 changed lines. It adds `scripts/queue/x.sh`.\n  Uses: `tests/test_notes.sh`\n  Leaves: new `render_page()` and the new flag `--page`\n'
 brief_text ready | LP="$LP2" awk '/^## Risk/{print ENVIRON["LP"]} {print}' > "$STUB/result"; out="$(rv --plan "$M" "$TMP/request.md")"; lfile="$(saved_of "$out")"
 assert_contains "fix 1: a later part's Leaves: with a new function and flag: exit 0" "$out" "exit=0"

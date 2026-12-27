@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs a command with a cap on its processes and memory, so that a runaway (a fork bomb, a leak) is stopped
-# inside the cap instead of filling the machine (WSL has 8 GB):
+# inside the cap instead of filling the machine:
 #   capped.sh <command...>
 # The command runs in a systemd user scope of its own, which every process it starts stays in, setsid or not.
 # TasksMax=$CAP_TASKS (default 2000) caps its processes and threads, MemoryMax=$CAP_MEMORY (default 4G) its

@@ -145,10 +145,13 @@ if f('thinking.enabled') == 'true':
     emit('', f('effort.level'))
 emit('', ' | ')
 used = num(f('context_window.total_input_tokens'))
+size = num(f('context_window.context_window_size'))
+# Not used_percentage: that counts against the auto-compact window, not the context window shown next to it
+pct = used * 100 / size if size > 0 else 0
 color = '38;5;167' if used > 500000 else '38;5;214' if used > 200000 else '38;5;226' if used > 100000 else '38;5;114'
-emit('', bar(f('context_window.used_percentage'), color))
+emit('', bar(pct, color))
 emit('', ' | ')
-emit('', f"{tok(f('context_window.total_input_tokens'))}/{tok(f('context_window.context_window_size'))} ({i(f('context_window.used_percentage'))}%)")
+emit('', f"{tok(f('context_window.total_input_tokens'))}/{tok(f('context_window.context_window_size'))} ({i(pct)}%)")
 emit('', ' | '); emit('', dur(f('cost.total_duration_ms')))
 emit('', ' | '); emit('', f"${num(f('cost.total_cost_usd')):.2f}")
 out.append('\n')

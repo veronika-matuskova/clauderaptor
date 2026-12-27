@@ -64,6 +64,10 @@ err="$(cat "$TMP/err")"
 # block <repo>: that repo's lines of $out
 block() { awk -v h="== $1" '/^== / { on = ($0 == h) } on' <<<"$out"; }
 gone="$(block gone)"
+dirtyb="$(block dirty)"
+assert_contains "dirty in sync: says so" "$dirtyb" "branch main: in sync with origin/main (apart from local changes)"
+assert_not_contains "dirty in sync: not clean" "$dirtyb" "clean, up to date"
+assert_contains "dirty in sync: commit advice" "$dirtyb" "   -> commit or stash them: cd repos/dirty && git add -p && git commit"
 assert_contains "gone upstream: says so" "$gone" "   branch topic: its upstream origin/topic is gone (deleted on the remote)"
 assert_contains "gone upstream: advice"  "$gone" "   -> if it was merged, switch to another branch; if not, publish it again: cd repos/gone && git push -u origin topic"
 assert_contains "gone upstream: changes" "$gone" "branch topic: 1 uncommitted change(s)"
@@ -79,6 +83,7 @@ assert_contains "detached: file"         "$detached" "?? file.txt"
 assert_contains "detached: other branch" "$detached" "other branch wip: not pushed (no upstream)"
 assert_not_contains "detached: an in-sync branch is not listed" "$detached" "other branch main"
 assert_not_contains "detached: no commit advice" "$detached" "commit or stash"
+assert "detached: no branch status line" test "$(grep -c '^   branch ' <<<"$detached")" = 0
 noup="$(block noup)"
 assert_contains "no upstream: says so"      "$noup" "branch topic has no upstream"
 assert_contains "no upstream: advice"       "$noup" "cd repos/noup && git push -u origin topic"

@@ -54,6 +54,8 @@ What needs tests, for every kind of finding below and in the suite audit:
      guards the shared test infrastructure (a local database stack, a mail catcher, fixed ports): let the repo's
      e2e setup start what it needs, under the lock, and nothing else. If it can't run from the copy, or the run
      times out, list it under "Not checked".
+     When your last e2e run has ended, also if it failed or timed out, stop the stack that it started, with the
+     repo's own stop command under the lock; leave a stack that was already up.
    - A mutation that no test catches is a finding.
 2. Missing tests: new or changed behaviour that no test checks, including the error paths and edge cases the
    change adds.

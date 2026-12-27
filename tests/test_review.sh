@@ -272,7 +272,19 @@ rm "$W/new.txt"; commit 8; echo "git -C '$TMP/repo' checkout -q -b other" > "$ST
 assert_contains "main checkout switched -> exit 2" "$(rv "$W")" "moved or changed during the review"
 git -C "$TMP/repo" checkout -q main; commit 9; echo "git -C '$W' switch -q -c other-wt" > "$STUB/hook"
 assert_contains "worktree switched branch -> exit 2" "$(rv "$W")" "moved or changed during the review"
-git -C "$W" switch -q feat/notes; echo "echo x >> '$TMP/repo/tracked.txt'" > "$STUB/hook"
+git -C "$W" switch -q feat/notes
+# A commit made in the worktree during a review: the tree stays clean and the branch the same, only HEAD moves.
+# Neither the code review nor the test review is saved, under the old commit or the new one.
+for kind in code tests; do
+  commit "9-$kind"; echo "git -C '$W' commit -q --allow-empty -m during" > "$STUB/hook"
+  if [ "$kind" = tests ]; then out="$(rv --tests "$W")"; else out="$(rv "$W")"; fi
+  new="$(git -C "$W" rev-parse --short=12 HEAD)"
+  assert "commit during the $kind review: the hook committed" test "$new" != "$sha"
+  assert_contains "commit during the $kind review -> exit 2" "$out" "exit=2"
+  assert_contains "commit during the $kind review: says why" "$out" "moved or changed during the review"
+  assert "commit during the $kind review: nothing saved" test -z "$(find "$REVIEW_DIR" -name "*-$sha-*" -o -name "*-$new-*")"
+done
+echo "echo x >> '$TMP/repo/tracked.txt'" > "$STUB/hook"
 assert_contains "edits in the main checkout are fine" "$(rv "$W")" "exit=0"
 git -C "$TMP/repo" checkout -q -- tracked.txt
 commit 10; echo "sleep 5" > "$STUB/hook"
@@ -1830,5 +1842,104 @@ for r in NULL '' $' \n'; do
   assert "A13 (23): result ${r@Q}: the report alone is saved" test "$(below "$(code_file)")" = $'No findings.\nVerdict: ready'
 done
 rm "$STUB/json"
+
+# --- user rule files for the main session only (request 69): left out and named in one line; a repo's never are ---
+MARK='<!-- main session only -->'; READ_THEM="Read them only if the change touches what they describe."
+LEFT="Left out, because they are for the main session:"
+rm -f "$STUB/hook" "$STUB/fail"; printf 'Counts: mutation 0\nVerdict: ready\n' > "$STUB/result"
+MR="$TMP/mainrepo"; git init -q -b main "$MR"; mkdir -p "$MR/deep" "$MR/.claude/rules"
+printf '%s\nMarked repo rule: deep.\n' "$MARK" > "$MR/deep/CLAUDE.md"
+printf '%s\nMarked repo rule: file.\n' "$MARK" > "$MR/.claude/rules/marked.md"
+git -C "$MR" add -A; git -C "$MR" commit -q -m base; git -C "$MR" checkout -q -b feat; git -C "$MR" commit -q --allow-empty -m change
+flat() { tr '\n' ' ' | tr -s ' '; }
+# mrv <config folder> <review.sh args...>: a run with that user config and no cached review; sets $out and $sp
+mrv() { rm -rf "$TMP/main-reviews"; out="$(CLAUDE_CONFIG_DIR="$1" REVIEW_DIR="$TMP/main-reviews" rv "${@:2}")"; sp="$(cat "$STUB/sysprompt" 2>/dev/null)"; }
+C="$TMP/main-config"; mkdir -p "$C/rules/team"; echo "Kept rule: first." > "$C/rules/a.md"
+
+mrv "$C" "$MR"
+assert_contains "A4 (69): no marked file: the rules are there" "$sp" "Kept rule: first."
+assert_not_contains "A4 (69): no marked file: no line" "$sp" "Left out, because"
+
+printf '%s\n# Hidden one\n' "$MARK" > "$C/rules/b.md"; echo "Kept rule: last." > "$C/rules/z.md"
+mrv "$C" "$MR"
+assert_not_contains "A1 (69): a marked file's text is left out" "$sp" "Hidden one"
+assert_not_contains "A1 (69): and its heading" "$sp" "## The user's rules/b.md"
+assert_contains "A1 (69): one line names it, after the user's files and before the repo's" "$sp" "Kept rule: last.
+
+$LEFT $C/rules/b.md. $READ_THEM
+
+## The repo's "
+assert_contains "A1 (69): the file before it is included" "$sp" "Kept rule: first."
+assert_contains "A6 (69): a repo's marked CLAUDE.md is included" "$sp" "Marked repo rule: deep."
+assert_contains "A6 (69): a repo's marked .claude/rules file is included" "$sp" "Marked repo rule: file."
+left="$(grep -F "Left out, because" <<<"$sp")"
+assert_not_contains "A6 (69): the line doesn't name the CLAUDE.md" "$left" "CLAUDE.md"
+assert_not_contains "A6 (69): the line doesn't name the .claude/rules file" "$left" "marked.md"
+
+printf '%s\n# Hidden two\n' "$MARK" > "$C/rules/team/c.md"
+printf 'Line one.\n%s\nKept: marker on line 2.\n' "$MARK" > "$C/rules/line2.md"
+printf '%s and more\nKept: marker plus text.\n' "$MARK" > "$C/rules/more.md"
+printf ' %s\nKept: a space before.\n' "$MARK" > "$C/rules/space1.md"
+printf '%s \nKept: a space after.\n' "$MARK" > "$C/rules/space2.md"
+mrv "$C" "$MR"
+assert_contains "A2 (69): two marked files, in order, in one line" "$sp" "$LEFT $C/rules/b.md, $C/rules/team/c.md. $READ_THEM"
+assert "A2 (69): the line is there once" test "$(grep -c "Left out, because" <<<"$sp")" = 1
+assert_contains "A5 (69): a marker on line 2 doesn't count" "$sp" "## The user's rules/line2.md
+
+Line one.
+$MARK
+Kept: marker on line 2."
+assert_contains "A5 (69): a first line of the marker plus text doesn't count" "$sp" "## The user's rules/more.md
+
+$MARK and more
+Kept: marker plus text."
+assert_contains "A5 (69): nor the marker with a space before it" "$sp" "Kept: a space before."
+assert_contains "A5 (69): nor the marker with a space after it" "$sp" "Kept: a space after."
+
+echo "The request." > "$TMP/main-request.md"; echo "Claims." > "$TMP/main-input.md"
+printf '1. important: a.js:3: x.\nVerdict: needs changes\n' > "$TMP/main-review.md"
+touch "$STUB/sniff_plain"
+for kind in code tests suite judge plan sniff; do
+  case "$kind" in
+    code) set -- "$MR" ;;
+    judge) set -- --judge "$MR" "$TMP/main-review.md" ;;
+    plan) set -- --plan "$MR" "$TMP/main-request.md" ;;
+    sniff) set -- --sniff "$MR" HEAD "$TMP/main-input.md" ;;
+    *) set -- "--$kind" "$MR" ;;
+  esac
+  mrv "$C" "$@"
+  assert_contains "A3 (69): $kind: the line" "$sp" "$LEFT $C/rules/b.md, $C/rules/team/c.md. $READ_THEM"
+  assert_not_contains "A3 (69): $kind: not the marked files' text" "$sp" "# Hidden"
+  case "$kind" in tests|judge)
+    assert_contains "A11 (69): $kind: told to stop the e2e stack it started" "$(flat < "$STUB/args")" \
+      "When your last e2e run has ended, also if it failed or timed out, stop the stack that it started, with the repo's own stop command under the lock; leave a stack that was already up." ;;
+  esac
+done
+rm "$STUB/sniff_plain"
+
+# c.md comes right after b.md, a readable marked file: b.md's first line must not stand in for c.md's
+printf '%s\n' "$MARK" > "$C/rules/c.md"; chmod 000 "$C/rules/c.md"; mrv "$C" "$MR"; chmod 644 "$C/rules/c.md"
+assert_contains "A7 (69): an unreadable marked file stops the review" "$out" "can't read the rules at"
+assert_contains "A7 (69): unreadable marked file -> exit 2" "$out" "exit=2"
+assert "A7 (69): no session for it" test ! -f "$STUB/args"
+
+rm -r "$C/rules"; mkdir "$C/rules"; : > "$C/rules/empty.md"; printf '%s' "$MARK" > "$C/rules/only.md"
+mrv "$C" "$MR"
+assert_contains "A8 (69): an empty file and a marker with no newline: the review runs" "$out" "exit=0"
+assert_contains "A8 (69): only the marker-only file is named" "$sp" "$LEFT $C/rules/only.md. $READ_THEM"
+assert_contains "A8 (69): the empty file is included" "$sp" "## The user's rules/empty.md"
+
+# the real rule files
+rm -r "$C/rules"; ln -s "$ROOT/claude/rules" "$C/rules"; mrv "$C" "$MR"
+for t in "Parallel agents and tests" "Task store" "Knowledge base"; do
+  assert_not_contains "A9 (69): the real rules: not $t" "$sp" "# $t"
+done
+assert_contains "A9 (69): the real rules: the line names the three" "$sp" "$LEFT $C/rules/kb.md, $C/rules/pr-queue.md, $C/rules/tasks.md. $READ_THEM"
+for t in "General rules" Tests; do assert_contains "A9 (69): the real rules: $t" "$sp" $'\n'"# $t"$'\n'; done
+assert_contains "A10 (69): the privacy rule reaches the reviewers" "$(flat <<<"$sp")" \
+  '- Nothing from the knowledge base (`~/code/clauderaptor/kb/`), the task store, `tasks.json` or `tasks/` (titles, descriptions, epic names, file text) goes into a public repo: not its files, tests, commits, PR bodies or issues. Tests use made-up data. Request numbers in commit subjects, such as `(request 28c)`, are fine.'
+for f in kb tasks; do
+  assert_not_contains "A10 (69): $f.md no longer has it" "$(flat < "$ROOT/claude/rules/$f.md")" "public repo"
+done
 
 finish

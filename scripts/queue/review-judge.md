@@ -22,6 +22,8 @@ scratch folder, the e2e lock command and the cap command.
   If it doesn't, use the main checkout's: the folder that contains `git -C <repo> rev-parse --git-common-dir`.
 - Untracked files the tests need (e.g. `.env.test`): copy them from the repo, and never print what's in them.
 - e2e tests only under the lock, at most one run: `timeout 900 <lock command> <e2e command for those specs>`.
+  When your last e2e run has ended, also if it failed or timed out, stop the stack that it started, with the
+  repo's own stop command under the lock; leave a stack that was already up.
 
 ## For every blocking finding
 Blocking: `important` (or a broken repo rule) in a code review, `must-fix` in a test review. Check each one:

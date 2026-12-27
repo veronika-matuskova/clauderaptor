@@ -1,3 +1,4 @@
+<!-- main session only -->
 # Parallel agents and tests
 
 - When agents work in parallel, merge their branches through `~/code/clauderaptor/scripts/queue/pr-queue.sh`, one at a time per

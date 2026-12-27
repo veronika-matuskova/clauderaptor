@@ -42,6 +42,53 @@ assert_contains "other branch"      "$out" "other branch wip: not pushed (no ups
 assert_contains "non-git skipped"   "$out" "not a git repo, skipping"
 assert "never pushes by itself" test "$(git -C "$TMP/remote.git" rev-list --count main)" = 2
 
+# A current branch with no counts to show (upstream deleted on the remote, detached HEAD, no upstream) still gets
+# the uncommitted changes and the other branches. Each clone has an unpushed branch 'wip'.
+for r in gone detached noup; do clone "$r"; git -C "$W/repos/$r" branch -q wip; echo x > "$W/repos/$r/file.txt"; done
+git -C "$W/repos/gone" checkout -q -b topic
+git -C "$W/repos/gone" commit -q --allow-empty -m topic
+git -C "$W/repos/gone" push -q -u origin topic
+git -C "$TMP/remote.git" branch -q -D topic   # as after a merged PR; the script's fetch --prune sees it
+git -C "$W/repos/detached" checkout -q --detach
+git -C "$W/repos/noup" checkout -q -b topic
+# Another branch one commit ahead of its upstream
+clone sidework; git -C "$W/repos/sidework" checkout -q -b side
+git -C "$W/repos/sidework" push -q -u origin side
+git -C "$W/repos/sidework" commit -q --allow-empty -m local
+git -C "$W/repos/sidework" checkout -q main
+# A remote that is gone, so the fetch fails
+clone nofetch; git -C "$W/repos/nofetch" remote set-url origin "$TMP/missing.git"
+
+out="$(run 2>"$TMP/err")"
+err="$(cat "$TMP/err")"
+# block <repo>: that repo's lines of $out
+block() { awk -v h="== $1" '/^== / { on = ($0 == h) } on' <<<"$out"; }
+gone="$(block gone)"
+assert_contains "gone upstream: says so" "$gone" "   branch topic: its upstream origin/topic is gone (deleted on the remote)"
+assert_contains "gone upstream: advice"  "$gone" "   -> if it was merged, switch to another branch; if not, publish it again: cd repos/gone && git push -u origin topic"
+assert_contains "gone upstream: changes" "$gone" "branch topic: 1 uncommitted change(s)"
+assert_contains "gone upstream: file"    "$gone" "?? file.txt"
+assert_contains "gone upstream: other branch" "$gone" "other branch wip: not pushed (no upstream)"
+assert_not_contains "gone upstream: no pull advice" "$gone" "git pull"
+assert_not_contains "gone upstream: no diverged"    "$gone" "diverged"
+assert "gone upstream: the publish advice is the only push" test "$(grep -c 'git push' <<<"$gone")" = 1
+detached="$(block detached)"
+assert_contains "detached: sha" "$detached" "detached HEAD at $(git -C "$W/repos/detached" rev-parse --short HEAD)"
+assert_contains "detached: changes"      "$detached" "   1 uncommitted change(s)"
+assert_contains "detached: file"         "$detached" "?? file.txt"
+assert_contains "detached: other branch" "$detached" "other branch wip: not pushed (no upstream)"
+assert_not_contains "detached: an in-sync branch is not listed" "$detached" "other branch main"
+assert_not_contains "detached: no commit advice" "$detached" "commit or stash"
+noup="$(block noup)"
+assert_contains "no upstream: says so"      "$noup" "branch topic has no upstream"
+assert_contains "no upstream: advice"       "$noup" "cd repos/noup && git push -u origin topic"
+assert_contains "no upstream: changes"      "$noup" "branch topic: 1 uncommitted change(s)"
+assert_contains "no upstream: other branch" "$noup" "other branch wip: not pushed (no upstream)"
+assert_not_contains "stderr: no integer errors" "$err" "integer expected"
+assert_not_contains "stderr: no fatal"          "$err" "fatal"
+assert_contains "other branch ahead" "$(block sidework)" "other branch side: [ahead 1] vs origin/side"
+assert_contains "fetch failure"      "$(block nofetch)" "(fetch failed; remote info may be stale)"
+
 # Empty repos/: lists GitHub repos via gh and clones what the user types
 E="$TMP/empty"; mkdir -p "$E/bin" "$E/scripts/setup"; cp "$ROOT/scripts/setup/check-repos.sh" "$E/scripts/setup/"
 cat > "$E/bin/gh" <<EOF

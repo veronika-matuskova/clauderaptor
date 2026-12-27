@@ -35,7 +35,8 @@
 #      add --brief <file> (a brief from review.sh --plan, approved by the user) gives both reviews the change's
 #      requirements and acceptance criteria, which they check it against, and the judge, which checks the
 #      findings that name a criterion (REVIEW_BRIEF). A re-queue of the branch keeps its --review, --tests and
-#      --brief: the brief only from its latest job, if that one didn't merge (--brief none drops it). The job waits for both reviews, even when one
+#      --brief: the brief only from its latest job, if that one didn't merge (--brief none drops it). It replaces
+#      the branch's older queued jobs only once the new one is stored. The job waits for both reviews, even when one
 #      fails early, so the branch's agent gets all the findings in one round. A review that didn't run fails
 #      the job. "Needs changes" from either one goes to a judge (review.sh --judge, a third fresh session),
 #      which keeps only the findings that are real and worth fixing:
@@ -250,26 +251,31 @@ add() {
   if [ "$brief" = none ]; then
     brief=""; old_brief=""; echo "pr-queue: no brief for this job"
   fi
-  # A copy: the earlier job's files may be removed below, before the new job is written.
+  # A copy: a runner may move the earlier job's files before the new job is stored.
   local kept=""
   if [ -z "$brief" ] && [ -n "$old_brief" ]; then
     if ! kept="$(mktemp)" || ! cp "$old_brief" "$kept"; then die "can't keep the brief of the earlier job"; fi
     brief="$kept"; echo "pr-queue: keeping the brief from the earlier job"
   fi
+  # Store the new job first, as .new until it is complete, so that a failure (e.g. a full disk) leaves the old one queued.
+  file="$QUEUE/$(date +%s%N)-${branch//\//-}"
+  unstored() { rm -f "$file.body" "$file.brief" "$file.new" ${kept:+"$kept"}; die "can't store the $1"; }
+  if [ -n "$body" ]; then cp "$body" "$file.body" || unstored body; fi
+  if [ -n "$brief" ]; then cp "$brief" "$file.brief" || unstored brief; fi
+  printf 'worktree=%s\nbranch=%s\ntype=%s\ndescription=%s\nreview=%s\ntests=%s\n' "$wt" "$branch" "$type" "$desc" "$review" "$tests" > "$file.new" || unstored job
+  mv "$file.new" "$file.job" || unstored job
+  if [ -n "$kept" ]; then rm -f "$kept"; fi
   # Re-queueing a branch (after a fix) replaces its old job.
   # Its event: job_failed, replaced (no sha: the job file doesn't keep its commit; its job_queued has it).
+  # Only older jobs (the name starts with the time): two adds at once must not delete each other's job.
   while read -r job; do
+    [[ "$job" < "$file.job" ]] || continue
     EV_REPO="$REPO" EV_BRANCH="$branch" EV_JOB_ID="$(basename "${job%.job}")" EV_SHA="" emit job_failed step=queue reason=replaced
     rm -f "$job" "${job%.job}.body" "${job%.job}.brief"
   done < <(jobs_for "$QUEUE" "$branch")
   if [ -n "$(jobs_for "$RUNNING" "$branch")" ]; then
     echo "pr-queue: $branch is being processed now; this commit is queued to follow (its worktree and branch are kept)"
   fi
-  file="$QUEUE/$(date +%s%N)-${branch//\//-}"
-  if [ -n "$body" ]; then cp "$body" "$file.body"; fi
-  if [ -n "$brief" ]; then cp "$brief" "$file.brief" || die "can't store the brief"; fi
-  if [ -n "$kept" ]; then rm -f "$kept"; fi
-  printf 'worktree=%s\nbranch=%s\ntype=%s\ndescription=%s\nreview=%s\ntests=%s\n' "$wt" "$branch" "$type" "$desc" "$review" "$tests" > "$file.job"
   EV_REPO="$REPO" EV_BRANCH="$branch" EV_JOB_ID="$(basename "$file")" EV_SHA="$(git -C "$wt" rev-parse HEAD 2>/dev/null)" \
     emit job_queued review:opt="$review" tests:opt="$tests" type="$type"
   echo "pr-queue: queued $branch ($(find "$QUEUE" -name '*.job' | wc -l) in the queue of $REPO)"

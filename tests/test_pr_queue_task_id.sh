@@ -46,7 +46,7 @@ assert "A1: with the id: an event in the same file" test "$(events)" = 1
 let_in "A1: with the id" fix/431-keep-body
 
 echo "-- A2: near misses, and names of the right form"
-for b in fix/431- 431-x fix-431-x fix/431b-x fix/0-x fix/031-x Fix/431-x fix/431-a/b fix/431--x feat/p3-10-1-x; do
+for b in fix/431- 431-x fix-431-x fix/431b-x fix/0-x fix/031-x Fix/431-x p3/431-x ci-cd/431-x fix/431-a/b fix/431--x feat/p3-10-1-x; do
   rename "$WT" "$b"; addq "$WT" fix x; refused "A2: $b" "$b"
 done
 for b in fix/1-x fix/431-keep-pr-body feat/431-v2.1_b; do
@@ -152,6 +152,7 @@ titled() {
 mkwt once-create once.txt x fix/431-create; mkwt once-gh once.txt x fix/431-gh; nocreate once-gh
 titled create "Keep it (task 431)" "Keep it (task 431)"
 titled gh "Keep it (task 431)" "Keep it (task 431)"
+titled create "Keep it(task 431)" "Keep it(task 431) (task 431)"
 titled create "Keep it (task 43)" "Keep it (task 43) (task 431)"
 titled create "Keep it (task 431) again" "Keep it (task 431) again (task 431)"
 
@@ -184,10 +185,11 @@ for how in fails empty; do
   assert "A14: $how: the warning, printed" grep -qxF "$warning" <<<"$out"
   assert "A14: $how: the warning, logged" grep -qxF "$warning" "$RQ/logs/fix/431-$how.log"
 done
+assert_contains "A14: fails: gh's reason, logged" "$(cat "$RQ/logs/fix/431-fails.log")" "gh: title lookup failed"
 
 echo "-- A15: the switch turns off the refusal and nothing else"
 mkwt old-style
-for v in "" 1; do PR_QUEUE_BRANCH_CHECK="$v" addq "$TMP/wt-old-style" fix x; refused "A15: set to '$v'" fix/old-style; done
+for v in "" 1 false; do PR_QUEUE_BRANCH_CHECK="$v" addq "$TMP/wt-old-style" fix x; refused "A15: set to '$v'" fix/old-style; done
 PR_QUEUE_BRANCH_CHECK=0 addq "$TMP/wt-old-style" fix x; let_in "A15: set to 0" fix/old-style
 reset_pr; mkwt switch switch.txt x fix/431-switch
 export PR_QUEUE_BRANCH_CHECK=0; Q add "$TMP/wt-switch" fix "Keep it" >/dev/null; Q run >/dev/null; unset PR_QUEUE_BRANCH_CHECK

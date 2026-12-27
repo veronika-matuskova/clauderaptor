@@ -15,17 +15,15 @@ check included):
 
 1. Commit all your work. Then start the review with the Bash tool, with both `run_in_background: true` and
    `timeout: 7200000` (2 hours). The review takes up to an hour, and the lock lets one agent's review run at a
-   time on the machine, waiting for it at most 50 minutes (`-w 3000`). The default timeout (10 minutes)
-   stops the review, and the run is lost. If the task has a brief, keep `REVIEW_BRIEF=<brief file>`; if it has
-   none, leave it out.
+   time on the machine, waiting for it at most 50 minutes (`-w 3000`). If the task has a brief, keep
+   `REVIEW_BRIEF=<brief file>`; if it has none, leave it out.
 
        REVIEW_BRIEF=<brief file> flock -w 3000 -E 2 ~/.local/state/pr-queue/agent-review.lock ~/code/clauderaptor/scripts/queue/review.sh --tests <worktree>
 
-   Until it ends, don't edit or commit in the worktree: `review.sh` then fails with "moved or changed during
-   the review".
+   Until it ends, don't edit or commit in the worktree: the run would fail.
 2. When it ends, go by its exit code:
    - 0 (ready): `pr-queue.sh add` the branch as it is, with no new commit. The queue reuses the saved review
-     while the branch's HEAD stays that commit.
+     unless main has moved since: then it merges main first and reviews the tests again.
    - 1 (needs changes) after the first run: fix its must-fix findings, commit, and go back to step 1.
    - 1 (needs changes) after the second run: fix its must-fix findings, commit, then `pr-queue.sh add` with no
      third run. The queue's own test review checks these fixes, so pass `--tests none` only if the queue's last

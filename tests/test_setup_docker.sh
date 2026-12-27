@@ -23,6 +23,7 @@ esac
 exit 0
 EOF
   for c in curl dpkg; do printf '#!/usr/bin/env bash\necho "%s $*" >> "%s"\n' "$c" "$LOG" > "$BIN/$c"; done
+  echo 'echo testarch' >> "$BIN/dpkg"   # a made-up architecture, to find in the apt repo line
   cat > "$BIN/id" <<EOF
 #!/usr/bin/env bash
 # id -nG <user> reads the group database (.groups); id -nG is this process's groups (.procgroups)
@@ -61,6 +62,7 @@ log="$(cat "$LOG")"
 assert "fresh: exits 0" test "$rc" -eq 0
 assert_contains "fresh: adds docker apt repo" "$log" "sudo tee /etc/apt/sources.list.d/docker.list"
 assert_contains "fresh: repo for the os-release codename" "$(cat "$BIN/.tee-docker.list")" "noble stable"
+assert_contains "fresh: repo for dpkg's architecture" "$(cat "$BIN/.tee-docker.list")" "arch=testarch "
 assert_contains "fresh: fetches docker key"   "$log" "curl -fsSL https://download.docker.com/linux/ubuntu/gpg"
 assert_contains "fresh: installs engine"      "$log" "sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
 assert_contains "fresh: joins docker group"   "$log" "sudo usermod -aG docker t"

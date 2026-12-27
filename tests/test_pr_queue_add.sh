@@ -337,6 +337,17 @@ assert "taken job: it isn't marked as replaced" test "$(grep -F "\"$old_id\"" "$
 assert "taken job: it had its queued event"  test "$(grep -F "\"$old_id\"" "$EVENTS" | grep -c job_queued)" = 1
 assert "taken job: the new job is queued"    grep -qx "description=Taken" "$(find "$RQ/queue" -name '*-fix-keepjob.job')"
 assert "taken job: the new job has the kept brief" grep -qx "new brief" "$(find "$RQ/queue" -name '*-fix-keepjob.brief')"
+# The same while add asks gh for the PR's body (the "Not proven:" check of a re-queue without a body file).
+old="$(find "$RQ/queue" -name '*-fix-keepjob.job')"; mkdir -p "$TQ/ghtake"
+# shellcheck disable=SC2016  # expands in the stub
+printf '#!/usr/bin/env bash\ncase "$*" in *"--json body"*) mv %q.* %q ;; esac\nexec %q "$@"\n' "${old%.job}" "$RQ/running/" "$TQ/bin/gh" > "$TQ/ghtake/gh"
+chmod +x "$TQ/ghtake/gh"; echo OPEN > "$TQ/pr_state"; echo "Not proven: none" > "$TQ/pr_body"
+out="$(PATH="$TQ/ghtake:$TQ/bin:$PATH" bash "$ROOT/scripts/queue/pr-queue.sh" add "$TMP/wt-keepjob" fix "Taken at gh" </dev/null 2>&1)"; rc=$?
+assert "taken at gh: the old job was taken"    test ! -e "$old"
+assert "taken at gh: exits 0"                  test "$rc" = 0
+assert "taken at gh: the new job is queued"    grep -qx "description=Taken at gh" "$(find "$RQ/queue" -name '*-fix-keepjob.job')"
+assert "taken at gh: with the kept brief"      grep -qx "new brief" "$(find "$RQ/queue" -name '*-fix-keepjob.brief')"
+rm -f "$TQ/pr_state" "$TQ/pr_body"
 rm -f "$RQ"/running/*
 # Another add, at almost the same moment, stored a newer job before this one removes the branch's jobs.
 older="$(find "$RQ/queue" -name '*-fix-keepjob.job')"; older_id="$(basename "$older" .job)"

@@ -277,16 +277,19 @@ add() {
   if [ -n "$latest" ] && [ "$(dirname "$latest")" != "$RQ/done" ] && [ -f "${latest%.job}.brief" ]; then
     old_brief="${latest%.job}.brief"
   fi
-  if [ "$brief" != none ] && [ -n "$brief$old_brief" ]; then need_not_proven "$wt" "$branch" "$body"; fi
-  if [ "$brief" = none ]; then
-    brief=""; old_brief=""; echo "pr-queue: no brief for this job"
-  fi
-  # A copy: a runner may move the earlier job's files before the new job is stored.
+  # A copy, made before the check below asks gh: a runner may move the earlier job's files before the new job is stored.
   local kept=""
   if [ -z "$brief" ] && [ -n "$old_brief" ]; then
     if ! kept="$(mktemp)" || ! cp "$old_brief" "$kept"; then die "can't keep the brief of the earlier job"; fi
-    brief="$kept"; echo "pr-queue: keeping the brief from the earlier job"
   fi
+  # In a subshell, so that a refusal can remove the copy.
+  if [ "$brief" != none ] && [ -n "$brief$old_brief" ]; then
+    (need_not_proven "$wt" "$branch" "$body") || { rm -f ${kept:+"$kept"}; exit 1; }
+  fi
+  if [ "$brief" = none ]; then
+    brief=""; echo "pr-queue: no brief for this job"
+  fi
+  if [ -n "$kept" ]; then brief="$kept"; echo "pr-queue: keeping the brief from the earlier job"; fi
   # Store the new job first, as .new until it is complete, so that a failure (e.g. a full disk) leaves the old one queued.
   file="$QUEUE/$(date +%s%N)-${branch//\//-}"
   unstored() { rm -f "$file.body" "$file.brief" "$file.new" ${kept:+"$kept"}; die "can't store the $1"; }

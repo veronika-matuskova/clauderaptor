@@ -357,6 +357,8 @@ Runs before every commit via the pre-commit hook, which also scans the staged ch
 - files hidden by the local `.git/info/attributes`, or by a `diff.default.textconv` in your own git config
 - files hidden by `.gitattributes` when git is older than 2.41
 
+Binary files are read as text too, so a very large staged file is slow (90 MB: about 20 s and 1.6 GB of memory), and one over 1 GB is refused, because the scan can't run (exit 2).
+
 Every script needs tests in `tests/test_<name>.sh` (or split into `tests/test_<name>_<part>.sh` files, each starting with a comment on what it covers). `<name>` is the script's file name without its extension, with `-` turned into `_`: `setup-docker.sh` → `tests/test_setup_docker.sh`. `tests/test_tests_exist.sh` fails for a script without them.
 
 The test files and shellcheck run in parallel, each file's output as one block when it ends. `TESTS_JOBS=<n>` sets how many run at once (default: the number of CPUs, at most 8; a value that isn't a positive whole number is warned about and the default used). A missing shellcheck counts as one failed file, and the test files still run; `scripts/setup/setup-tools.sh` installs it.

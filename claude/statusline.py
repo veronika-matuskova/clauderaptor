@@ -161,7 +161,7 @@ emit('', ' | ')
 emit(RED, '✗') if git('status', '--porcelain') else emit('1;38;2;37;153;56', '✓')
 out.append('\n')
 
-# Line 3: rate limits as "label left% - time until reset"
+# Line 3: rate limits as "label left% - time until reset", the prompt cache's countdown, warnings
 def until(v):
     if not v: return ''
     t = math.floor(num(v) - time.time())
@@ -177,7 +177,20 @@ def limit(label, key):
     reset = until(f(f'rate_limits.{key}.resets_at'))
     return f"{label} \x1b[{color}m{left}%\x1b[0m" + (f" - {reset}" if reset else '')
 
+def cache():
+    """How long until the session's prompt cache expires, or '' when Claude Code reports no cache."""
+    if f('prompt_cache.caching_observed') != 'true': return ''
+    expires = f('prompt_cache.expires_at')
+    left = num(expires) - time.time()
+    if left <= 0:   # no expires_at (null): the last answer used no cache
+        size = i(f('prompt_cache.recache_tokens_if_cold'))
+        return "cache: \x1b[38;5;167mcold" + (f", {tok(size)} to rewrite" if size else '') + "\x1b[0m"
+    color = '38;5;114' if left > 1200 else '38;5;226' if left >= 300 else '38;5;167'
+    return f"cache: \x1b[{color}m{until(expires) if left >= 60 else '<1m'}\x1b[0m"
+
 out.append(limit('7d:', 'seven_day') + ' | ' + limit('5h:', 'five_hour'))
+if cache_left := cache():
+    emit('', ' | ' + cache_left)
 for warning in sync_warning():
     emit('', ' | '); emit(RED, warning)
 

@@ -10,12 +10,12 @@ setup_bin() {
   for c in bash cat grep readlink python3; do ln -s "$(command -v "$c")" "$BIN/$c"; done
   echo "t adm" > "$BIN/.groups"; echo "t adm docker" > "$BIN/.procgroups"
   printf 'ID=ubuntu\nUBUNTU_CODENAME=noble\n' > "$BIN/.os-release"; mkdir -p "$BIN/.systemd"
-  # sudo: logs, swallows stdin for tee, and fakes apt-get install / usermod / systemctl enable
+  # sudo: logs, saves tee's input as .tee-<file name>, and fakes apt-get install / usermod / systemctl enable
   cat > "$BIN/sudo" <<EOF
 #!/usr/bin/env bash
 echo "sudo \$*" >> "$LOG"
 case "\$1 \$2" in
-  "tee "*)              cat >/dev/null ;;
+  "tee "*)              cat > "$BIN/.tee-\${2##*/}" ;;
   "apt-get install")    for c in docker dockerd; do $(command -v cp) "$BIN/docker-stub" "$BIN/\$c"; done ;;
   "usermod -aG")        echo "\$(cat "$BIN/.groups") \$3" > "$BIN/.groups" ;;
   "systemctl enable")   : > "$BIN/.socket" ;;
@@ -60,7 +60,7 @@ out="$(run 2>&1)"; rc=$?
 log="$(cat "$LOG")"
 assert "fresh: exits 0" test "$rc" -eq 0
 assert_contains "fresh: adds docker apt repo" "$log" "sudo tee /etc/apt/sources.list.d/docker.list"
-assert_contains "fresh: repo for the os-release codename" "$log" "dpkg --print-architecture"
+assert_contains "fresh: repo for the os-release codename" "$(cat "$BIN/.tee-docker.list")" "noble stable"
 assert_contains "fresh: fetches docker key"   "$log" "curl -fsSL https://download.docker.com/linux/ubuntu/gpg"
 assert_contains "fresh: installs engine"      "$log" "sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
 assert_contains "fresh: joins docker group"   "$log" "sudo usermod -aG docker t"

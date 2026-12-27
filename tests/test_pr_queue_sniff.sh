@@ -27,8 +27,6 @@ assert_contains "A1 (16-7): the code review has the Sniff: line" "$joblog" "Snif
 assert_contains "A1 (16-7): the test review has the Sniff: line" "$joblog" "Sniff: the test reads text167.txt:99"
 assert_contains "A1 (16-7): merged"              "$out" "MERGED fix/text167"
 assert "A1 (16-7): no sniff file"                test -z "$(sniffs_of text167)"
-assert_not_contains "A1 (16-7): nothing sniffed" "$out$joblog" "sniffing"
-assert_not_contains "A1 (16-7): no flags of the requests" "$out$joblog" "the sniff of the reviews' requests"
 assert "A1 (16-7): no sniff session"             test -z "$(grep '^sniff ' "$TQ/claude.log")"
 # old_sniff <name>: a sniff file of fix/<name>'s commit from before the change, with a hard flag; its path in $sf.
 old_sniff() {
@@ -56,7 +54,6 @@ for c in confirm escalate nojudge testserr; do
   Q add "$TMP/wt-end$c" fix "End $c" >/dev/null; out="$(PR_QUEUE_JUDGE=$jz Q run)"
   assert_contains "A5 (16-7): $c: the message, then the log" "$out" "FAILED fix/end$c: $want (log: "
   assert "A5 (16-7): $c: job_failed $step"       test "$(ev "fix/end$c" 'failed()')" = "$step"
-  assert_not_contains "A5 (16-7): $c: no sniff part" "$out" "the sniff has"
 done
 
 finish

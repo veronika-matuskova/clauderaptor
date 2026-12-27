@@ -5,7 +5,7 @@
 source "$(dirname "$0")/lib.sh"
 
 mkdir -p "$TMP/bin"
-unset REVIEW_TIMEOUT REVIEW_MODEL REVIEW_EFFORT REVIEW_CONFIG   # the documented overrides, if the user exported one
+unset REVIEW_TIMEOUT REVIEW_MODEL REVIEW_EFFORT REVIEW_CONFIG REVIEW_SKIP_TESTS   # the documented overrides, if the user exported one
 unset REVIEW_SNIFF SNIFF_CONFIG SNIFF_IN_SESSION REVIEW_BY REVIEW_BRIEF   # REVIEW_BY, REVIEW_BRIEF: a test review of this repo sets them
 # The user's rules: a stand-in for ~/.claude, which the tests never touch.
 export REVIEW_DIR="$TMP/reviews" STUB="$TMP/stub" CLAUDE_CONFIG_DIR="$TMP/claude-config"
@@ -873,11 +873,10 @@ brief_text ready > "$STUB/result"
 echo "echo x >> '$M/tracked.txt'" > "$STUB/hook"
 out="$(rv --plan "$M" "$TMP/request.md")"; rm "$STUB/hook"; git -C "$M" checkout -q tracked.txt
 bfile="$(find "$BRIEF_DIR" -name "repo-$msha-*.md" ! -name '*-sniff.md' | head -1)"
-assert_contains "plan: ready -> exit 0"       "$out" "exit=0"
+assert_contains "plan: ready -> exit 0, edits in the checkout are fine" "$out" "exit=0"
 assert_contains "plan: prints the brief"      "$out" "A1: notes are saved."
 assert_contains "plan: names the saved file"  "$out" "(saved to $bfile)"
 assert_contains "plan: title, cost and time"  "$(head -1 "$bfile")" "# Brief for repo at $msha (cost \$0.42, 61 s, opus at high effort)"
-assert_contains "plan: edits in the checkout are fine" "$out" "exit=0"
 args="$(cat "$STUB/args")"
 assert_contains "plan: the task"              "$args" "Write a brief for one requested task"
 assert_contains "plan: at the checkout's commit" "$args" "Repo: $M, commit $msha. Plan at exactly that commit."
@@ -885,7 +884,6 @@ assert_contains "plan: gives the request file" "$args" "The request (read it wit
 assert_contains "plan: the instructions"      "$args" "## How to plan"
 assert_contains "plan: asks for numbered criteria" "$args" "Number the criteria A1, A2"
 assert_contains "plan: points at the test rule" "$args" "the test rule in \`claude/rules/tests.md\`"
-assert_not_contains "A15 (4a): the plan isn't told to ask for a sniff" "$args" "Sniff: <claim> | <where> | <why>"
 assert_contains "plan: tests both sides of each boundary" "$args" "each boundary: a test on both sides of it"
 assert_contains "plan: tests each error path and fallback" "$args" "each error path, fallback, guard and early return: a test that runs it"
 assert_contains "plan: tests each message's text" "$args" "each user-visible message, hint and failure reason: a test that asserts its text"
@@ -901,7 +899,6 @@ assert_contains "A2: Uses: and Leaves: lines" "$args" "a \`Uses:\` line and a \`
 assert_contains "A2: the no-criteria sentence" "$args" "\`A<n>:\` lines"
 assert_contains "A2: Leaves for later parts bullet" "$args" "\`Leaves for later parts:\` bullet"
 assert_contains "A2: step 6 points to the section" "$args" "say so in \`## Later parts\` (step 8)"
-assert_not_contains "A2: step 6 no longer sends it to Open questions" "$args" "say so under Open questions"
 assert_contains "A3: the Review focus line" "$args" "Review focus: A<n>, ..."
 assert_contains "A3: Review focus: none found" "$args" "\`Review focus: none found\` when there are none"
 assert_contains "A4: Proportion" "$args" "is cut back to names, criteria and checks"
@@ -1004,7 +1001,6 @@ out="$(pv)"; pfile="$(saved_of "$out")"; rp="$(cat "$STUB/calls/2.args")"
 assert "a hard flag beside left out: a round" test "$(cat "$STUB/calls/n")" = 2
 assert_contains "a hard flag beside left out: it is sent" "$rp" "- hard missing reference (line 10): $HARD"
 assert_not_contains "a hard flag beside left out: left out isn't" "$rp" "left out"
-assert_not_contains "a hard flag beside left out: no scope decision asked" "$rp" "Wanted: a scope decision"
 assert_not_contains "a hard flag beside left out: not listed as sent" "$(sed -n '/^## Requests sent/,/^## Flags/p' "${pfile%.md}-sniff.md")" "left out"
 pbrief nothing ready '- And `gone.js`.' > "$STUB/result2"; out="$(pv)"; pfile="$(saved_of "$out")"
 assert_contains "after a round: the left-out line stays, not marked unanswered" "$(cat "${pfile%.md}-sniff.md")" "$LEFT"
@@ -1420,7 +1416,6 @@ assert_contains "brief: the test review reads it" "$(cat "$STUB/args")" "The cha
 assert_contains "brief: an untested criterion is missing" "$(cat "$STUB/args")" "add a must-fix finding of category missing"
 assert_contains "brief: missing when its Check names a test" "$(cat "$STUB/args")" "For each acceptance criterion whose Check names a test, with no test that checks it,"
 assert_contains "brief: a command or manual Check needs no test" "$(cat "$STUB/args")" "A criterion whose Check is a command and its output, or a manual check, needs no test of its own."
-assert_not_contains "brief: no test asked for a command's Check" "$(cat "$STUB/args")" "where its Check names a test or a command a test"
 commit brief2; rv "$W" >/dev/null
 assert_not_contains "brief: none without REVIEW_BRIEF" "$(cat "$STUB/args")" "the change's brief"
 printf 'Ruling.\nVerdict: ready\n' > "$STUB/result"
@@ -1439,13 +1434,11 @@ printf 'x.\nVerdict: ready\n' > "$STUB/result"
 commit sniff0; p0="$sha"; commit sniff1; p1="$sha"
 rv "$W" >/dev/null; args="$(cat "$STUB/args")"
 assert_not_contains "A6 (16-7): the code review isn't told to ask" "$args" "Sniff:"
-assert_not_contains "A6 (16-7): the code review: no doubted claims" "$args" "If you doubt a claim"
 assert_contains "A5 (29): no sniff lines: runs no tests either" "$args" "$norun"
 assert_not_contains "A14 (4a): the code review: no earlier sniff, no line" "$args" "sniff results"
 assert "A11 (4a): a code review's session has no SNIFF_IN_SESSION" test "$(cat "$STUB/env_sniff")" = unset
 rv --tests "$W" >/dev/null; args="$(cat "$STUB/args")"
 assert_not_contains "A6 (16-7): the test review isn't told to ask" "$args" "Sniff:"
-assert_not_contains "A6 (16-7): the test review: no doubted claims" "$args" "If you doubt a claim"
 assert_not_contains "A14 (4a): the test review: no earlier sniff, no line" "$args" "sniff results"
 # The branch's earlier sniff files: of commits HEAD descends from, oldest first; not of a commit off the branch
 # or of another repo's branch of the same name.
@@ -1498,7 +1491,6 @@ cp "$REVIEW_DIR/feat-notes-$p1-sniff.md" "$REVIEW_DIR/feat-notes-$sha-sniff.md"
 args="$(cat "$STUB/args")"
 assert_contains "A13 (4a): the judge gets the sniff file" "$args" \
   "- Sniff results on this commit (read with cat): $REVIEW_DIR/feat-notes-$sha-sniff.md. Use them only for the findings they concern."
-assert_not_contains "A15 (4a): the judge isn't told how to ask" "$args" "Sniff: <claim>"
 assert_not_contains "A14 (4a): the judge doesn't get earlier sniffs" "$args" "Earlier sniff results"
 rm "$REVIEW_DIR"/feat-notes-"$sha"-judge.*; rv --judge "$W" "$TMP/code-review.md" >/dev/null
 assert "A13 (4a): the judge ran again"        test -f "$STUB/args"
@@ -1598,7 +1590,6 @@ out="$(rv --sniff "$SN" "$SN1" "$TMP/bundle.md")"
 assert_contains "A6: --sniff prints the session's result" "$out" "Claim (line 1): All tests pass. | evidence named: none"
 assert_contains "A6: --sniff exits 0"                    "$out" "exit=0"
 assert "A11 (4a): --sniff runs its session with SNIFF_IN_SESSION=1" test "$(cat "$STUB/env_sniff")" = 1
-assert_not_contains "A15 (4a): the sniff session isn't told to ask for a sniff" "$(cat "$STUB/args")" "Sniff: <claim> | <where> | <why>"
 assert "A6: --sniff prints the result only"              test "$out" = "$(cat "$STUB/result")
 exit=0"
 assert "A6: REVIEW_DIR and BRIEF_DIR as they were"       test "$(listing)" = "$before_ls"

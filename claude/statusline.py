@@ -121,14 +121,6 @@ def dur(ms):
     h, mm = divmod(m, 60)
     return f"{h}h {mm}m" if mm else f"{h}h"
 
-def rel(v):
-    if not v: return ''
-    diff = math.floor(num(v) - time.time())
-    if diff <= 0: return ''
-    if diff < 60: return f"T-{diff}s"
-    if diff < 3600: return f"T-{diff // 60}m{diff % 60:02d}s"
-    return f"T-{diff // 3600}h{(diff % 3600) // 60:02d}m"
-
 def git(*args):
     cwd = f('workspace.current_dir') or f('cwd')
     if not cwd: return ''

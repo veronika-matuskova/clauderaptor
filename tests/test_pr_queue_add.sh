@@ -384,9 +384,10 @@ reset_pr; rm -f "$RQ"/queue/*; mkwt np; mkdir -p "$TMP/np-tmp"
 printf '# Brief: np\n' > "$TMP/np-brief.md"
 B="$TMP/np-body.md"
 why="which a job with a brief needs"; fine='("Not proven: none" is fine)'
-no_file="pr-queue: the body file $B has no \"Not proven:\" line, $why: add one $fine"
+out_of='outside a "Local end-to-end run" section'
+no_file="pr-queue: the body file $B has no \"Not proven:\" line, $why: add one $out_of $fine"
 no_pr="pr-queue: fix/np has no body file and gh shows no open PR, so there is no \"Not proven:\" line, $why: pass a body file with one $fine"
-no_line="pr-queue: the body of the open PR #7 has no \"Not proven:\" line, $why: add one to the PR or pass a body file with one $fine"
+no_line="pr-queue: the body of the open PR #7 has no \"Not proven:\" line, $why: add one to the PR, $out_of, or pass a body file with one $fine"
 unread="pr-queue: can't read the body of the open PR #7 to find its \"Not proven:\" line, $why: pass a body file with one $fine"
 # np_add [<body file>]: queues fix/np with the brief, from a folder that is no checkout; sets out and rc.
 np_add() { out="$(cd "$TMP/plain" && TMPDIR="$TMP/np-tmp" Q add --brief "$TMP/np-brief.md" "$TMP/wt-np" fix "Np" "$@")"; rc=$?; }
@@ -445,6 +446,33 @@ for line in 'This is not proven: none' 'See the Not proven: line' 'A3 (not prove
   assert "not proven: refused: $line" test "$out" = "$no_file"
   rm -f "$RQ"/queue/*
 done
+
+# `run` drops the old "Local end-to-end run" section, so a line in it doesn't count.
+e2e=$'## Local end-to-end run\n\nPassed.'
+inside="Summary"$'\n\n'"$e2e"$'\n\nNot proven: A3'
+later="Summary"$'\n\n'"$e2e"$'\n\n## Notes\n\nNot proven: A3'
+earlier="Summary"$'\n\nNot proven: A3\n\n'"$e2e"
+printf '%s\n' "$inside" > "$B"; np_add "$B"
+assert "not proven: a body file, the line only in the e2e section" test "$out" = "$no_file"
+assert "not proven: a body file, the e2e section: nothing queued" test -z "$(np_jobs)"
+for body in "$later" "$earlier"; do
+  printf '%s\n' "$body" > "$B"; np_add "$B"
+  assert_contains "not proven: a body file, the line outside the e2e section: $(printf '%q' "$body")" "$out" "queued fix/np"
+  rm -f "$RQ"/queue/*
+done
+printf 'Not proven: none\n' > "$TMP/np=body.md"
+out="$(cd "$TMP" && Q add --brief "$TMP/np-brief.md" "$TMP/wt-np" fix "Np" np=body.md)"
+assert_contains "not proven: a body file name with a =" "$out" "queued fix/np"
+rm -f "$RQ"/queue/*
+echo OPEN > "$TQ/pr_state"; printf '%s\n' "$inside" > "$TQ/pr_body"; np_add
+assert "not proven: the PR body, the line only in the e2e section" test "$out" = "$no_line"
+assert "not proven: the PR body, the e2e section: nothing queued" test -z "$(np_jobs)"
+for body in "$later" "$earlier"; do
+  printf '%s\n' "$body" > "$TQ/pr_body"; np_add
+  assert_contains "not proven: the PR body, the line outside the e2e section: $(printf '%q' "$body")" "$out" "queued fix/np"
+  rm -f "$RQ"/queue/*
+done
+rm -f "$TQ/pr_state" "$TQ/pr_body"
 
 # A refused re-queue leaves the queued job as it is.
 echo "Not proven: A2" > "$B"; np_add "$B"

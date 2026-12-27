@@ -76,7 +76,8 @@
 #      A benchmark that fails or prints no number leaves e2e to run without it. PR_QUEUE_SPEED_MAX=0 turns it off;
 #   4. open the PR (scripts/create-pr.sh <type> "<description>" if the repo has it, else gh pr create), or push to
 #      the open one; the body is the body file (else the current one) with a "Local end-to-end run" section for
-#      the commit being pushed, set before the push because CI reads it;
+#      the commit being pushed, set before the push because CI reads it. If the open PR's current body can't be
+#      read, it is left unchanged, with a warning, and the job goes on;
 #   5. wait until GitHub shows that commit as the PR's head, then until its checks are done (a failed or
 #      cancelled check fails the job);
 #   6. squash-merge exactly that commit, then remove the worktree and branch (kept if the branch has newer
@@ -565,9 +566,13 @@ process() {
   pr="$(gh pr view "$BRANCH" --json number,state -q 'select(.state=="OPEN") | .number' 2>/dev/null)"
   local new_pr=""; [ -n "$pr" ] || new_pr=1
   if [ -n "$pr" ]; then
-    if [ -f "$JOB.body" ]; then cp "$JOB.body" "$JOB.base"; else gh pr view "$pr" --json body -q .body > "$JOB.base" 2>>"$LOG"; fi
-    with_line "$JOB.base" "$line" > "$JOB.newbody"
-    gh pr edit "$pr" --body-file "$JOB.newbody" >>"$LOG" 2>&1 || echo "   could not set the body of #$pr" | tee -a "$LOG"
+    # A body that can't be read is left alone: the pass line by itself would replace the description.
+    if [ -f "$JOB.body" ]; then cp "$JOB.body" "$JOB.base"; else gh pr view "$pr" --json body -q .body > "$JOB.base" 2>>"$LOG"; fi \
+      || { echo "   could not read the body of #$pr; left it unchanged" | tee -a "$LOG"; rm -f "$JOB.base"; }
+    if [ -f "$JOB.base" ]; then
+      with_line "$JOB.base" "$line" > "$JOB.newbody"
+      gh pr edit "$pr" --body-file "$JOB.newbody" >>"$LOG" 2>&1 || echo "   could not set the body of #$pr" | tee -a "$LOG"
+    fi
     rm -f "$JOB.base" "$JOB.newbody"
     git push -q origin "$sha:refs/heads/$BRANCH" >>"$LOG" 2>&1 || { failjob pr push "git push failed"; return; }
   elif [ -x scripts/create-pr.sh ]; then

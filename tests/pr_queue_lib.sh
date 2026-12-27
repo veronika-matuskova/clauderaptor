@@ -13,7 +13,8 @@ Q() { PATH="$TQ/bin:$PATH" bash "$ROOT/scripts/queue/pr-queue.sh" "$@" </dev/nul
 # gh: one PR, number 7. Its state, branch and body live in files under $TQ; its head is the branch on origin.
 # $TQ/checks_seq: check results to report, one per call (the last repeats): pass, fail, pending, cancel, none.
 # $TQ/head_lag: report a stale head this many times. $TQ/on_checks: a script run once, at the first checks call.
-# With $TQ/create_fail, `pr create` fails; with $TQ/edit_fail, `pr edit` fails and leaves the body.
+# With $TQ/create_fail, `pr create` fails; with $TQ/edit_fail, `pr edit` fails and leaves the body; with
+# $TQ/body_fail, `pr view --json body` fails.
 cat > "$TQ/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >> "$TQ/gh.log"
@@ -24,7 +25,7 @@ case "$1 $2" in
     case "$5" in
       number,state) [ "$(cat "$TQ/pr_state")" = OPEN ] && echo 7 ;;
       number) echo 7 ;;
-      body) cat "$TQ/pr_body" ;;
+      body) [ -f "$TQ/body_fail" ] && { echo "gh: body lookup failed" >&2; exit 1; }; cat "$TQ/pr_body" ;;
       state) cat "$TQ/pr_state" ;;
       mergeCommit) echo 1234567890abcdef ;;
       headRefOid)
@@ -185,7 +186,7 @@ reset_pr() {
     "$TQ/verdict" "$TQ/tests_verdict" "$TQ/judge_verdict" "$TQ/judge_hang" "$TQ/claude_fail" "$TQ/sync" "$TQ"/started-* "$TQ/sync.log" \
     "$TQ/e2e_nopass" "$TQ/push_reject" "$TQ/awake.pids" "$TQ/awake.args" "$TQ/awake.ended" "$TQ/awake_fail" \
     "$TQ/awake.seq" "$TQ/awake.fds" "$TQ/awake_slow" "$TQ/bench_seq" "$TQ/bench_fail" "$PR_QUEUE_DIR/speed-baseline" \
-    "$TQ/code_sniff" "$TQ/tests_sniff" "$TQ/judge_sniff" "$TQ/create_fail" "$TQ/edit_fail"
+    "$TQ/code_sniff" "$TQ/tests_sniff" "$TQ/judge_sniff" "$TQ/create_fail" "$TQ/edit_fail" "$TQ/body_fail"
   : > "$TQ/gh.log"; : > "$TQ/created.log"; : > "$TQ/npm.log"; : > "$TQ/claude.log"; : > "$TQ/bench.log"
 }
 # code_reviews / test_reviews: the review sessions claude.log shows since the last reset

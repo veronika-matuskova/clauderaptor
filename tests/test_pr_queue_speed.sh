@@ -20,6 +20,7 @@
 #   - a merge keeps a worktree that got an untracked file while the job ran
 #   - a re-queue without a body file keeps the open PR's description; sections after the pass line's stay
 #   - the PR failures (create-pr.sh, gh pr create, no PR found), and a body that can't be set (a warning only)
+#   - an open PR's body that can't be read is left unchanged, with a warning; a body file needs no lookup
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/lib.sh"
 # shellcheck source=tests/pr_queue_lib.sh
@@ -432,5 +433,27 @@ reset_pr; mkwt editnew; touch "$TQ/edit_fail"; prjob editnew "$TQ/body.md"
 assert_contains "new PR from create-pr.sh, body not set: create-pr.sh opened it" "$(cat "$TQ/created.log")" "fix PR editnew"
 assert "new PR from create-pr.sh, body not set: warns" grep -qxF "   could not set the body of #7" <<<"$out"
 assert_contains "new PR from create-pr.sh, body not set: the job goes on" "$out" "MERGED fix/editnew: #7"
+
+# --- an open PR's body that can't be read is left unchanged, with a warning; a body file needs no lookup ---
+# open_pr <name>: PR #7 is open for fix/<name>, and its body can't be read.
+open_pr() {
+  echo OPEN > "$TQ/pr_state"; echo "fix/$1" > "$TQ/pr_branch"; touch "$TQ/body_fail"
+  printf '%s\n' "The PR's own description" "" "## Local end-to-end run" "" "the old pass line" > "$TQ/pr_body"
+}
+reset_pr; mkwt unread; open_pr unread; cp "$TQ/pr_body" "$TQ/pr_body.before"; prjob unread
+assert "open PR, body not read: the body is unchanged" cmp -s "$TQ/pr_body" "$TQ/pr_body.before"
+assert_not_contains "open PR, body not read: no edit" "$(cat "$TQ/gh.log")" "pr edit"
+assert "open PR, body not read: warns" grep -qxF "   could not read the body of #7; left it unchanged" <<<"$out"
+assert_not_contains "open PR, body not read: only that warning" "$out" "could not set the body"
+log="$(cat "$RQ/logs/fix/unread.log")"
+assert_contains "open PR, body not read: the log has gh's error" "$log" "gh: body lookup failed"
+assert_contains "open PR, body not read: the log has the warning" "$log" "could not read the body of #7; left it unchanged"
+assert_contains "open PR, body not read: the job goes on" "$out" "MERGED fix/unread: #7"
+assert "open PR, body not read: no temp body left" test -z "$(find "$RQ" -name '*.base' -o -name '*.newbody')"
+reset_pr; mkwt unreadfile; open_pr unreadfile; prjob unreadfile "$TQ/body.md"
+assert_contains "open PR, body file: used without a lookup" "$(cat "$TQ/pr_body")" "My summary"
+assert_not_contains "open PR, body file: the old description goes" "$(cat "$TQ/pr_body")" "The PR's own description"
+assert_not_contains "open PR, body file: no warning" "$out" "could not read the body"
+assert_contains "open PR, body file: merged" "$out" "MERGED fix/unreadfile: #7"
 
 finish

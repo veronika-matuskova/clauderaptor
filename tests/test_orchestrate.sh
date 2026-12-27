@@ -76,6 +76,9 @@ has "A6: a critical finding in the first round" "$run" "After every judge failur
 has "A9: questions" "$run" 'first look for it in Stop for the user. If it is there, stop' \
   'If the design settles it, or nobody will see the difference' 'answer it yourself. Any other question is a stop too'
 has "A9: the brief" "$run" 'approve it only after checking each criterion against the design'
+brief_item="$(awk '/^## / { run = $0 == "## While it runs"; on = 0 } /^- / { on = run && /^- \*\*A brief:/ } on' "$SKILL" | flat)"
+has "A9: the approved picture" "$brief_item" 'If the design has an approved picture (a mockup or screenshots), open it before you approve' \
+  'compare every size and look the brief sets with it' 'where a rule the planner added differs, correct the brief to match the picture'
 has "A9: the sniff" "$run" "no developing agent starts while the brief's sniff has a flag" \
   '~/code/clauderaptor/scripts/queue/sniff.sh <brief> --brief --repo <checkout>'
 has "A10" "$run" '**One part at a time**' 'Planning, building, reviewing and judging stay with the agents and sessions the rules name' \

@@ -47,7 +47,9 @@ The approval covers this one task only. Another task needs its own `/orchestrate
   recommends an answer. If the design settles it, or nobody will see the difference (a name, a file's place, how a
   test is built), answer it yourself. Any other question is a stop too.
 - **A brief:** approve it only after checking each criterion against the design: nothing the design doesn't have,
-  nothing of this part missing. Splitting a part is yours to decide while the task still delivers the same.
+  nothing of this part missing. If the design has an approved picture (a mockup or screenshots), open it before you
+  approve, and compare every size and look the brief sets with it: where a rule the planner added differs, correct the
+  brief to match the picture. Splitting a part is yours to decide while the task still delivers the same.
 - **A part that can never be complete**, such as a word list or recognising free text: before an agent starts, put this
   limit into the part's request, and check that its brief has it. It is a decision you log, not a stop.
   - What must work is a fixed, written list of examples with their right results. Each one is tested, and a wrong or

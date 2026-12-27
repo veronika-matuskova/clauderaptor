@@ -59,11 +59,23 @@ git -C "$W/repos/sidework" checkout -q main
 # A remote that is gone, so the fetch fails
 clone nofetch; git -C "$W/repos/nofetch" remote set-url origin "$TMP/missing.git"
 
+# More changed files than the list shows
+clone many; for i in 01 02 03 04 05 06 07 08 09 10 11; do echo x > "$W/repos/many/f$i"; done
+
 out="$(run 2>"$TMP/err")"
 err="$(cat "$TMP/err")"
 # block <repo>: that repo's lines of $out
 block() { awk -v h="== $1" '/^== / { on = ($0 == h) } on' <<<"$out"; }
 gone="$(block gone)"
+many="$(block many)"
+assert_contains "long list: counts all"        "$many" "branch main: 11 uncommitted change(s)"
+assert_contains "long list: 10th file listed"  "$many" "?? f10"
+assert_not_contains "long list: 11th file cut" "$many" "?? f11"
+cleanb="$(block clean)"
+assert_not_contains "no changes: no count"         "$cleanb" "uncommitted change"
+assert_not_contains "no changes: no commit advice" "$cleanb" "commit or stash"
+assert_not_contains "gone upstream: current branch not listed as another" "$(block gone)" "other branch topic"
+assert_not_contains "no upstream: current branch not listed as another"   "$(block noup)" "other branch topic"
 dirtyb="$(block dirty)"
 assert_contains "dirty in sync: says so" "$dirtyb" "branch main: in sync with origin/main (apart from local changes)"
 assert_not_contains "dirty in sync: not clean" "$dirtyb" "clean, up to date"

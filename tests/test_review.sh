@@ -272,7 +272,19 @@ rm "$W/new.txt"; commit 8; echo "git -C '$TMP/repo' checkout -q -b other" > "$ST
 assert_contains "main checkout switched -> exit 2" "$(rv "$W")" "moved or changed during the review"
 git -C "$TMP/repo" checkout -q main; commit 9; echo "git -C '$W' switch -q -c other-wt" > "$STUB/hook"
 assert_contains "worktree switched branch -> exit 2" "$(rv "$W")" "moved or changed during the review"
-git -C "$W" switch -q feat/notes; echo "echo x >> '$TMP/repo/tracked.txt'" > "$STUB/hook"
+git -C "$W" switch -q feat/notes
+# A commit made in the worktree during a review: the tree stays clean and the branch the same, only HEAD moves.
+# Neither the code review nor the test review is saved, under the old commit or the new one.
+for kind in code tests; do
+  commit "9-$kind"; echo "git -C '$W' commit -q --allow-empty -m during" > "$STUB/hook"
+  if [ "$kind" = tests ]; then out="$(rv --tests "$W")"; else out="$(rv "$W")"; fi
+  new="$(git -C "$W" rev-parse --short=12 HEAD)"
+  assert "commit during the $kind review: the hook committed" test "$new" != "$sha"
+  assert_contains "commit during the $kind review -> exit 2" "$out" "exit=2"
+  assert_contains "commit during the $kind review: says why" "$out" "moved or changed during the review"
+  assert "commit during the $kind review: nothing saved" test -z "$(find "$REVIEW_DIR" -name "*-$sha-*" -o -name "*-$new-*")"
+done
+echo "echo x >> '$TMP/repo/tracked.txt'" > "$STUB/hook"
 assert_contains "edits in the main checkout are fine" "$(rv "$W")" "exit=0"
 git -C "$TMP/repo" checkout -q -- tracked.txt
 commit 10; echo "sleep 5" > "$STUB/hook"

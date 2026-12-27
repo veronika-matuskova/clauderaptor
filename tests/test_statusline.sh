@@ -179,8 +179,11 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 e = d["hooks"]["SessionStart"]
 assert len(e) == 1 and e[0]["matcher"] == "startup|resume"
-assert e[0]["hooks"] == [{"type": "command", "command": "~/.claude/statusline.py --session-start"}]
-assert d["statusLine"] == {"type": "command", "command": "~/.claude/statusline.py", "refreshInterval": 30}' "$ROOT/claude/settings.json"
+assert e[0]["hooks"] == [{"type": "command", "command": "~/.claude/statusline.py --session-start"}]' "$ROOT/claude/settings.json"
+assert "settings.json runs the status line, every 30 s while idle" python3 -c '
+import json, sys
+assert json.load(open(sys.argv[1]))["statusLine"] == {
+    "type": "command", "command": "~/.claude/statusline.py", "refreshInterval": 30}' "$ROOT/claude/settings.json"
 mkdir -p "$TMP/h/.claude"; ln -s "$SL" "$TMP/h/.claude/statusline.py"
 cmd="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hooks"]["SessionStart"][0]["hooks"][0]["command"])' "$ROOT/claude/settings.json")"
 setsf "failed 2026-11-30T00:00:00+01:00: push failed: x"

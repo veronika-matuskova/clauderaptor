@@ -1867,6 +1867,8 @@ assert_not_contains "A6 (69): the line doesn't name the .claude/rules file" "$le
 printf '%s\n# Hidden two\n' "$MARK" > "$C/rules/team/c.md"
 printf 'Line one.\n%s\nKept: marker on line 2.\n' "$MARK" > "$C/rules/line2.md"
 printf '%s and more\nKept: marker plus text.\n' "$MARK" > "$C/rules/more.md"
+printf ' %s\nKept: a space before.\n' "$MARK" > "$C/rules/space1.md"
+printf '%s \nKept: a space after.\n' "$MARK" > "$C/rules/space2.md"
 mrv "$C" "$MR"
 assert_contains "A2 (69): two marked files, in order, in one line" "$sp" "$LEFT $C/rules/b.md, $C/rules/team/c.md. $READ_THEM"
 assert "A2 (69): the line is there once" test "$(grep -c "Left out, because" <<<"$sp")" = 1
@@ -1879,6 +1881,8 @@ assert_contains "A5 (69): a first line of the marker plus text doesn't count" "$
 
 $MARK and more
 Kept: marker plus text."
+assert_contains "A5 (69): nor the marker with a space before it" "$sp" "Kept: a space before."
+assert_contains "A5 (69): nor the marker with a space after it" "$sp" "Kept: a space after."
 
 echo "The request." > "$TMP/main-request.md"; echo "Claims." > "$TMP/main-input.md"
 printf '1. important: a.js:3: x.\nVerdict: needs changes\n' > "$TMP/main-review.md"
@@ -1901,8 +1905,8 @@ for kind in code tests suite judge plan sniff; do
 done
 rm "$STUB/sniff_plain"
 
-# after b.md, a readable marked one, so that b.md's first line can't stand in for the one that can't be read
-chmod 000 "$C/rules/team/c.md"; mrv "$C" "$MR"; chmod 644 "$C/rules/team/c.md"
+# c.md comes right after b.md, a readable marked file: b.md's first line must not stand in for c.md's
+printf '%s\n' "$MARK" > "$C/rules/c.md"; chmod 000 "$C/rules/c.md"; mrv "$C" "$MR"; chmod 644 "$C/rules/c.md"
 assert_contains "A7 (69): an unreadable marked file stops the review" "$out" "can't read the rules at"
 assert_contains "A7 (69): unreadable marked file -> exit 2" "$out" "exit=2"
 assert "A7 (69): no session for it" test ! -f "$STUB/args"

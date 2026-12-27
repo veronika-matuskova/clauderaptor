@@ -17,6 +17,15 @@
 # start with spaces, a list mark (-, *, +) or heading marks (#), and be bold ("**Not proven:** none"); what follows
 # the colon isn't checked, nor are the single criteria. Without a brief, or with --brief none, the body isn't read.
 #
+# `add` also refuses a branch whose name isn't <type>/<id>-<slug>, e.g. fix/431-keep-pr-body, before it stores anything:
+#   - the type is lower-case letters;
+#   - the id is the task's, digits that don't start with 0 (only the form is checked, not that the task exists);
+#   - the slug is letters, digits, ".", "_" and "-", and starts with a letter or digit; there is no second "/".
+# The refusal gives the command that renames the branch. An old name without the form is let through while the queue of
+# the branch's repo knows it: its latest job there exists and didn't end in MERGED (queued, running, failed, dropped,
+# READY and abandoned jobs all count). PR_QUEUE_BRANCH_CHECK=0 turns off this refusal and nothing else. It is for the
+# tests only.
+#
 # `drop` appends "<time> DROPPED <branch>: <reason>" to the results.log of the checkout's repo and prints the line; it
 # changes nothing else. The reason's line breaks become spaces. It refuses a folder that isn't a git checkout, a repo
 # with no queue, an empty reason, a branch with a queued or running job, and a branch whose last result isn't FAILED.
@@ -85,10 +94,14 @@
 #   4. open the PR (scripts/create-pr.sh <type> "<description>" if the repo has it, else gh pr create), or push to
 #      the open one; the body is the body file (else the current one) with a "Local end-to-end run" section for
 #      the commit being pushed, set before the push because CI reads it. If the open PR's current body can't be
-#      read, it is left unchanged, with a warning, and the job goes on;
+#      read, it is left unchanged, with a warning, and the job goes on.
+#      A new PR's description gets " (task <id>)" at its end, with the id from the branch's name, unless it already
+#      ends with that. A branch without an id gets no suffix, and an open PR keeps its title;
 #   5. wait until GitHub shows that commit as the PR's head, then until its checks are done (a failed or
 #      cancelled check fails the job);
-#   6. squash-merge exactly that commit, then remove the worktree and branch (kept if the branch has newer
+#   6. squash-merge exactly that commit, with the PR's title, read just before, and its number as the commit's subject,
+#      "<title> (#<n>)". When the title can't be read or is empty, the job says so and merges without a subject of
+#      its own: GitHub chooses it. Then remove the worktree and branch (kept if the branch has newer
 #      commits), delete the remote branch and pull the main checkout.
 # Main only moves when the queue merges, so each branch is tested once, on the commit that gets merged.
 # PR_QUEUE_MERGE=0 stops after the checks pass and leaves the PR open.
@@ -221,6 +234,29 @@ need_not_proven() {
     die "the body of the open PR #$pr has no \"Not proven:\" line, $why: add one to the PR, $out, or pass a body file with one $fine"
 }
 
+# task_id <branch>: the task's id in a branch name of the form <type>/<id>-<slug> (see the header); nothing for any
+# other name. The only place that knows the form.
+task_id() {
+  local LC_ALL=C   # so that a-z is these 26 letters only
+  if [[ "$1" =~ ^[a-z]+/([1-9][0-9]*)-[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then echo "${BASH_REMATCH[1]}"; fi
+}
+# need_task_id <worktree> <branch> <type>: dies unless the branch's name has the form, or is an old name: one whose latest
+# job in this repo's queue didn't end in MERGED (a failed job alone proves nothing: failed/ keeps those of branches that
+# merged later).
+need_task_id() {
+  local LC_ALL=C type="$3" slug="${2#*/}" word
+  [ -z "$(task_id "$2")" ] || return 0
+  [ "${PR_QUEUE_BRANCH_CHECK:-1}" != 0 ] || return 0
+  look "$2"
+  read -r _ _ _ word _ <<<"$SEEN"   # "result <date> <time> <WORD> <branch>: ..."
+  if [ "$SEEN" != none ] && [ "$word" != MERGED ]; then return 0; fi
+  # The new name: the branch's own type if it has one, and the rest without what the form doesn't allow.
+  if [[ "$2" =~ ^[a-z]+/ ]]; then type="${2%%/*}"; fi
+  slug="${slug//[^A-Za-z0-9._-]/-}"; slug="${slug#"${slug%%[A-Za-z0-9]*}"}"
+  [[ "$slug" == *[A-Za-z]* ]] || slug="<slug>"
+  die "the branch name $2 isn't <type>/<id>-<slug>, with the id of its task (@<id> in the task store, without the @), e.g. fix/431-keep-pr-body. Add the task first if there is none, then rename the branch, with the id for <id>: git -C '${1//\'/\'\\\'\'}' branch -m '$type/<id>-$slug'"
+}
+
 add() {
   local review="" tests="" brief=""
   while :; do
@@ -251,6 +287,7 @@ add() {
   [ -n "$(git -C "$wt" log --oneline origin/main..HEAD 2>/dev/null)" ] || die "$branch has no commits ahead of origin/main"
   if [ -z "$type" ] || [ -z "$desc" ]; then die "type and description must not be empty"; fi
   if [ -n "$body" ]; then [ -f "$body" ] || die "no such body file: $body"; fi
+  need_task_id "$wt" "$branch" "$type"
   # Without --review or --tests, keep what the branch's latest earlier job asked for (a fix after a failed review).
   local d old_review="" old_tests="" old_brief=""
   for d in "$RQ/failed" "$RUNNING" "$QUEUE"; do
@@ -598,6 +635,9 @@ process() {
   # 4. Open the PR, or update the open one. The body goes first: CI reads it when the push arrives.
   pr="$(gh pr view "$BRANCH" --json number,state -q 'select(.state=="OPEN") | .number' 2>/dev/null)"
   local new_pr=""; [ -n "$pr" ] || new_pr=1
+  # A new PR's title names the task.
+  local id title; id="$(task_id "$BRANCH")"
+  if [ -n "$id" ] && [[ "$desc" != *" (task $id)" ]]; then desc+=" (task $id)"; fi
   if [ -n "$pr" ]; then
     # A body that can't be read is left alone: the pass line by itself would replace the description.
     if [ -f "$JOB.body" ]; then cp "$JOB.body" "$JOB.base"; else gh pr view "$pr" --json body -q .body > "$JOB.base" 2>>"$LOG"; fi \
@@ -675,7 +715,15 @@ process() {
     echo "$(date '+%F %T') READY $BRANCH: #$pr passed, left open (PR_QUEUE_MERGE=0)" | tee -a "$RESULTS"
     finishjob; return
   fi
-  gh pr merge "$pr" --squash --match-head-commit "$sha" >>"$LOG" 2>&1
+  # The subject is the PR's title: by default GitHub takes a one-commit PR's from the commit. Read now, since it may have
+  # been edited while the checks ran.
+  local subject=()
+  if title="$(gh pr view "$pr" --json title -q .title 2>>"$LOG")" && [ -n "$title" ]; then
+    subject=(--subject "$title (#$pr)")
+  else
+    echo "   could not read the title of #$pr; GitHub chooses the squash commit's subject" | tee -a "$LOG"
+  fi
+  gh pr merge "$pr" --squash --match-head-commit "$sha" "${subject[@]}" >>"$LOG" 2>&1
   [ "$(gh pr view "$pr" --json state -q .state 2>/dev/null)" = MERGED ] || { failjob merge merge "merging #$pr failed"; return; }
   merged="$(gh pr view "$pr" --json mergeCommit -q .mergeCommit.oid 2>/dev/null)"
   emit merged pr:int="$pr" merge_sha:opt="$merged"

@@ -11,12 +11,14 @@ A story is written `<epic>/<number>` or `@<id>`; `list` prints both. Statuses: i
 
   tasks.py add-epic <name> [--repo R]
   tasks.py edit-epic <name> --repo R
-  tasks.py add <epic> <title> [--number N] [--desc D] [--status S] [--parent REF] [--theme T] [--file F]...
+  tasks.py add <epic> <title> [--number N] [--desc D] [--status S] [--parent REF] [--theme T] [--due D]
+               [--file F]...
   tasks.py status <ref> <status>
   tasks.py list [<epic>]
   tasks.py move <ref> (--before REF | --after REF | --first | --last)
   tasks.py import [FILE] [--replace]
-  tasks.py edit <ref> [--title T] [--desc D] [--number N] [--theme T] [--add-file F]... [--remove-file F]...
+  tasks.py edit <ref> [--title T] [--desc D] [--number N] [--theme T] [--due D] [--add-file F]...
+                [--remove-file F]...
   tasks.py themes [<repo>]
 
 `move` reorders a story among its siblings (same epic and parent). `import` rebuilds the db from a tasks.json
@@ -28,6 +30,12 @@ backup (default: the tasks folder's), keeping the story ids; a db with epics nee
 An epic has a repo (or none). A story has a theme (or none; `edit --theme ""` clears it) and the UTC time its status
 last changed. The first time a (repo, theme) pair is used it takes a colour name from THEME_COLOURS, and keeps it;
 the themes of epics with no repo form one group of their own. `themes` lists them.
+
+A story can have a due date, the day somebody has to act on it: `--due YYYY-MM-DD` on `add` and `edit`, a real calendar
+day; `edit --due ""` clears it. `list` shows it last in the brackets, `[idea, due 2031-02-03]`. It starts nothing.
+
+tasks.json is version 3; `import` also reads versions 1 and 2, which have no due dates. The first change brings an older
+db up to version 3 in place; reading one doesn't change it.
 
 Each change prints one line. An error prints `tasks: <reason>` on stderr and exits 2.
 """
@@ -46,7 +54,7 @@ sys.dont_write_bytecode = True  # importing this file (report.py does) leaves no
 
 STATUSES = ("idea", "in progress", "done", "dropped")
 THEME_COLOURS = ("blue", "teal", "green", "amber", "orange", "red", "pink", "violet")
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS epics (
@@ -63,16 +71,18 @@ CREATE TABLE IF NOT EXISTS stories (
   pos INTEGER NOT NULL,
   theme TEXT,
   status_changed TEXT,
+  due TEXT,
   UNIQUE (epic_id, number));
 CREATE TABLE IF NOT EXISTS theme_colours (
   id INTEGER PRIMARY KEY, repo TEXT, theme TEXT NOT NULL, colour TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS theme_colours_key ON theme_colours (COALESCE(repo, ''), theme);
 """
-# columns that version 2 added to version 1's tables; open_db adds the missing ones
-V2_COLUMNS = (("epics", "repo"), ("stories", "theme"), ("stories", "status_changed"))
+# columns added to version 1's tables: by version 2, and (due) by version 3; open_db adds the missing ones
+ADDED_COLUMNS = (("epics", "repo"), ("stories", "theme"), ("stories", "status_changed"), ("stories", "due"))
 NUMBER_RE = re.compile(r"[A-Za-z0-9._-]+")
 REPO_RE = re.compile(r"[A-Za-z0-9._-]+")
 DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+DUE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 class Die(Exception):
@@ -130,12 +140,12 @@ def open_db(path):
     os.chmod(path, 0o600)
     conn = sqlite3.connect(path, timeout=30, isolation_level=None)
     try:
-        # one transaction, so that two processes opening a version-1 db at once don't both add the columns
+        # one transaction, so that two processes opening an older db at once don't both add the columns
         conn.execute("BEGIN IMMEDIATE")
         for stmt in SCHEMA.split(";"):
             if stmt.strip():
                 conn.execute(stmt)
-        for table, col in V2_COLUMNS:
+        for table, col in ADDED_COLUMNS:
             if col not in columns(conn, table):
                 conn.execute("ALTER TABLE %s ADD COLUMN %s TEXT" % (table, col))
         conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (SCHEMA_VERSION,))
@@ -157,19 +167,18 @@ def now():
 
 
 def build_export(conn):
-    """The epics list of tasks.json, in stored order. On a version-1 db the new fields are None."""
+    """The epics list of tasks.json, in stored order. On an older db the fields it lacks are None."""
     sc, ec = columns(conn, "stories"), columns(conn, "epics")
-    rows = conn.execute("SELECT id, epic_id, parent_id, number, title, description, status, files, %s, %s "
-                        "FROM stories ORDER BY pos, id" % ("theme" if "theme" in sc else "NULL",
-                                                           "status_changed" if "status_changed" in sc else "NULL")
-                        ).fetchall()
+    rows = conn.execute("SELECT id, epic_id, parent_id, number, title, description, status, files, %s, %s, %s "
+                        "FROM stories ORDER BY pos, id"
+                        % tuple(c if c in sc else "NULL" for c in ("theme", "status_changed", "due"))).fetchall()
     kids = {}
     for r in rows:
         kids.setdefault((r[1], r[2]), []).append(r)
 
     def nest(epic_id, parent_id):
         return [{"id": r[0], "number": r[3], "title": r[4], "description": r[5], "status": r[6], "theme": r[8],
-                 "status_changed": r[9], "files": json.loads(r[7]), "stories": nest(epic_id, r[0])}
+                 "status_changed": r[9], "due": r[10], "files": json.loads(r[7]), "stories": nest(epic_id, r[0])}
                 for r in kids.get((epic_id, parent_id), [])]
     return [{"name": n, "repo": repo, "stories": nest(i, None)}
             for i, n, repo in conn.execute("SELECT id, name, %s FROM epics ORDER BY pos, id"
@@ -231,7 +240,7 @@ def write_export(conn, tasks_dir, was_empty, db):
             die("%s holds a backup but the db %s has no epics: it would be overwritten. "
                 "Restore it with tasks.py import, or move the file away to start a new store; nothing changed"
                 % (target, db))
-    data = {"version": 2, "epics": build_export(conn), "theme_colours": build_colours(conn)}
+    data = {"version": 3, "epics": build_export(conn), "theme_colours": build_colours(conn)}
     tmp = None
     try:
         fd, tmp = tempfile.mkstemp(prefix=".tasks-", dir=tasks_dir)
@@ -385,6 +394,15 @@ def check_date(d):
         die("bad date %s: use YYYY-MM-DDTHH:MM:SSZ (UTC)" % json.dumps(d, ensure_ascii=False))
 
 
+def check_due(d):
+    try:
+        ok = bool(DUE_RE.fullmatch(d)) and bool(time.strptime(d, "%Y-%m-%d"))
+    except ValueError:
+        ok = False
+    if not ok:
+        die("bad due date %s: use YYYY-MM-DD, a real calendar day" % json.dumps(d, ensure_ascii=False))
+
+
 def check_colour(c):
     if c not in THEME_COLOURS:
         die("bad colour %s: use %s" % (json.dumps(c, ensure_ascii=False), ", ".join(THEME_COLOURS)))
@@ -495,6 +513,8 @@ def cmd_add(args):
     for f in args.file:
         check_file(f)
     theme = check_theme(args.theme) if args.theme is not None else None
+    if args.due is not None:
+        check_due(args.due)
 
     def fn(conn, tasks_dir):
         row = conn.execute("SELECT id, repo FROM epics WHERE name = ?", (args.epic,)).fetchone()
@@ -516,9 +536,9 @@ def cmd_add(args):
         pos = conn.execute("SELECT COALESCE(MAX(pos), 0) + 1 FROM stories WHERE epic_id = ? AND parent_id IS ?",
                            (epic_id, parent)).fetchone()[0]
         cur = conn.execute("INSERT INTO stories (epic_id, parent_id, number, title, description, status, files, pos, "
-                           "theme, status_changed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           "theme, status_changed, due) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                            (epic_id, parent, args.number, title, args.desc, args.status,
-                            json.dumps(args.file, ensure_ascii=False), pos, theme, now()))
+                            json.dumps(args.file, ensure_ascii=False), pos, theme, now(), args.due))
         return cur.lastrowid, give_colour(conn, row[1], theme) if theme is not None else None
     sid, new = change(args, fn)
     num = "/" + args.number if args.number is not None else ""
@@ -558,6 +578,7 @@ def cmd_list(args):
         for s in stories:
             subs = s["stories"]
             tag = s["status"] + (", %d/%d done" % (sum(is_done(x) for x in subs), len(subs)) if subs else "")
+            tag += ", due " + s["due"] if s["due"] is not None else ""
             num = s["number"] + " " if s["number"] is not None else ""
             print("%s@%d %s%s [%s]" % ("  " * depth, s["id"], num, s["title"], tag))
             show(subs, depth + 1)
@@ -642,9 +663,9 @@ def check_import(data):
     if not isinstance(data, dict):
         die("top level: %s, not an object" % kind(data))
     v = data.get("version")
-    if type(v) is not int or v not in (1, 2):
-        die("version %s, but this tasks.py reads version 1 or 2" % json.dumps(v, ensure_ascii=False))
-    v2 = v == 2
+    if type(v) is not int or v not in (1, 2, 3):
+        die("version %s, but this tasks.py reads version 1, 2 or 3" % json.dumps(v, ensure_ascii=False))
+    v2, v3 = v >= 2, v >= 3
     if "epics" not in data:
         die("epics: missing")
     need("epics", data["epics"], list, "a list")
@@ -658,7 +679,7 @@ def check_import(data):
             if depth > MAX_DEPTH:
                 die("%s: nested deeper than %d levels" % (q, MAX_DEPTH))
             keys(q, s, ("id", "number", "title", "description", "status") + (("theme", "status_changed") if v2 else ())
-                 + ("files", "stories"))
+                 + (("due",) if v3 else ()) + ("files", "stories"))
             sid = s["id"]
             if type(sid) is not int or not 1 <= sid <= 2**63 - 1:
                 die("%s.id: bad id %s: use an integer from 1 to %d" % (q, json.dumps(sid), 2**63 - 1))
@@ -684,6 +705,9 @@ def check_import(data):
             if v2 and s["status_changed"] is not None:
                 need(q + ".status_changed", s["status_changed"], str, "a string")
                 at(q + ".status_changed", check_date, s["status_changed"])
+            if v3 and s["due"] is not None:
+                need(q + ".due", s["due"], str, "a string")
+                at(q + ".due", check_due, s["due"])
             need(q + ".files", s["files"], list, "a list")
             for j, f in enumerate(s["files"]):
                 need("%s.files[%d]" % (q, j), f, str, "a string")
@@ -721,7 +745,7 @@ def check_import(data):
                 die("%s: theme %s is listed twice" % (q, theme_group(*pair)))
             pairs.add(pair)
     elif "theme_colours" in data:
-        die("theme_colours: only in version 2")
+        die("theme_colours: only from version 2 on")
     return len(data["epics"]), count
 
 
@@ -759,9 +783,10 @@ def cmd_import(args):
             for i, s in enumerate(lst, 1):
                 theme = s["theme"].strip() if s.get("theme") is not None else None
                 conn.execute("INSERT INTO stories (id, epic_id, parent_id, number, title, description, status, files, "
-                             "pos, theme, status_changed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                             "pos, theme, status_changed, due) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                              (s["id"], epic_id, parent, s["number"], s["title"], s["description"], s["status"],
-                              json.dumps(s["files"], ensure_ascii=False), i, theme, s.get("status_changed")))
+                              json.dumps(s["files"], ensure_ascii=False), i, theme, s.get("status_changed"),
+                              s.get("due")))
                 if theme is not None:
                     new.append(give_colour(conn, repo, theme))
                 put(s["stories"], epic_id, repo, s["id"])
@@ -779,9 +804,11 @@ def cmd_import(args):
 
 def cmd_edit(args):
     if args.title is None and args.desc is None and args.number is None and args.theme is None \
-            and not args.add_file and not args.remove_file:
-        die("nothing to edit: give --title, --desc, --number, --theme, --add-file or --remove-file")
+            and args.due is None and not args.add_file and not args.remove_file:
+        die("nothing to edit: give --title, --desc, --number, --theme, --due, --add-file or --remove-file")
     theme = check_theme(args.theme) if args.theme else None
+    if args.due:
+        check_due(args.due)
     if args.title is not None:
         check_title(args.title)
     if args.desc is not None:
@@ -813,6 +840,9 @@ def cmd_edit(args):
             fields.append("theme")
             if theme is not None:
                 new = give_colour(conn, epic_repo(conn, epic_id), theme)
+        if args.due is not None:
+            conn.execute("UPDATE stories SET due = ? WHERE id = ?", (args.due or None, sid))
+            fields.append("due")
         if args.add_file or args.remove_file:
             ref = story_ref(conn, sid)
             files = json.loads(conn.execute("SELECT files FROM stories WHERE id = ?", (sid,)).fetchone()[0])
@@ -888,6 +918,7 @@ def main(argv=None):
     a.add_argument("--status", type=status_arg, choices=STATUSES, default="idea")
     a.add_argument("--parent", metavar="REF")
     a.add_argument("--theme", metavar="T")
+    a.add_argument("--due", metavar="D", help="the day to act on it, YYYY-MM-DD")
     a.add_argument("--file", action="append", default=[], metavar="F")
     a.set_defaults(fn=cmd_add)
     a = sub.add_parser("status", parents=[common], help="set a story's status")
@@ -909,12 +940,14 @@ def main(argv=None):
     a.add_argument("file", nargs="?", metavar="FILE", help="default: tasks.json in the tasks folder")
     a.add_argument("--replace", action="store_true", help="replace all epics and stories of a db that has some")
     a.set_defaults(fn=cmd_import)
-    a = sub.add_parser("edit", parents=[common], help="change a story's title, description, number, theme or files")
+    a = sub.add_parser("edit", parents=[common],
+                       help="change a story's title, description, number, theme, due date or files")
     a.add_argument("ref")
     a.add_argument("--title")
     a.add_argument("--desc")
     a.add_argument("--number")
     a.add_argument("--theme", metavar="T", help='"" clears it')
+    a.add_argument("--due", metavar="D", help='the day to act on it, YYYY-MM-DD; "" clears it')
     a.add_argument("--add-file", action="append", default=[], metavar="F")
     a.add_argument("--remove-file", action="append", default=[], metavar="F")
     a.set_defaults(fn=cmd_edit)

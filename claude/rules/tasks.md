@@ -32,6 +32,11 @@ A ref is `<epic>/<number>` or `@<id>`, as `tasks.py list` prints them. The epic 
   add it as a top-level story, without `--parent`, and name the request it came from in `--desc`. Only a part
   that the brief lists under `## Later parts` goes under the request's story. That way the request's story is done
   when its own work is.
+- **Something has to be done or checked on a certain day:** it becomes a task with `--due <YYYY-MM-DD>`, never only a
+  note in Claude's memory. That includes a follow-up that this session leaves behind, such as checking the first run of
+  a new timer. A story that already exists gets the date with `tasks.py edit <ref> --due <YYYY-MM-DD>`. Name the task to
+  the user: a date alone starts nothing. Agents in worktrees still never change the store: they put such a follow-up in
+  their report, and the main session adds it.
 - **You drop the request:** `tasks.py status <ref> dropped`. If the last queue result of the request's branch is
   FAILED, also run `~/code/clauderaptor/scripts/queue/pr-queue.sh drop <checkout> <branch> "<reason>"`.
 - **"add an idea to <project>: <text>":** the epic is the one epic whose name contains the project's name; with no

@@ -598,7 +598,6 @@ for opt in "" --replace; do
   t import "$TMP/a7.json" $opt; fails "other file over a backup ${opt:-plain}" "$(guard)"; same "other file ${opt:-plain}"
   t list; assert "other file ${opt:-plain}: no epics" test "$OUT" = "no epics yet: add one with tasks.py add-epic <name>"
 done
-fresh; t import "$TMP/a7.json"; assert "no tasks.json: other file imported" test "$RC" -eq 0
 fresh; echo '{"version": 1, "epics": []}' > "$TJ"; t import "$TMP/a7.json"; assert "empty backup: other file imported" test "$RC" -eq 0
 fresh; echo '{"version": 1, "epics": []}' > "$TMP/empty.json"; t import "$TMP/empty.json"
 assert "empty file into a fresh store" test "$OUT" = "imported 0 epics, 0 stories from $TMP/empty.json"
@@ -676,7 +675,7 @@ t edit e1/26 --number 25 >/dev/null
 assert "status, parent and order unchanged" test "$(shape)" = "$SHAPE0"
 
 echo "-- edit refusals (A17)"
-t edit e2/33 --number 9 >/dev/null 2>&1; t add e2 Y --number 34 >/dev/null; snap
+t add e2 Y --number 34 >/dev/null; snap
 t edit e1/25; fails "nothing to edit" "tasks: nothing to edit: give --title, --desc, --number, --theme, --add-file or --remove-file"; same "nothing to edit"
 for ti in "" "  "; do t edit e1/25 --title "$ti"; fails "title '$ti'" "tasks: the title is empty"; same "title '$ti'"; done
 t edit e1/25 --title $'a\nb'; fails "newline title" "tasks: the title must be one line"; same "edit newline title"

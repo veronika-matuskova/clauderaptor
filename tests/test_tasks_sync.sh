@@ -407,9 +407,6 @@ run "$TMP/sd\$x/scripts/tasks-sync.sh" --install "$TMP/t/"'d$q"b\s'
 assert "A11 \$ \" in folder: exit 0" test "$RC" = 0
 # shellcheck disable=SC2016
 assert "A11 \$ \" in folder: exact ExecStart" grep -qxF 'ExecStart="'"$TMP"'/sd$x/scripts/tasks-sync.sh" "'"$TMP"'/t/d$$q\"b\\s"' "$UD/clauderaptor-tasks-sync.service"
-if command -v systemd-analyze >/dev/null 2>&1; then   # extra check, not required
-  systemd-analyze --user verify "$UD/clauderaptor-tasks-sync.service" >/dev/null 2>&1 || echo "  note: systemd-analyze verify complained (not a test)"
-fi
 
 # --- A14: --uninstall (after the install above)
 : > "$SCLOG"

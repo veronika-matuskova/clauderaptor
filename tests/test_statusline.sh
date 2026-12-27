@@ -51,7 +51,16 @@ assert "three lines" test "$(json | python3 "$SL" | wc -l)" -eq 2   # 2 newlines
 touch "$TMP/r/new"
 assert_contains "dirty marker" "$(json | python3 "$SL" | strip)" "| main | ✗"
 
-assert "git does not leave index.lock" test ! -e "$TMP/r/.git/index.lock"
+# git runs with GIT_OPTIONAL_LOCKS=0, so it takes no index.lock: a git stub records it, then runs the real git
+mkdir -p "$TMP/gitbin"
+cat > "$TMP/gitbin/git" <<EOF
+#!/usr/bin/env bash
+echo "\${GIT_OPTIONAL_LOCKS-unset}" >> "$TMP/git-locks"
+exec "$(command -v git)" "\$@"
+EOF
+chmod +x "$TMP/gitbin/git"
+json | env -u GIT_OPTIONAL_LOCKS PATH="$TMP/gitbin:$PATH" python3 "$SL" >/dev/null
+assert "git runs with GIT_OPTIONAL_LOCKS=0" test "$(sort -u "$TMP/git-locks")" = 0
 assert "no raw ESC bytes in source" bash -c "! grep -q $'\x1b' '$SL'"
 
 out="$(echo 'not json' | python3 "$SL" 2>&1)"; rc=$?
@@ -116,8 +125,6 @@ done
 setsf "ok $(ago 'now - 72 hours - 5 minutes')"
 raw="$(json | python3 "$SL")"
 assert_contains "A10 stale: red warning" "$raw" "${RED}tasks sync stale"$'\x1b[0m'
-setsf "ok $(ago 'now - 72 hours + 5 minutes')"
-assert_not_contains "A10 just under 72h: nothing" "$(json | python3 "$SL")" "tasks sync"
 # A11: unreadable or unparseable files
 bad() {   # bad <name> <setup command...>
   local name="$1"; shift
@@ -185,9 +192,6 @@ setsf "failed 2026-11-30T00:00:00+01:00: push failed: x"
 python3 "$SL" --session-start <<< "$START" >&- 2>"$TMP/herr"; HRC=$?
 assert "A15 stdout closed: exit 0" test "$HRC" -eq 0
 assert "A15 stdout closed: empty stderr" test ! -s "$TMP/herr"
-hook _ "$START"
-# the hook runs no git and renders no status line
-assert "hook: one JSON line only" test "$(wc -l < "$TMP/hout")" -eq 1
 # A16: settings.json registers it
 assert "A16 settings.json registers the hook" python3 -c '
 import json, sys

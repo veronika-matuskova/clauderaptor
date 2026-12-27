@@ -43,6 +43,40 @@ out="$(echo 'not json' | python3 "$SL" 2>&1)"; rc=$?
 assert "bad input: exits 0" test "$rc" -eq 0
 assert_contains "bad input: limits shown as --" "$(echo "$out" | strip)" "7d: -- | 5h: --"
 
+# --- the prompt cache's countdown on line 3, with the clock stopped at 1000000
+# cached <prompt_cache JSON>: line 3, colours kept, of a status with only this prompt_cache; stderr in $TMP/err
+cached() {
+  local o
+  o="$(echo "{\"prompt_cache\":$1}" | python3 -c '
+import runpy, sys, time
+time.time = lambda: 1000000.0
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")' "$SL" 2>"$TMP/err")"
+  printf '%s' "${o##*$'\n'}"
+}
+# left <seconds>: line 3 with a cache that expires in this many seconds
+left() { cached "{\"warm\":true,\"caching_observed\":true,\"ttl\":\"1h\",\"expires_at\":$((1000000 + $1)),\"recache_tokens_if_cold\":101000}"; }
+NOLIMITS="7d: -- | 5h: --"
+GREEN=$'\x1b[38;5;114m' YELLOW=$'\x1b[38;5;226m' CRED=$'\x1b[38;5;167m' END=$'\x1b[0m'
+assert "cache: a full hour"             test "$(left 3600)" = "$NOLIMITS | cache: ${GREEN}1h 0m$END"
+assert "cache: whole minutes"           test "$(left 2579)" = "$NOLIMITS | cache: ${GREEN}42m$END"
+assert "cache: green above 20 minutes"  test "$(left 1201)" = "$NOLIMITS | cache: ${GREEN}20m$END"
+assert "cache: yellow at 20 minutes"    test "$(left 1200)" = "$NOLIMITS | cache: ${YELLOW}20m$END"
+assert "cache: yellow at 5 minutes"     test "$(left 300)"  = "$NOLIMITS | cache: ${YELLOW}5m$END"
+assert "cache: red below 5 minutes"     test "$(left 299)"  = "$NOLIMITS | cache: ${CRED}4m$END"
+assert "cache: one minute"              test "$(left 60)"   = "$NOLIMITS | cache: ${CRED}1m$END"
+assert "cache: under a minute"          test "$(left 59)"   = "$NOLIMITS | cache: ${CRED}<1m$END"
+assert "cache: the last second"         test "$(left 1)"    = "$NOLIMITS | cache: ${CRED}<1m$END"
+COLD="$NOLIMITS | cache: ${CRED}cold"
+assert "cache: cold when it expires"    test "$(left 0)"    = "$COLD, 101k to rewrite$END"
+assert "cache: cold after it"           test "$(left -5000)" = "$COLD, 101k to rewrite$END"
+assert "cache: cold, size not known"    test "$(cached '{"warm":true,"caching_observed":true,"expires_at":999999,"recache_tokens_if_cold":null}')" = "$COLD$END"
+assert "cache: cold, no expiry time"    test "$(cached '{"warm":false,"caching_observed":true,"expires_at":null,"recache_tokens_if_cold":45200}')" = "$COLD, 45.2k to rewrite$END"
+for c in null '{}' '"text"' '{"warm":false,"caching_observed":false,"expires_at":null,"recache_tokens_if_cold":45200}'; do
+  assert "cache: nothing for $c" test "$(cached "$c")" = "$NOLIMITS"
+  assert "cache: no stderr for $c" test ! -s "$TMP/err"
+done
+
 # --- tasks sync warning on line 3 (A8-A12)
 # setsf <content>: the status file; clearsf: no file
 setsf() { mkdir -p "$(dirname "$SF")"; rm -rf "$SF"; printf '%s\n' "$1" > "$SF"; }
@@ -146,7 +180,7 @@ d = json.load(open(sys.argv[1]))
 e = d["hooks"]["SessionStart"]
 assert len(e) == 1 and e[0]["matcher"] == "startup|resume"
 assert e[0]["hooks"] == [{"type": "command", "command": "~/.claude/statusline.py --session-start"}]
-assert d["statusLine"]["command"] == "~/.claude/statusline.py"' "$ROOT/claude/settings.json"
+assert d["statusLine"] == {"type": "command", "command": "~/.claude/statusline.py", "refreshInterval": 30}' "$ROOT/claude/settings.json"
 mkdir -p "$TMP/h/.claude"; ln -s "$SL" "$TMP/h/.claude/statusline.py"
 cmd="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hooks"]["SessionStart"][0]["hooks"][0]["command"])' "$ROOT/claude/settings.json")"
 setsf "failed 2026-11-30T00:00:00+01:00: push failed: x"
@@ -168,6 +202,8 @@ assert "insights failed: at the end of line 3" test "$(line3)" = "$LIMITS_TEXT |
 assert "insights failed: still three lines" test "$(printf %s "$raw" | wc -l)" -eq 2
 setsf "failed $(date -Iseconds): x"
 assert "both failed: tasks sync first" test "$(line3)" = "$LIMITS_TEXT | tasks sync failed | insights failed"
+assert_contains "cache: before the warnings" \
+  "$(echo '{"prompt_cache":{"caching_observed":true,"expires_at":1}}' | python3 "$SL" | strip)" "5h: -- | cache: cold | tasks sync failed"
 raw="$(json | python3 "$SL")"
 assert_contains "both failed: insights red too" "$raw" "${RED}insights failed"$'\x1b[0m'
 setsf "ok $(ago 'now - 73 hours')"

@@ -30,7 +30,8 @@ gl="$(command -v gitleaks || true)"
 # in a file without attributes (diff.default.binary=false makes git show it as text).
 # core.autocrlf=input is there for staged diffs: git may read the unchanged work tree file instead of the staged blob,
 # unless it knows that the content is converted. Without the attributes it no longer sees a filter or a
-# working-tree-encoding, and would scan the wrong bytes; with this setting it always reads the blob.
+# working-tree-encoding, and would scan the wrong bytes; with this setting it reads the blob, except for files that the
+# local .git/info/attributes, which still applies, marks -text or binary.
 # Appended to GIT_CONFIG_PARAMETERS, which is where `git -c` puts its settings, so this also beats those
 # (GIT_CONFIG_COUNT would lose to them). No config is written.
 settings="'color.ui=false' 'color.diff=false' 'diff.noprefix=false' 'diff.interHunkContext=0'"

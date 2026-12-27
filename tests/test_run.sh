@@ -131,7 +131,9 @@ assert_contains "A6 shellcheck alongside the files" "$out" "ALL PASSED"
 assert_contains "A6 shellcheck: ok line"    "$out" "  ok   no warnings"
 # with one worker the same pair can't meet: the shellcheck stub gives up and fails
 rm -f "$TMP"/s_*
-assert_contains "A6 jobs=1: not alongside, fails" "$(TESTS_JOBS=1 run)" "exit="
+out="$(TESTS_JOBS=1 run)"
+assert_contains "A6 jobs=1: not alongside, only shellcheck fails, exit 1" "$out" "1 test file(s) failed: shellcheck
+exit=1"
 # a failing shellcheck counts as one failed file
 printf '#!/usr/bin/env bash\necho "SC2086: bad thing"\nexit 1\n' > "$TMP/bin/shellcheck"
 file p 'echo "  finished: 0 failed"'; rm -f "$R/tests/test_f.sh"
@@ -213,7 +215,7 @@ assert_contains "dead job: summary"          "$out" "1 test file(s) failed"
 assert_contains "dead job: the other file still runs" "$out" "== tests/test_fine.sh"
 
 # --- the recap of a failed run (request 67)
-# only &lt;name&gt; &lt;body&gt;: the stand-in file is the only one; recap: the output from the recap's first line to its end
+# only <name> <body>: the stand-in file is the only one; recap: the output from the recap's first line to its end
 only() { rm -f "$R"/tests/test_*.sh; file "$1" "$2"; }
 recap() { sed -n '/^FAILED /,$p' <<<"$1"; }
 
@@ -254,7 +256,7 @@ FAILED tests/test_aaslow.sh
 2 test file(s) failed: tests/test_zzfast.sh, tests/test_aaslow.sh
 exit=2"
 
-# numbered &lt;from&gt; &lt;to&gt; &lt;prefix&gt;: the lines "&lt;prefix&gt;&lt;n&gt;"
+# numbered <from> <to> <prefix>: the lines "<prefix><n>"
 numbered() { local n; for n in $(seq "$1" "$2"); do printf '%s%s\n' "$3" "$n"; done; }
 for count in 10 11; do
   only tail "for n in \$(seq $count); do echo \"line \$n\"; done; exit 1"

@@ -31,6 +31,21 @@ assert_contains "branch, clean"    "$out" "| main | ✓"
 assert_contains "5h limit + reset" "$out" "5h: 70% - 2h 1m"
 assert_contains "7d limit"         "$out" "7d: 10%"
 assert_contains "limit separator in bar" "$out" "│"
+# ctx <context_window JSON>: the bar and the token counts of line 1, without colours; stderr in $TMP/err
+ctx() { echo "{\"context_window\":$1}" | python3 "$SL" 2>"$TMP/err" | strip | head -1 | cut -d'|' -f3- | sed 's/^ //; s/ | 0s | .*//'; }
+E10="░░░░░░░░░" EMPTY="░░░░░░░░░░░░░░░░░░░░"
+assert "context %: of the context window, not used_percentage" test \
+  "$(ctx '{"total_input_tokens":300000,"context_window_size":1000000,"used_percentage":75}')" = "██│█│█░░░░│$E10 | 300k/1M (30%)"
+assert "context %: used_percentage missing" test \
+  "$(ctx '{"total_input_tokens":300000,"context_window_size":1000000}')" = "██│█│█░░░░│$E10 | 300k/1M (30%)"
+assert_contains "context %: just under the next percent" "$(ctx '{"total_input_tokens":309999,"context_window_size":1000000}')" "(30%)"
+assert_contains "context %: at the next percent"         "$(ctx '{"total_input_tokens":310000,"context_window_size":1000000}')" "(31%)"
+assert "context %: a full window" test \
+  "$(ctx '{"total_input_tokens":200000,"context_window_size":200000,"used_percentage":100}')" = "██████████│█████████ | 200k/200k (100%)"
+for c in '{"total_input_tokens":5000,"context_window_size":0,"used_percentage":40}' '{"total_input_tokens":5000,"used_percentage":40}'; do
+  assert "context %: 0 with no window size: $c" test "$(ctx "$c")" = "$EMPTY | 5k/0 (0%)"
+  assert "context %: no stderr: $c" test ! -s "$TMP/err"
+done
 assert "three lines" test "$(json | python3 "$SL" | wc -l)" -eq 2   # 2 newlines = 3 lines
 
 touch "$TMP/r/new"

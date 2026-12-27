@@ -1,7 +1,8 @@
+<!-- main session only -->
 # Knowledge base
 
 The user's knowledge base (KB) is `~/code/clauderaptor/kb/`: Markdown articles with answers and research from earlier
-sessions, for every repo. It is private: nothing from it goes into a public repo.
+sessions, for every repo.
 
 - **Before you search the web or start research to answer a user's question:** search the KB first, with two or three
   of the question's key words (`grep -ril -e <word> -e <word> ~/code/clauderaptor/kb/`).

@@ -1,3 +1,4 @@
+<!-- main session only -->
 # Task store
 
 This rule is for the main session: the one that talks to the user, writes requests and runs the queue. Agents in
@@ -40,7 +41,3 @@ A ref is `<epic>/<number>` or `@<id>`, as `tasks.py list` prints them. The epic 
 - **`tasks: <reason>` (exit 2):** follow its hint or show the error to the user. Never edit `tasks.db` or
   `tasks.json` by hand, and never repoint `$CLAUDERAPTOR_TASKS_STATE_DIR` or `$CLAUDERAPTOR_TASKS_DIR` to get past
   a guard.
-
-Privacy: nothing from the store, `tasks.json` or `tasks/` (titles, descriptions, epic names, file text) goes into a
-public repo: not its files, tests, commits, PR bodies or issues. Tests use made-up data. Request numbers in commit
-subjects, such as `(request 28c)`, are fine.

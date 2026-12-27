@@ -108,9 +108,12 @@ named other.json "someone else" 99999999-aaaa-bbbb-cccc-000000000009; st
 shown "A2: only another session's file" "session $SID"
 st -u HOME -u CLAUDE_CONFIG_DIR
 shown "A2: HOME and CLAUDE_CONFIG_DIR unset" "session $SID"
-mkdir -p "$TMP/cfg/sessions"; printf '{"sessionId": "%s", "name": "from the config dir"}' "$SID" > "$TMP/cfg/sessions/c.json"
-st CLAUDE_CONFIG_DIR="$TMP/cfg"
+# Its name has characters that mean something in a glob.
+mkdir -p "$TMP/cfg[1]/sessions"; printf '{"sessionId": "%s", "name": "from the config dir"}' "$SID" > "$TMP/cfg[1]/sessions/c.json"
+st CLAUDE_CONFIG_DIR="$TMP/cfg[1]"
 shown "CLAUDE_CONFIG_DIR: its sessions folder is used" "session \"from the config dir\" ($SID)"
+named one.json "from the home folder"; st CLAUDE_CONFIG_DIR=
+shown "CLAUDE_CONFIG_DIR empty: the one under HOME" "session \"from the home folder\" ($SID)"
 
 # A7: others with the lock file open
 clear_sessions; named one.json "made-up runner"
@@ -240,9 +243,13 @@ assert_not_contains "A13: no variable value" "$out" "hidden-value"
 stop_runner
 
 # --- A11: an id with escape codes, line breaks, and bytes that would join into a control character ---
-start_runner "$R" CLAUDE_CODE_SESSION_ID=$'ab\e[31m\ncd\x7f\xc2\x9b\xe2\x80\xa8\xe2\x80\xa9\xc2\x01\x9bef'
+# The last bytes are a C1 character around a line separator: it only shows once the separator is taken out.
+start_runner "$R" CLAUDE_CODE_SESSION_ID=$'ab\e[31m\ncd\x7f\xc2\x9b\xe2\x80\xa8\xe2\x80\xa9\xc2\xe2\x80\xa8\x9bef'
 clear_sessions; st
 shown "A11: the id is cleaned" "session ab[31mcdef"
+stop_runner
+start_runner "$R" CLAUDE_CODE_SESSION_ID=$'\e\n\xc2\x9b'
+st; shown "A11: an id of control characters only is none" "not started by a Claude session"
 stop_runner
 
 # --- A8: a kill -9 of the runner alone leaves its job ---

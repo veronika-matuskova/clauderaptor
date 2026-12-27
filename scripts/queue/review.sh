@@ -16,7 +16,9 @@
 # servers), so the branch can't steer its own review; a change to them is part of the diff it reviews.
 # The rules it reviews by come in its system prompt instead: the user's (~/.claude, or $CLAUDE_CONFIG_DIR)
 # and the repo's CLAUDE.md files and .claude/rules at the branch's base, the merge-base with the default branch
-# (origin/HEAD's, else main or master; an audit: at the audited commit). It has no Edit or Write tools and no stdin, and the review fails
+# (origin/HEAD's, else main or master; an audit: at the audited commit). A user's rule file whose first line is
+# exactly "<!-- main session only -->" is left out, in every kind of session, and only named in one line; a repo's
+# file never is, so a branch can't hide a rule that way. It has no Edit or Write tools and no stdin, and the review fails
 # if the worktree's files or either checkout's HEAD or branch changed meanwhile. (An audit reads only its
 # pinned commit, so it may run in a checkout someone works in: a moved HEAD or branch only adds a note.)
 # A test review, audit or judge gets a scratch folder, removed afterwards: it runs the tests in a copy of the
@@ -169,12 +171,14 @@ change_base() {
   [ -n "$against" ] || die "no default branch (origin/HEAD, main or master) to compare $branch with"
   mb="$(git -C "$wt" merge-base "$against" HEAD 2>/dev/null)" || die "$branch has no common history with $against"
 }
+MAIN_ONLY='<!-- main session only -->'   # the first line of a user's rule file that rules leaves out
 # rules <commit> <what> [suite]: the system prompt part with the rules the review goes by: the user's
-# (CLAUDE.md and rules/*.md at any depth), then the repo's CLAUDE.md files and .claude/rules/*.md at that
-# commit, never the branch's own copies. A rule file that is a link (CLAUDE.md -> AGENTS.md) gives the file it
+# (CLAUDE.md and rules/*.md at any depth; one whose first line is $MAIN_ONLY is left out, and one line names all
+# of those), then the repo's CLAUDE.md files and .claude/rules/*.md at that commit (all of them, marker or not),
+# never the branch's own copies. A rule file that is a link (CLAUDE.md -> AGENTS.md) gives the file it
 # points to, if that is in the repo at that commit.
 rules() {
-  local cfg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" f entry p target linked
+  local cfg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" f first skipped="" entry p target linked
   echo "# Rules for this review"
   if [ "${3:-}" = suite ]; then
     echo "This session loads no CLAUDE.md, rules, settings, hooks or skills of the repo. The rules to audit by are"
@@ -198,9 +202,17 @@ rules() {
   # (`wait $!` for a process substitution's status gave a wrong one, -1, now and then in bash 5.1, under load.)
   { if [ -f "$cfg/CLAUDE.md" ]; then echo "$cfg/CLAUDE.md"; fi
     if [ -d "$cfg/rules" ]; then find -L "$cfg/rules" -type f -name '*.md' | sort; fi
-  } | while IFS= read -r f; do
-    printf '\n## The user'"'"'s %s\n\n' "${f#"$cfg"/}"; cat "$f" || exit 1
-  done || return 1
+  } | {
+    while IFS= read -r f; do
+      # read fails on an empty file and on a last line without a newline, which is fine; a failed open is not.
+      { IFS= read -r first || true; } <"$f" || exit 1
+      if [ "$first" = "$MAIN_ONLY" ]; then skipped+="${skipped:+, }$f"; continue; fi
+      printf '\n## The user'"'"'s %s\n\n' "${f#"$cfg"/}"; cat "$f" || exit 1
+    done
+    if [ -n "$skipped" ]; then
+      printf '\nLeft out, because they are for the main session: %s. Read them only if the change touches what they describe.\n' "$skipped"
+    fi
+  } || return 1
   # -z: paths as they are, not quoted (a non-ASCII path would be). Each entry is "<mode> <type> <object>\t<path>".
   git -C "$wt" ls-tree -r -z "$1" | while IFS= read -r -d '' entry; do
     p="${entry#*$'\t'}"

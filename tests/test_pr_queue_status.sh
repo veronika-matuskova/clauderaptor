@@ -228,6 +228,24 @@ st
 assert "A7: flock and its child are no runner" test "$(runner_lines)" = "  Runner: none"
 release
 
+# Of several that qualify, the one that started first, by its start ticks: 20 bashes that open the file 20 ms
+# apart, from the start of a second since the boot, so that whole seconds wouldn't tell them apart.
+for _ in $(seq 300); do read -r up _ < /proc/uptime; [[ "$up" == *.0* ]] && break; sleep 0.01; done
+rm -f "$TQ/others_go" "$TQ"/opened*
+others=()
+for i in $(seq 20); do
+  # shellcheck disable=SC2016  # expands in the other bash
+  bash -c 'exec 5<"$1"; touch "$2"; for _ in $(seq 600); do [ -e "$3" ] && break; sleep 0.05; done' _ \
+    "$RQ/run.lock" "$TQ/opened$i" "$TQ/others_go" &
+  others+=($!)
+  for _ in $(seq 200); do [ -e "$TQ/opened$i" ] && break; sleep 0.01; done
+  sleep 0.02
+done
+st
+RPID="${others[0]}"
+shown "A7: of several, the one that started first" "not started by a Claude session"
+touch "$TQ/others_go"; wait "${others[@]}"
+
 # --- A3, A13: no session id ---
 start_runner "$R" -u CLAUDE_CODE_SESSION_ID
 st; shown "A3: unset" "not started by a Claude session"

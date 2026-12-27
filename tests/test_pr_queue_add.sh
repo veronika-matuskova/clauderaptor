@@ -334,6 +334,18 @@ assert "taken job: it had its queued event"  test "$(grep -F "\"$old_id\"" "$EVE
 assert "taken job: the new job is queued"    grep -qx "description=Taken" "$(find "$RQ/queue" -name '*-fix-keepjob.job')"
 assert "taken job: the new job has the kept brief" grep -qx "new brief" "$(find "$RQ/queue" -name '*-fix-keepjob.brief')"
 rm -f "$RQ"/running/*
+# Another add, at almost the same moment, stored a newer job before this one removes the branch's jobs.
+older="$(find "$RQ/queue" -name '*-fix-keepjob.job')"; older_id="$(basename "$older" .job)"
+newer_id=9999999999999999999-fix-keepjob; newer="$RQ/queue/$newer_id"
+sed 's/^description=.*/description=Newer/' "$older" > "$newer.job"
+echo "newer body" > "$newer.body"; echo "newer brief" > "$newer.brief"
+Q add "$TMP/wt-keepjob" fix "Between" "$TMP/keep-new.md" >/dev/null
+assert "newer job: stays queued"             grep -qx "description=Newer" "$newer.job"
+assert "newer job: with its body"            grep -qx "newer body" "$newer.body"
+assert "newer job: with its brief"           grep -qx "newer brief" "$newer.brief"
+assert "newer job: it isn't marked as replaced" test "$(grep -F "\"$newer_id\"" "$EVENTS" | grep -c job_failed)" = 0
+assert "newer job: the older one is removed" test -z "$(find "$RQ/queue" -name "$older_id.*")"
+assert "newer job: the older one is marked as replaced" test "$(grep -F "\"$older_id\"" "$EVENTS" | grep -c job_failed)" = 1
 rm -f "$RQ"/queue/*
 
 reset_pr; rm -f "$TQ/brief.log"; mkwt nobrief

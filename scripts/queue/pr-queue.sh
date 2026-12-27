@@ -36,7 +36,7 @@
 #      requirements and acceptance criteria, which they check it against, and the judge, which checks the
 #      findings that name a criterion (REVIEW_BRIEF). A re-queue of the branch keeps its --review, --tests and
 #      --brief: the brief only from its latest job, if that one didn't merge (--brief none drops it). It replaces
-#      the branch's queued job only once the new one is stored. The job waits for both reviews, even when one
+#      the branch's older queued jobs only once the new one is stored. The job waits for both reviews, even when one
 #      fails early, so the branch's agent gets all the findings in one round. A review that didn't run fails
 #      the job. "Needs changes" from either one goes to a judge (review.sh --judge, a third fresh session),
 #      which keeps only the findings that are real and worth fixing:
@@ -266,8 +266,9 @@ add() {
   if [ -n "$kept" ]; then rm -f "$kept"; fi
   # Re-queueing a branch (after a fix) replaces its old job.
   # Its event: job_failed, replaced (no sha: the job file doesn't keep its commit; its job_queued has it).
+  # Only older jobs (the name starts with the time): two adds at once must not delete each other's job.
   while read -r job; do
-    if [ "$job" = "$file.job" ]; then continue; fi
+    [[ "$job" < "$file.job" ]] || continue
     EV_REPO="$REPO" EV_BRANCH="$branch" EV_JOB_ID="$(basename "${job%.job}")" EV_SHA="" emit job_failed step=queue reason=replaced
     rm -f "$job" "${job%.job}.body" "${job%.job}.brief"
   done < <(jobs_for "$QUEUE" "$branch")

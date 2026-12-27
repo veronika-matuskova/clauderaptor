@@ -10,7 +10,7 @@
 #   - a commit made while the job runs is kept, not deleted with the branch
 #   - the main checkout is pulled despite untracked files; a change to a tracked file blocks the pull, and it says so
 #   - merging fails: job failed, nothing removed
-#   - no scripts/create-pr.sh: gh pr create, with or without a body file
+#   - no scripts/create-pr.sh: gh pr create (onto main), with or without a body file; the merge is a squash
 #   - events: a job whose worktree is gone, off its branch or dirty when it starts is not_ready
 #   - add from a subdirectory queues the worktree's root
 #   - re-queueing replaces only that branch's job
@@ -270,6 +270,8 @@ reset_pr; mkwt nocreate; git -C "$TMP/wt-nocreate" rm -q scripts/create-pr.sh; g
 Q add "$TMP/wt-nocreate" fix "No create" >/dev/null; out="$(Q run)"
 assert_contains "gh create: merged"          "$out" "MERGED fix/nocreate"
 assert_contains "gh create: title"           "$(cat "$TQ/created.log")" "gh-create fix: No create"
+assert_contains "gh create: onto main"       "$(grep '^pr create' "$TQ/gh.log")" "--base main "
+assert_contains "gh create: squash merge"    "$(grep '^pr merge' "$TQ/gh.log")" "--squash "
 assert_contains "gh create: pass line in body" "$(cat "$TQ/pr_body")" "Full end-to-end suite passed locally on"
 reset_pr; mkwt nocreate2; git -C "$TMP/wt-nocreate2" rm -q scripts/create-pr.sh; git -C "$TMP/wt-nocreate2" commit -qm rm
 Q add "$TMP/wt-nocreate2" fix "No create" "$TQ/body.md" >/dev/null; out="$(Q run)"

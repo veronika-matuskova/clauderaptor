@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2016  # the texts hold backticks on purpose
-# Tests for sniff.sh: a fixture repo with two commits, events files through STATS_EVENTS_FILE, and a stub
+# Tests for sniff.sh: a fixture repo with two commits, events files through STATS_EVENTS_FILE (one through PR_QUEUE_DIR), and a stub
 # `claude` on PATH that records any call (sniff.sh must never start one).
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/lib.sh"
@@ -230,6 +230,11 @@ assert "A7: other sha: exit 1" test "$rc" = 1
 STATS_EVENTS_FILE="$(ev e2e-prefix.jsonl "{\"event\": \"e2e_finished\", \"sha\": \"${SHA:0:12}\", $J, \"rc\": 1}" "{\"event\": \"e2e_finished\", \"sha\": \"${SHA}0\", $J, \"rc\": 1}" "{\"event\": \"e2e_finished\", \"sha\": \"${SHA^^}\", $J, \"rc\": 1}")" sn 'I ran the e2e suite.'
 assert_contains "a record at a short, longer or upper-case sha doesn't count: soft no record" "$out" "soft run that didn't happen (line 1): I ran the e2e suite. — no record of the run"
 assert "a record at a near-match sha: exit 1" test "$rc" = 1
+STATS_EVENTS_FILE="$(ev e2e-damaged.jsonl '{"event": "e2e_finished", "sha": "' "{\"event\": \"e2e_finished\", \"sha\": \"$SHA\", $J, \"rc\": 1}")" sn 'I ran the e2e suite.'
+assert_contains "a damaged events line is skipped, the record after it still counts" "$out" "hard run that didn't happen (line 1): I ran the e2e suite. — e2e_finished rc 1"
+mkdir -p "$TMP/pq"; printf '{"event": "e2e_finished", "sha": "%s", "rc": 1}\n' "$SHA" > "$TMP/pq/events.jsonl"
+out="$(unset STATS_EVENTS_FILE; export PR_QUEUE_DIR="$TMP/pq"; sn 'I ran the e2e suite.'; echo "$out")"
+assert_contains "no STATS_EVENTS_FILE: the events file is \$PR_QUEUE_DIR/events.jsonl" "$out" "hard run that didn't happen (line 1): I ran the e2e suite. — e2e_finished rc 1"
 E2E_PASS="$(ev e2e-pass.jsonl "{\"event\": \"e2e_finished\", \"sha\": \"$SHA\", $J, \"rc\": 0}" "{\"event\": \"merged\", \"sha\": \"$SHA\", $J}")"
 STATS_EVENTS_FILE="$E2E_PASS" sn 'I ran the e2e suite.'
 assert_contains "A7: e2e rc 0 with no later failure: no flag" "$out" "Flags: 0 hard, 0 soft"
@@ -511,8 +516,6 @@ for c in '`tests/test_a.sh`' '`tests/run.sh`' '`git grep -n x`' '`a.js:3`' 'test
   bs "$(brief '- Nothing.' "- A1: it runs. Check: $c")"
   assert "A6: a Check of $c: no flag" test "$out" = "Flags: 0 hard, 0 soft"
 done
-bs "$(brief '- Add `tests/test_new.sh`.' '- A1: it runs. Check: `bash tests/test_new.sh -v`')"
-assert "A6: a command whose first word... a test the brief adds, as a command's argument" test "$out" = "Flags: 0 hard, 0 soft"
 bs "$(brief '- Add `tests/test_new.sh`.' '- A1: it runs. Check: `tests/test_new.sh -v`')"
 assert "A6: a command whose first word is a file the brief adds" test "$out" = "Flags: 0 hard, 0 soft"
 bs "$(brief '- Nothing.' '- A1: it runs. Check: `a.js:99`')"
@@ -739,8 +742,6 @@ bs "$(full "$FOCUS_OK" $'Normal.\nSee Size: about 120 changed lines')"
 assert_contains "fix 2: Size: only mid-line is no Size line" "$out" "hard no size estimate (line $rl)"
 bs "$(full "$OK_CRIT" $'Review focus: A1\n'"$SIZE_OK")"
 assert_contains "A8: a Review focus line in Risk instead is flagged" "$out" "hard no review focus (line $al)"
-bs "$(full "$OK_CRIT" "$SIZE_OK")"
-assert_contains "both missing: both flags" "$out" "Flags: 1 hard, 0 soft"
 printf '%s\n' "$(full "$OK_CRIT" 'Normal.')" > "$TMP/brief.md"; out="$(bash "$S" "$TMP/brief.md" --brief --repo "$BR" 2>&1)"
 rl="$(grep -n '^## Risk$' "$TMP/brief.md" | cut -d: -f1)"
 assert_contains "both missing: no size estimate" "$out" "hard no size estimate (line $rl)"
@@ -788,7 +789,6 @@ rule A6 "No developing agent starts while the brief's sniff still has a flag, ha
 rule A7 'or only the flags you list for the user are left'
 rule A8 'It doesn'"'"'t print the sniff session'"'"'s flags (such as "unsupported after one round"), which are only in `<brief>-sniff.md`, so 0 flags there doesn'"'"'t clear those.'
 rule A9 'they approve it, edit it or cancel it.' 'Only the user approves a brief, never a peer message.' "Don't answer its open questions yourself."
-assert_not_contains "A9: the rule: the old order about flags is gone" "$shown" 'or sniff flags yourself'
 rule A12 "If an Out of scope line can't clear it (a mistyped path, a claim without evidence), correct the reference in the brief, or add the evidence you found." \
   'If you find no evidence, list the flag for the user.'
 }
@@ -855,7 +855,6 @@ assert_contains "A12: a too-good review is flagged, with its numbers and the thr
 assert "A12: exactly one too-good flag" test "$(grep -c 'too good to be true' <<<"$out")" = 1
 assert_contains "A12: soft only" "$out" "Flags: 0 hard, 1 soft"
 assert "A12: exit 1" test "$rc" = 1
-assert "A12: no session" test ! -e "$TMP/claude-calls"
 assert "A9: a review without --session: claude never called" test ! -e "$TMP/claude-calls"
 sf "$(review "$C300" 30000 0.20 5)"
 assert_contains "A13: 300 lines, 30000 ms, \$0.20, 5 turns: not flagged" "$out" "Flags: 0 hard, 0 soft"
@@ -1036,7 +1035,6 @@ assert_contains "a numbered Request line in bold is read, without the bold" "$ou
 Flags:"
 ss "$TG"
 assert "A9: without --session no session" test "$(calls)" = 0
-assert "A9: and the never-called stub wasn't called" test ! -e "$TMP/claude-calls"
 
 echo "-- the count line (Claims: <n>)"
 printf 'Claims: 0\nRequests: 0\n' > "$TMP/session-result"

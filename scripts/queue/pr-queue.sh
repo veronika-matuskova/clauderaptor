@@ -113,6 +113,15 @@
 # repo. Neither starts while a runner of the old version holds its lock. A repo is its main checkout; it is
 # named after that folder. Only the e2e lock (`lock`, step 3) is shared by all repos: it
 # guards the machine's one local test stack.
+# A repo's runner replaces itself when scripts/queue/, in the checkout this script runs from, has changed since it
+# started (e.g. a job merged a change to it and the checkout was pulled). It looks once per job, when it has found the
+# next one and before it takes it, compares the folder's git tree at HEAD with the one at its start, and prints
+#   pr-queue: <repo>: scripts/queue/ changed (<old commit> -> <new commit>); restarting with the new version
+# Then it execs the new pr-queue.sh with `run <main checkout>`: the same process, process group and lock (its fd stays
+# open, and PR_QUEUE_LOCK_PID, the runner's pid, tells the new script so), with the job still in the queue. It doesn't
+# restart during a job, when no job is left, for uncommitted edits, or when git can't read the tree at the start or
+# now (the script isn't in a git repo, or the folder isn't in the commit). The top-level `run` (without a checkout)
+# never restarts: it keeps its old code, and the runners it starts later run the new script.
 # State lives in $PR_QUEUE_DIR (default ${XDG_STATE_HOME:-~/.local/state}/pr-queue): repos/<repo>/ holds a
 # repo's jobs (queue, running, done, failed), logs, results.log and run.lock; e2e.lock and reviews/ are shared.
 # Jobs of the old single queue ($PR_QUEUE_DIR/queue, ...) move to their repo's queue once no runner of the
@@ -139,6 +148,8 @@ mkdir -p "$STATE/repos"
 # Set for the runner `run` starts per repo, which must never start runners itself: one that did would start
 # runners without end. Unset at once, so that its jobs (their reviews and tests) don't inherit it.
 CHILD="${PR_QUEUE_CHILD:-}"; unset PR_QUEUE_CHILD
+# Set by a repo's runner that restarts itself (see run_repo): its pid, so also this process's. Unset for the same reason.
+LOCK_PID="${PR_QUEUE_LOCK_PID:-}"; unset PR_QUEUE_LOCK_PID
 PASS_HEADING='## Local end-to-end run'
 CHECKS_WAIT="${PR_QUEUE_CHECKS_WAIT:-30}"
 REVIEWS="${REVIEW_DIR:-$STATE/reviews}"
@@ -865,11 +876,18 @@ runner_alive() {
   return 1
 }
 
-# run_repo: works through the queue of the current repo until it is empty.
+# queue_tree: the git tree id of this script's folder at HEAD, or nothing when git can't read it.
+queue_tree() { git -C "$HERE" rev-parse --verify -q HEAD:./ 2>/dev/null; }
+
+# run_repo: works through the queue of the current repo until it is empty. When scripts/queue/ has changed, it
+# replaces itself with the new script before the next job (see the header).
 run_repo() {
-  exec 9>"$RQ/run.lock"
+  # A restarted runner still has the lock on fd 9. Opening the file again would let go of it, and a process that a
+  # job left behind with fd 9 open would then keep this runner from getting it back.
+  [ "$LOCK_PID" = "$$" ] || exec 9>"$RQ/run.lock"
   flock -n 9 || { echo "pr-queue: $REPO: a runner is already working on the queue"; return 0; }
-  local job name awake="${PR_QUEUE_AWAKE:-1}"
+  local job name awake="${PR_QUEUE_AWAKE:-1}" tree commit now
+  tree="$(queue_tree)"; commit="$(git -C "$HERE" rev-parse --short HEAD 2>/dev/null)"
   # Jobs left in running/ belong to a runner that died (we hold the lock).
   for job in "$RUNNING"/*.job; do
     [ -f "$job" ] || continue
@@ -880,6 +898,13 @@ run_repo() {
     mv "${job%.job}".* "$RQ/failed/"
   done
   while job="$(find "$QUEUE" -name '*.job' | sort | head -1)"; [ -n "$job" ]; do
+    now="$(queue_tree)"
+    if [ -n "$tree" ] && [ -n "$now" ] && [ "$now" != "$tree" ]; then
+      echo "pr-queue: $REPO: scripts/queue/ changed ($commit -> $(git -C "$HERE" rev-parse --short HEAD)); restarting with the new version"
+      [ -z "$CHILD" ] || export PR_QUEUE_CHILD=1
+      # The main checkout, not run's argument: that can be a worktree the last merge removed.
+      PR_QUEUE_LOCK_PID=$$ exec bash "$HERE/pr-queue.sh" run "$MAIN_CHECKOUT"
+    fi
     name="$(basename "${job%.job}")"
     mv "${job%.job}".* "$RUNNING/"
     if [ "$awake" = 1 ] && ! command -v powershell.exe >/dev/null; then

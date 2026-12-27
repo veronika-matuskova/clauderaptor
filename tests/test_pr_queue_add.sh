@@ -441,7 +441,7 @@ for line in 'Not proven: none' 'not proven: none' 'NOT PROVEN: A3' '  Not proven
   rm -f "$RQ"/queue/*
 done
 for line in 'This is not proven: none' 'See the Not proven: line' 'A3 (not proven: no test)' 'Not proven' 'Not proven none' \
-  '**Not proven** none' 'Not proven - none' 'Not-proven: none' '-Not proven: none' 'Proven: all'; do
+  '**Not proven** none' 'Not proven - none' 'Not proven : none' 'Not-proven: none' '-Not proven: none' 'Proven: all'; do
   printf 'Summary\n\n%s\n' "$line" > "$B"; np_add "$B"
   assert "not proven: refused: $line" test "$out" = "$no_file"
   rm -f "$RQ"/queue/*

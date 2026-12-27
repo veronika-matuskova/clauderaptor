@@ -531,6 +531,7 @@ cases += [
     ("v2due", f2(e2(st2(1, due="2031-02-03"))), P + ": unknown key due"),
     ("nodue", f3(st2(1)), P + ": missing key due"),
     ("dueint", f3(st3(1, due=5)), P + ".due: a number, not a string"),
+    ("dueempty", f3(st3(1, due="")), P + '.due: bad due date "": use YYYY-MM-DD, a real calendar day'),
     ("due30feb", f3(st3(1, due="2031-02-30")), P + '.due: bad due date "2031-02-30": use YYYY-MM-DD, a real calendar day'),
 ]
 for name, data, reason in cases:
@@ -1078,8 +1079,8 @@ for v in 2028-02-29 2027-04-30 2027-12-31; do
   t edit @1 --due "$v"; assert "edit accepts $v" test "$RC:$(story 1 's["due"]')" = "0:$v"
 done
 snap
-# the value as the message shows it (JSON); the last one has Arabic-Indic digits
-for v in 2027-02-29 2027-04-31 2027-13-01 2031-2-3 20310203 03.02.2031 2031-02-03T00:00:00Z " " " 2031-02-03" $'2031-02-03\n' ٢٠٣١-٠٢-٠٣; do
+# the value as the message shows it (JSON); the last two have Arabic-Indic digits
+for v in 2027-02-29 2027-04-31 2027-13-01 2031-2-3 2031-2-03 2031-02-3 20310203 03.02.2031 2031-02-03T00:00:00Z " " " 2031-02-03" $'2031-02-03\n' ٢٠٣١-02-03 ٢٠٣١-٠٢-٠٣; do
   n="${v//$'\n'/\\n}"
   bad="tasks: bad due date \"$n\": use YYYY-MM-DD, a real calendar day"
   t add e1 X --due "$v"; refused "add --due '$n'" "$bad"
@@ -1159,8 +1160,20 @@ assert "v2 db: old data kept, due null" test "$(jq_py "$TJ" 'e = d["epics"][0]; 
 t edit @1 --due 2031-02-04; assert "a second change on the v2 db" test "$RC:$(dues)" = "0:1=2031-02-04 2=None 3=2031-02-03"
 
 echo "-- version-2 db: concurrent first opens (request 73)"
+# racer <args...>: tasks.py, but whoever sees no due column waits 1 s before adding it. Each of the 8 would see none, and
+# all but one fail, if looking and adding were not in one transaction.
+racer() { python3 -I -B -c "
+import importlib.util, sys, time
+s = importlib.util.spec_from_file_location('tasks', sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+real = m.columns
+def slow(conn, table):
+    c = real(conn, table)
+    if table == 'stories' and 'due' not in c:
+        time.sleep(1)
+    return c
+m.columns = slow; sys.exit(m.main(sys.argv[2:]))" "$TS" "$@"; }
 mkv2
-for i in 1 2 3 4 5 6 7 8; do (python3 -I -B "$TS" add e1 "T$i" --due "2031-02-0$i" >"$TMP/w$i.out" 2>&1; echo $? >"$TMP/w$i.rc") & done
+for i in 1 2 3 4 5 6 7 8; do (racer add e1 "T$i" --due "2031-02-0$i" >"$TMP/w$i.out" 2>&1; echo $? >"$TMP/w$i.rc") & done
 wait
 assert "all 8 exit 0" test "$(cat "$TMP"/w?.rc | tr '\n' ' ')" = "0 0 0 0 0 0 0 0 "
 assert_not_contains "v2 race: no duplicate column" "$(cat "$TMP"/w?.out)" "duplicate column"

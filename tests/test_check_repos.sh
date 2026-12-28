@@ -132,6 +132,7 @@ git -C "$B/remote.git" branch -q -D oldbase
 bclone "$R/app"
 git -C "$R/app" branch -q wip
 git -C "$R/app" branch -q feat/2        # part of the name of a branch with its own block
+git -C "$R/app" branch -q 2-a           # the end of that name
 git -C "$R/app" worktree add -q -b feat/2-a "$R/a-wt" origin/main 2>/dev/null
 git -C "$R/app" worktree add -q -b feat/3-noup --no-track "$R/app-noup" origin/main 2>/dev/null
 git -C "$R/app" worktree add -q --detach "$R/app-det" 2>/dev/null
@@ -259,6 +260,7 @@ done
 app="$(block app)"
 assert_contains "main clone: lists a branch"                  "$app" "other branch wip: not pushed (no upstream)"
 assert_contains "main clone: lists a part of a held name"     "$app" "other branch feat/2: not pushed (no upstream)"
+assert_contains "main clone: lists the end of a held name"    "$app" "other branch 2-a: not pushed (no upstream)"
 assert_contains "main clone: lists a worktree outside repos/" "$app" "other branch feat/4-away: not pushed (no upstream)"
 for b in feat/2-a feat/3-noup pushed; do
   assert_not_contains "main clone: $b has its own block" "$app" "other branch $b:"

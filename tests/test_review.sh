@@ -1868,6 +1868,8 @@ echo '{"is_error": true, "subtype": "error_during_execution", "errors": ["first 
 failed "A1 (467): no result: the text comes from errors" "first made up; second" 2
 printf '%s\n' '{"is_error": true, "result": " \n", "errors": ["You'"'"'ve hit your weekly limit"]}' > "$STUB/fail"
 failed "A1 (467): a blank result: from errors too, also for the exit code" "You've hit your weekly limit" 4
+echo '{"is_error": true, "errors": [7, "made up"]}' > "$STUB/fail"
+failed "A1 (467): an error that is no text is passed over" "made up" 2
 echo '{"is_error": true, "result": null, "errors": "no list"}' > "$STUB/fail"
 failed "A1 (467): neither: the line without a text" "" 2
 
@@ -1906,6 +1908,11 @@ print(json.dumps({"result": sys.argv[1], "error": sys.argv[1], "session_id": sys
   failed "A6 (467): $form: both are removed" "bad key [removed], Authorization: Bearer [removed] end" 2
   assert_not_contains "A6 (467): $form: the key is nowhere" "$out" "made_up-xx"
   assert_not_contains "A6 (467): $form: nor the token" "$out" "yyy"
+done
+# In any case.
+for word in bearer BEARER; do
+  failure "sent $word $TOKEN end"; failed "A6 (467): $word: the value is removed" "sent $word [removed] end" 2
+  assert_not_contains "A6 (467): $word: it is nowhere" "$out" "yyy"
 done
 # Inside a list and an object of a logged field too.
 python3 -I -c 'import json, sys

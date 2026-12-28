@@ -250,6 +250,10 @@ waitq "$R" fix/x; ends "A19: no job at the look between" 0 "$RESULT"
 # A runner at work: its queue isn't stopped, whatever the marker says (one that it couldn't remove).
 by_hand; hold "$RQ/run.lock"; PR_QUEUE_WAIT_MAX=1 waitq "$R" fix/x; release
 ends "a marker beside a runner at work" 3 "pr-queue: fix/x is still queued after 1 s; run wait again"
+# A second run beside a runner at work: it ends without the lock, so the marker isn't its to remove.
+by_hand; hold "$RQ/run.lock"; runq "$R"; release
+ends "A16: a run that doesn't get the lock" 0 "pr-queue: repo: a runner is already working on the queue"
+is "A16: it leaves the marker" "$(cat "$RQ/stopped" 2>&1)" "2026-01-01 00:00:00 stopped by a made-up limit"
 
 echo "-- A20: a branch queued again while its job ran"
 fresh; cp "$TMP/limit.json" "$TQ/code_error"; mkwt twice
@@ -277,11 +281,13 @@ if [[ "\$1" == *.job ]] && [ "\${*: -1}" = "$RQ/queue/" ] && [ -f "$TQ/on_mv" ];
 exit "\$rc"
 EOF
 chmod +x "$TQ/bin/mv"
-fresh; cp "$TMP/limit.json" "$TQ/code_error"; mkwt race; Q add "$TMP/wt-race" fix "Older" "$TMP/body.md" >/dev/null
+fresh; cp "$TMP/limit.json" "$TQ/code_error"; mkwt race
+Q add --brief "$TMP/brief.md" "$TMP/wt-race" fix "Older" "$TMP/body.md" >/dev/null
 old="$(basename "$(find "$RQ/queue" -name '*.job')" .job)"
-echo "bash '$QS' add '$TMP/wt-race' fix Newer '$TMP/body.md' > '$TQ/add.out' 2>&1" > "$TQ/on_mv"
+echo "ls '$RQ/queue' > '$TQ/at_mv'; bash '$QS' add '$TMP/wt-race' fix Newer '$TMP/body.md' > '$TQ/add.out' 2>&1" > "$TQ/on_mv"
 runq "$R"; rm "$TQ/bin/mv"
 assert_contains "A20: just after: setup: queued then" "$(cat "$TQ/add.out")" "queued fix/race (1 in the queue of repo)"
+is "A20: the .job file goes back last, after its body and brief" "$(cat "$TQ/at_mv")" "$(printf '%s\n' "$old.body" "$old.brief" "$old.job")"
 is "A20: just after: only the newer job is left" "$(cat "$RQ"/queue/*.job | grep '^description=')" "description=Newer"
 is "A20: just after: the older one is replaced, once" "$(ended "$old")" "[('queue', 'replaced', 'fix/race', None)]"
 NEWER=1; is "A20: just after: the message" "$(tail -1 <<<"$out")" "pr-queue: repo: $(msg_of limit fix/race)"; NEWER=""

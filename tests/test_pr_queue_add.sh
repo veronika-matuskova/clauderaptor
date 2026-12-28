@@ -74,10 +74,14 @@ assert "add: brief not stored: exits with an error" test "$rc" = 1
 assert "add: brief not stored: nothing queued" test "$(queued)" = 0
 processing="pr-queue: fix/refuse is being processed now; this commit is queued to follow (its worktree and branch are kept)"
 printf 'worktree=%s\nbranch=fix/refuse\n' "$TMP/wt-refuse" > "$RQ/running/1-fix-refuse.job"
+hold "$RQ/run.lock"   # stands in for the runner
 out="$(Q add "$TMP/wt-refuse" fix x "$TMP/refuse-body.md")"; rc=$?
+release
 assert "add: a running job: says it is being processed" grep -qxF "$processing" <<<"$out"
 assert "add: a running job: exits 0"         test "$rc" = 0
 assert "add: a running job: the new one is queued" test "$(queued)" = 1
+out="$(Q add "$TMP/wt-refuse" fix x "$TMP/refuse-body.md")"
+assert_not_contains "add: a dead runner's job: not being processed" "$out" "is being processed now"
 rm -f "$RQ"/running/* "$RQ"/queue/*
 out="$(Q add "$TMP/wt-refuse" fix x)"
 assert_not_contains "add: no running job: no such message" "$out" "is being processed now"
@@ -332,7 +336,9 @@ mkdir -p "$TQ/take"
 # shellcheck disable=SC2016  # expands in the stub
 printf '#!/usr/bin/env bash\ncase "${!#}" in *.body) mv %q.* %q ;; esac\nexec %q "$@"\n' "${old%.job}" "$RQ/running/" "$(command -v cp)" > "$TQ/take/cp"
 chmod +x "$TQ/take/cp"
+hold "$RQ/run.lock"   # the runner that takes it
 out="$(PATH="$TQ/take:$PATH" Q add "$TMP/wt-keepjob" fix "Taken" "$TMP/keep-new.md")"; rc=$?
+release
 assert "taken job: exits 0"                  test "$rc" = 0
 assert "taken job: says it is being processed" grep -qxF "pr-queue: fix/keepjob is being processed now; this commit is queued to follow (its worktree and branch are kept)" <<<"$out"
 assert "taken job: the running job is as it was" test "$(cat "$RQ/running/$old_id.job")" = "$old_job"
@@ -342,8 +348,6 @@ assert "taken job: it had its queued event"  test "$(grep -F "\"$old_id\"" "$EVE
 assert "taken job: the new job is queued"    grep -qx "description=Taken" "$(find "$RQ/queue" -name '*-fix-keepjob.job')"
 assert "taken job: the new job has the kept brief" grep -qx "new brief" "$(find "$RQ/queue" -name '*-fix-keepjob.brief')"
 # The same while add asks gh for the PR's body (the "Not proven:" check of a re-queue without a body file).
-# (without the job of the block above: a re-queue without a body file is refused while one runs)
-rm -f "$RQ"/running/*
 old="$(find "$RQ/queue" -name '*-fix-keepjob.job')"; mkdir -p "$TQ/ghtake"
 # shellcheck disable=SC2016  # expands in the stub
 printf '#!/usr/bin/env bash\ncase "$*" in *"--json body"*) mv %q.* %q ;; esac\nexec %q "$@"\n' "${old%.job}" "$RQ/running/" "$TQ/bin/gh" > "$TQ/ghtake/gh"
@@ -539,6 +543,7 @@ keeping="pr-queue: keeping the body from the earlier job"
 Q add "$TMP/wt-kb" fix "Kb" "$TMP/kb-first.md" >/dev/null
 old_job running 1 "running body"
 jobs="$(kb_jobs)"; events_before="$(cat "$EVENTS")"
+hold "$RQ/run.lock"   # stands in for the runner, up to the dead runner's case
 for opts in "" "--brief none" "--brief $TMP/kb-brief.md"; do
   echo OPEN > "$TQ/pr_state"; echo "Not proven: none" > "$TQ/pr_body"; : > "$TQ/gh.log"
   # shellcheck disable=SC2086  # the options are split on purpose
@@ -553,6 +558,13 @@ rm -f "$TQ/pr_state" "$TQ/pr_body"
 out="$(Q add "$TMP/wt-kb" fix "Kb" "$TMP/kb-first.md")"
 assert_contains "running, with a body file: queued" "$out" "queued fix/kb"
 assert_contains "running, with a body file: says it is being processed" "$out" "fix/kb is being processed now; this commit"
+release
+# A dead runner left the job in running/: nothing processes it, so its body is kept like a failed job's.
+kb_clear; old_job running 1 "dead runner's body"; kb_add
+assert "dead runner: exit 0"    test "$rc" = 0
+assert "dead runner: says so"   grep -qxF "$keeping" <<<"$out"
+assert "dead runner: the body"  test "$(kb_body)" = "dead runner's body"
+assert_not_contains "dead runner: not being processed" "$out" "is being processed now"
 
 # The latest job's body is kept: queued (the replaced job) or failed, and only the latest one's.
 for dir in queue failed; do
@@ -565,6 +577,42 @@ for dir in queue failed; do
 done
 kb_clear; old_job failed 1 "older body"; old_job failed 2 "newer body"; kb_add
 assert "latest of two failed: its body" test "$(kb_body)" = "newer body"
+
+# gh is asked, in the worktree, for this branch's open and then merged PRs.
+open_call="pr list --head fix/kb --state open --json number -q .[].number"
+merged_call="pr list --head fix/kb --state merged --json mergedAt -q .[].mergedAt"
+kb_clear; old_job failed 1 "earlier body"; : > "$TQ/gh.log"; : > "$TQ/gh.cwd"; kb_add
+for call in "$open_call" "$merged_call"; do
+  assert "gh call: $call" grep -qxF "$call" "$TQ/gh.log"
+  assert "gh call in the worktree: $call" grep -qxF "$TMP/wt-kb: $call" "$TQ/gh.cwd"
+done
+
+# A PR of the branch that merged since the job was queued (its name's time): the job's body isn't kept.
+queued_at=1700000000000000000   # 2023-11-14T22:13:20Z
+not_keeping="pr-queue: a PR of fix/kb merged after the earlier job was queued: not keeping that job's body"
+echo MERGED > "$TQ/pr_state"
+kb_clear; old_job failed "$queued_at" "earlier body"; echo 2023-11-14T22:13:19Z > "$TQ/merged_at"; kb_add
+assert "merged before the job: the body is kept" test "$(kb_body)" = "earlier body"
+assert_not_contains "merged before the job: no such message" "$out" "merged after the earlier job"
+# The same second counts as after; of several PRs, the last one merged counts, in any order.
+for merged in 2023-11-14T22:13:20Z 2023-11-14T22:13:21Z $'2023-11-01T00:00:00Z\n2023-12-01T00:00:00Z' $'2023-12-01T00:00:00Z\n2023-11-01T00:00:00Z'; do
+  kb_clear; old_job failed "$queued_at" "earlier body"; echo "$merged" > "$TQ/merged_at"; kb_add
+  assert "merged since ($merged): says so"  grep -qxF "$not_keeping" <<<"$out"
+  assert "merged since ($merged): queued"   test "$rc" = 0
+  assert "merged since ($merged): no body"  test -z "$(kb_body)"
+  assert "merged since ($merged): no temp file" test -z "$(ls -A "$TMP/kb-tmp")"
+done
+rm -f "$TQ/merged_at" "$TQ/pr_state"
+# gh can't list the merged PRs: refused as when it can't list the open ones.
+merged_failed="pr-queue: gh can't say whether a PR of fix/kb merged since the earlier job, so whether to keep its body: pass a body file"
+kb_clear; old_job queue 1 "Not proven: none"; cp "$TMP/kb-brief.md" "$RQ/queue/1-fix-kb.brief"; jobs="$(kb_jobs)"
+touch "$TQ/merged_fail"; events_before="$(cat "$EVENTS")"; kb_add
+assert "merged list fails: exit 1"               test "$rc" = 1
+assert "merged list fails: the message"          test "$out" = "$merged_failed"
+assert "merged list fails: the queued job stays" test "$(kb_jobs)" = "$jobs"
+assert "merged list fails: no event"             test "$(cat "$EVENTS")" = "$events_before"
+assert "merged list fails: no temp file"         test -z "$(ls -A "$TMP/kb-tmp")"
+rm -f "$TQ/merged_fail"
 kb_clear; old_job failed 1 "older body"; old_job failed 2; kb_add
 assert_not_contains "latest has no body: not the older one's" "$out" "keeping the body"
 assert "latest has no body: none stored" test -z "$(kb_body)"
@@ -608,7 +656,9 @@ rm -f "$TQ/list_fail"
 # Another branch's running job doesn't stop this one's re-queue.
 kb_clear; old_job failed 1 "earlier body"
 printf 'worktree=%s\nbranch=fix/kb-other\n' "$TMP/wt-kb" > "$RQ/running/1-fix-kb-other.job"
+hold "$RQ/run.lock"
 kb_add
+release
 assert "another branch runs: exit 0"     test "$rc" = 0
 assert "another branch runs: the body"   test "$(kb_body)" = "earlier body"
 rm -f "$RQ/running/1-fix-kb-other.job"

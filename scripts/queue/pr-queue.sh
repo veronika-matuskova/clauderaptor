@@ -9,11 +9,12 @@
 #   pr-queue.sh wait <checkout> <branch>                             wait for the result of the branch's latest job
 #   pr-queue.sh lock <command...>                                    run a command holding the e2e lock
 #
-# Without a body file, `add` refuses a branch whose job is being processed now: that job's PR may merge before the new
-# one's turn, and the new PR would have no description. Else, when gh (run in the worktree) shows no open PR for the
-# branch, it keeps the body file of the branch's latest job, if that one didn't merge and has one. With an open PR the
-# job has no body file, so that `run` keeps the PR's body, with its later edits. When there is a body to keep and gh
-# can't list the branch's PRs, `add` refuses.
+# Without a body file, `add` refuses a branch whose job is being processed now (one in running/ while a runner works on
+# the queue): that job's PR may merge before the new one's turn, and the new PR would have no description. Else, when gh
+# (run in the worktree) shows no open PR for the branch, it keeps the body file of the branch's latest job (also one a
+# dead runner left in running/), if that one didn't merge and has one, and no PR of the branch merged (e.g. by hand)
+# since that job was queued. With an open PR the job has no body file, so that `run` keeps the PR's body, with its
+# later edits. When there is a body to keep and gh can't list the branch's PRs, `add` refuses.
 #
 # A job with a brief (--brief <file>, or the one kept from the branch's earlier job) needs a "Not proven:" line in the
 # body `run` would use: the body file (given or kept), else the body of the branch's open PR (read with gh in the
@@ -326,7 +327,8 @@ add() {
   need_task_id "$wt" "$branch" "$type"
   # A running job's PR is still open, but may merge before this job's turn: a job without a body file would then open
   # a new PR with no description.
-  if [ -z "$body" ] && [ -n "$(jobs_for "$RUNNING" "$branch")" ]; then
+  # Without a runner, a job in running/ is one a dead runner left: nothing will merge its PR.
+  if [ -z "$body" ] && [ -n "$(jobs_for "$RUNNING" "$branch")" ] && runner_alive; then
     die "$branch is being processed now: its PR may merge before this job's turn, and the new PR would have no description: pass a body file"
   fi
   # Without --review or --tests, keep what the branch's latest earlier job asked for (a fix after a failed review).
@@ -374,7 +376,23 @@ add() {
       rm -f ${kept:+"$kept"} "$kept_body"
       die "gh can't say whether $branch has an open PR, so whether to keep the earlier job's body: pass a body file"
     fi
-    if [ -n "$open" ]; then rm -f "$kept_body"; kept_body=""; fi
+    if [ -n "$open" ]; then
+      rm -f "$kept_body"; kept_body=""
+    else
+      # A PR merged since the earlier job was queued, e.g. by hand after it failed: its body is not for a new PR.
+      local merged="" queued
+      if ! merged="$(cd "$wt" && gh pr list --head "$branch" --state merged --json mergedAt -q '.[].mergedAt' 2>/dev/null)"; then
+        rm -f ${kept:+"$kept"} "$kept_body"
+        die "gh can't say whether a PR of $branch merged since the earlier job, so whether to keep its body: pass a body file"
+      fi
+      # The job's name starts with the time it was queued, in ns. In mergedAt's form, the two compare as text.
+      queued="${old_body##*/}"; queued="$(date -u -d "@$((10#${queued%%-*} / 1000000000))" +%Y-%m-%dT%H:%M:%SZ)"
+      merged="$(sort <<<"$merged" | tail -1)"
+      if [ -n "$merged" ] && [[ ! "$merged" < "$queued" ]]; then
+        echo "pr-queue: a PR of $branch merged after the earlier job was queued: not keeping that job's body"
+        rm -f "$kept_body"; kept_body=""
+      fi
+    fi
   fi
   # In a subshell, so that a refusal can remove the copies.
   if [ "$brief" != none ] && [ -n "$brief$old_brief" ]; then
@@ -402,7 +420,7 @@ add() {
     EV_REPO="$REPO" EV_BRANCH="$branch" EV_JOB_ID="$(basename "${job%.job}")" EV_SHA="" emit job_failed step=queue reason=replaced
     rm -f "$job" "${job%.job}.body" "${job%.job}.brief"
   done < <(jobs_for "$QUEUE" "$branch")
-  if [ -n "$(jobs_for "$RUNNING" "$branch")" ]; then
+  if [ -n "$(jobs_for "$RUNNING" "$branch")" ] && runner_alive; then
     echo "pr-queue: $branch is being processed now; this commit is queued to follow (its worktree and branch are kept)"
   fi
   EV_REPO="$REPO" EV_BRANCH="$branch" EV_JOB_ID="$(basename "$file")" EV_SHA="$(git -C "$wt" rev-parse HEAD 2>/dev/null)" \

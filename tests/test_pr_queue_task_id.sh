@@ -121,8 +121,7 @@ old="$(find "$RQ/queue" -name '*-fix-moves.job')"
 # shellcheck disable=SC2016  # expands in the stub
 printf '#!/usr/bin/env bash\nif [ "${!#}" = %q ] && [ -f %q ]; then mv %q %q; fi\nexec %q "$@"\n' "$old" "$old" "$old" "$RQ/running/" "$(command -v sed)" > "$TQ/moving/sed"
 chmod +x "$TQ/moving/sed"
-# (with a body file: add refuses a branch with a running job without one)
-out="$(PATH="$TQ/moving:$PATH" Q add "$TMP/wt-moves" fix x "$TQ/body.md")"
+out="$(PATH="$TQ/moving:$PATH" Q add "$TMP/wt-moves" fix x)"
 assert "A8: the job moved" test -n "$(find "$RQ/running" -name '*-fix-moves.job')"
 let_in "A8: the moved job" fix/moves
 rm -f "$RQ"/running/*

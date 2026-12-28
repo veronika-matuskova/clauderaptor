@@ -35,7 +35,7 @@ assert "A1 run directly in a subfolder: exit 0" test "$RC" = 0
 assert "A1 run directly in a subfolder: scans at the top" test "$(cat "$GL_LOG")" = "path args=git --pre-commit --staged --redact pwd=$TOP"
 
 # --- A2: a leak refuses the commit
-LEAK="pre-commit: leaks found in the staged changes (redacted); remove them, or allow a false alarm in .gitleaks.toml at the top of this repo; commit aborted"
+LEAK="pre-commit: leaks found in the staged changes (redacted); remove them, or allow a false alarm in .gitleaks.toml at the top of this repo (it must start with [extend] and useDefault = true, or every rule is off); commit aborted"
 GL_RC=1 GL_OUT="WRN leaks found: 1" commit leak
 assert "A2 commit refused" test "$RC" != 0
 assert "A2 count unchanged" test "$(count)" = 1

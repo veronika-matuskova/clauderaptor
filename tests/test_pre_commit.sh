@@ -102,7 +102,7 @@ out="$(GL_RC=1 git -C "$R" commit --allow-empty -m leak 2>&1)"; rc=$?
 assert "leak: commit blocked" test "$rc" -ne 0
 assert "leak: commit count unchanged" test "$(git -C "$R" rev-list --count HEAD)" = "$n"
 assert_contains "leak: shows gitleaks output" "$out" "leak REDACTED"
-assert_contains "leak: message" "$out" "pre-commit: gitleaks found secrets in the staged changes (redacted above); remove them, or allow a false alarm in .gitleaks.toml; commit aborted"
+assert_contains "leak: message" "$out" "pre-commit: gitleaks found secrets in the staged changes (redacted above); remove them, or allow a false alarm in .gitleaks.toml (it must start with [extend] and useDefault = true, or every rule is off); commit aborted"
 assert "leak: suite not run" test ! -e "$R/ran"
 
 # A13: a scan that didn't run blocks the commit, isn't called a leak, and the suite doesn't run

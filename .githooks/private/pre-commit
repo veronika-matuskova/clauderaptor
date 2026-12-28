@@ -28,7 +28,7 @@ case "$total" in
   *) where=": $first (and $((total - 1)) more places)" ;;
 esac
 case "$rc" in
-  1) echo "pre-commit: leaks found in the staged changes$where (redacted); remove them, or allow a false alarm in .gitleaks.toml at the top of this repo; commit aborted" ;;
+  1) echo "pre-commit: leaks found in the staged changes$where (redacted); remove them, or allow a false alarm in .gitleaks.toml at the top of this repo (it must start with [extend] and useDefault = true, or every rule is off); commit aborted" ;;
   3) echo "pre-commit: gitleaks not found: run clauderaptor's scripts/setup/install.sh (it installs the pinned version); commit aborted" ;;
   *) echo "pre-commit: the secret scan didn't run: gitleaks, or git inside it, failed; commit aborted" ;;
 esac

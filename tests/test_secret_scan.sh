@@ -660,6 +660,8 @@ assert_contains "list A17 README: the leaks are named" "$section" "names the fil
 for word in .gitattributes "NUL byte" UTF-16 .git/info/attributes diff.default.textconv 2.41; do
   assert_contains "hidden A15 README: $word" "$section" "$word"
 done
+# shellcheck disable=SC2016  # literal text on purpose
+assert_contains "README: a .gitleaks.toml keeps the default rules" "$section" 'It must start with `[extend]` and `useDefault = true`: without them every rule is off'
 assert_contains "README: very large files are slow" "$section" "a very large staged file is slow (90 MB: about 20 s and 1.6 GB of memory)"
 assert_contains "README: a file over 1 GB is refused" "$section" "one over 1 GB is refused, because the scan can't run (exit 2)"
 assert "executable" test -x "$S"

@@ -129,7 +129,7 @@ has "A12" "$log" 'in the main checkout: `tasks/<epic>/orchestrate-<id>-<yyyy-mm-
 in_order "A12: the seven parts, in order" "$log" '- `State:`' '- `Session:`' '- `Design:`' '- `Parts:`' '- `Next:`' '- `Waiting:`' '- `Decisions:`'
 in_order "A12: the three states" "${log%%- \`Design:*}" '- `State:` `running`' '`waiting for the user`' '`done`'
 
-# --- The log names each part's story and its session (request 79) ---
+# --- The log names each part's story and its session ---
 # log_item <name>: the item "- `<name>:`" of The log alone, on one line.
 log_item() {
   awk -v p="- \`$1:\`" '/^## / { log_ = $0 == "## The log"; on = 0 } /^- / { on = log_ && index($0, p) == 1 } /^$/ { on = 0 } on' "$SKILL" | flat

@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Checks repos cloned under repos/.
 # - None cloned yet: asks which GitHub repos to clone (owner/name or URL).
-# - Otherwise: fetches each one, shows its status and suggests push/pull; for a branch whose upstream was
-#   deleted on the remote, it says to switch branches or publish again. A detached HEAD shows its uncommitted
-#   changes. Every state lists the other local branches that differ from their upstream or have none.
+# - Otherwise: fetches each repo once, shows each folder's status and suggests push/pull; for a branch whose
+#   upstream was deleted on the remote, it says to switch branches or publish again. A branch whose upstream has
+#   another name (its base, e.g. origin/main) gets the counts without push or pull advice. A detached HEAD shows
+#   its uncommitted changes.
+#   The other local branches that differ from their upstream or have none are listed once per repo: by the main
+#   clone, or, when it isn't in repos/, by the repo's first worktree there. Branches checked out in a folder in
+#   repos/ are left out. A linked worktree's branch with no upstream gets no publish advice.
 set -uo pipefail
 REPOS="$(cd "$(dirname "$0")/../.." && pwd)/repos"
 mkdir -p "$REPOS"
@@ -31,14 +35,41 @@ list_dirty() {
   git -C "$dir" status --short | head -10 | sed 's/^/     /'
 }
 
+# Filled by scan_repos. A repo is its common git dir, shared by a clone and its worktrees.
+declare -A repo_of       # folder -> repo (unset: not a git repo)
+declare -A linked        # folder -> 1 when it is a linked worktree
+declare -A lister        # repo -> the folder that lists its other branches
+declare -A held          # repo -> " branch  branch " checked out in its folders
+declare -A fetch_note    # repo -> what to print after its fetch (unset: not fetched yet)
+
+# Which repo each folder belongs to; the blocks need to know about all folders before the first one is printed.
+scan_repos() {
+  local dir gitdir common branch
+  for dir; do
+    { read -r gitdir; read -r common; } \
+      < <(git -C "$dir" rev-parse --path-format=absolute --git-dir --git-common-dir 2>/dev/null)
+    [ -n "$common" ] || continue
+    repo_of[$dir]=$common
+    if [ "$gitdir" != "$common" ]; then
+      linked[$dir]=1
+      [ -n "${lister[$common]:-}" ] || lister[$common]=$dir
+    elif [ -z "${lister[$common]:-}" ] || [ -n "${linked[${lister[$common]}]:-}" ]; then
+      lister[$common]=$dir   # the main clone, also when a worktree came first
+    fi
+    branch="$(git -C "$dir" symbolic-ref --short -q HEAD)" && held[$common]+=" $branch "
+  done
+}
+
 # The current branch against its upstream.
 check_branch() {
-  local dir="$1" name="$2" branch="$3" dirty="$4" upstream track ahead behind
+  local dir="$1" name="$2" branch="$3" dirty="$4" upstream remoteref track ahead behind base=""
   # for-each-ref is empty when there's no upstream (newer git's rev-parse prints '@{upstream}' instead)
-  read -r upstream track < <(git -C "$dir" for-each-ref --format='%(upstream:short) %(upstream:track)' "refs/heads/$branch")
+  read -r upstream remoteref track < <(git -C "$dir" for-each-ref \
+    --format='%(upstream:short) %(upstream:remoteref) %(upstream:track)' "refs/heads/$branch")
   if [ -z "$upstream" ]; then
     echo "   branch $branch has no upstream"
-    echo "   -> publish it: cd repos/$name && git push -u origin $branch"
+    # A worktree's branch is published by the PR queue
+    [ -n "${linked[$dir]:-}" ] || echo "   -> publish it: cd repos/$name && git push -u origin $branch"
     return
   fi
   # The upstream is set, but the fetch pruned it: there is nothing to count commits against
@@ -49,9 +80,16 @@ check_branch() {
   fi
 
   read -r ahead behind < <(git -C "$dir" rev-list --left-right --count "HEAD...$upstream")
+  # An upstream with another name is the branch's base: git refuses a plain push to it, so no push or pull advice
+  [ "$remoteref" != "refs/heads/$branch" ] && base=" (its base; not pushed under its own name)"
   if [ "$ahead" -eq 0 ] && [ "$behind" -eq 0 ]; then
     [ "$dirty" -eq 0 ] && echo "   branch $branch: clean, up to date with $upstream"
     [ "$dirty" -gt 0 ] && echo "   branch $branch: in sync with $upstream (apart from local changes)"
+  elif [ -n "$base" ]; then
+    if [ "$behind" -eq 0 ]; then echo "   branch $branch: $ahead commit(s) ahead of $upstream$base"
+    elif [ "$ahead" -eq 0 ]; then echo "   branch $branch: $behind commit(s) behind $upstream$base"
+    else echo "   branch $branch: $ahead ahead, $behind behind $upstream$base"
+    fi
   elif [ "$behind" -eq 0 ]; then
     echo "   branch $branch: $ahead commit(s) ahead of $upstream"
     echo "   -> push: cd repos/$name && git push"
@@ -65,13 +103,19 @@ check_branch() {
 }
 
 check_repo() {
-  local dir="$1" name branch dirty
+  local dir="$1" name branch dirty repo
   name="$(basename "$dir")"
   echo "== $name"
-  if ! git -C "$dir" rev-parse --git-dir >/dev/null 2>&1; then
+  repo="${repo_of[$dir]:-}"
+  if [ -z "$repo" ]; then
     echo "   not a git repo, skipping"; return
   fi
-  git -C "$dir" fetch --quiet --all --prune 2>/dev/null || echo "   (fetch failed; remote info may be stale)"
+  if [ -z "${fetch_note[$repo]+fetched}" ]; then
+    fetch_note[$repo]=""
+    git -C "$dir" fetch --quiet --all --prune 2>/dev/null \
+      || fetch_note[$repo]="   (fetch failed; remote info may be stale)"
+  fi
+  [ -n "${fetch_note[$repo]}" ] && echo "${fetch_note[$repo]}"
 
   branch="$(git -C "$dir" symbolic-ref --short -q HEAD)"
   [ -z "$branch" ] && echo "   detached HEAD at $(git -C "$dir" rev-parse --short HEAD)"
@@ -89,9 +133,10 @@ check_repo() {
   [ -n "$branch" ] && check_branch "$dir" "$name" "$branch" "$dirty"
 
   # Other local branches with unpushed commits
+  [ "${lister[$repo]}" = "$dir" ] || return 0
   git -C "$dir" for-each-ref --format='%(refname:short) %(upstream:short) %(upstream:track)' refs/heads \
     | while read -r b up track; do
-        [ "$b" = "$branch" ] && continue
+        [[ "${held[$repo]:-}" == *" $b "* ]] && continue   # it has a block of its own
         if [ -z "$up" ]; then echo "   other branch $b: not pushed (no upstream)"
         elif [ -n "$track" ]; then echo "   other branch $b: $track vs $up"
         fi
@@ -106,4 +151,6 @@ if [ ${#dirs[@]} -eq 0 ]; then
   dirs=("$REPOS"/*/)
 fi
 
-for d in "${dirs[@]}"; do check_repo "${d%/}"; done
+dirs=("${dirs[@]%/}")
+scan_repos "${dirs[@]}"
+for d in "${dirs[@]}"; do check_repo "$d"; done

@@ -117,9 +117,11 @@ session can go on from it. Its parts, in this order:
 
 - `State:` `running`, `waiting for the user` (no independent work is left) or `done` (finished, or called off by the
   user), and the time it was last written.
+- `Session:` the id of the session that runs the log, the value of `$CLAUDE_CODE_SESSION_ID`.
 - `Design:` the files, and the user's answer to the opening message.
-- `Parts:` one line per part, in order: title, request file, brief file, branch, worktree, the step it is at (e.g. `agent
-  at work`, `built, not queued`), failed rounds, and the PR once merged.
+- `Parts:` one line per part, in order. Each starts with the part's number and its own story as `@<id>`, then:
+  title, request file, brief file, branch, worktree, the step it is at (e.g. `agent at work`, `built, not queued`),
+  failed rounds, and the PR once merged. A part with no story yet gets its `@<id>` as soon as the story is added.
 - `Next:` the next step.
 - `Waiting:` the open questions, each with its options and your pick.
 - `Decisions:` a numbered list that is only added to: the part, what was decided, what was not chosen, why, and
@@ -129,8 +131,9 @@ session can go on from it. Its parts, in this order:
 
 The same command picks up a run whose log isn't `done`. A run that is `done` gets a new log, from step 3 of Start.
 
-1. Check the log against the truth, and correct the log where it is wrong: `pr-queue.sh status`, the branch's commits,
-   and the task store.
+1. Note when the log was last written: the message in step 2 gives that time, not the time of your own writes. Check
+   the log against the truth, and correct the log where it is wrong: `pr-queue.sh status`, the branch's commits, and
+   the task store. Then write your own id into `Session:`, adding the line if the log has none.
 2. Send one message: "Continuing `<log>`, last written <time>. If the other session is still open, please close it."
    Show every unanswered question again, also the opening message if `Design:` has no answer to it.
 3. Go on from `Next:`.

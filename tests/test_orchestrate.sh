@@ -2,7 +2,8 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2016,SC2088  # the texts hold backticks and ~ on purpose
 # Tests for the /orchestrate skill: its frontmatter, and the text of each section of claude/skills/orchestrate/SKILL.md
-# (start, run, stops, log, pick up, end), its exception in claude/rules/pr-queue.md, and its line in README.md.
+# (start, run, stops, log, pick up, end), its exception in claude/rules/pr-queue.md, and its line in README.md. Also the
+# `results.log` section of scripts/queue/stats-contract.md: what the app will read there for a running run.
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/lib.sh"
 
@@ -125,8 +126,19 @@ has "A12" "$log" 'in the main checkout: `tasks/<epic>/orchestrate-<id>-<yyyy-mm-
   'and the time it was last written' "and the user's answer to the opening message" \
   'title, request file, brief file, branch, worktree, the step it is at (e.g. `agent at work`, `built, not queued`), failed rounds, and the PR once merged' \
   'each with its options and your pick' 'only added to: the part, what was decided, what was not chosen, why, and whether it went into the brief'
-in_order "A12: the six parts, in order" "$log" '- `State:`' '- `Design:`' '- `Parts:`' '- `Next:`' '- `Waiting:`' '- `Decisions:`'
+in_order "A12: the seven parts, in order" "$log" '- `State:`' '- `Session:`' '- `Design:`' '- `Parts:`' '- `Next:`' '- `Waiting:`' '- `Decisions:`'
 in_order "A12: the three states" "${log%%- \`Design:*}" '- `State:` `running`' '`waiting for the user`' '`done`'
+
+# --- The log names each part's story and its session ---
+# log_item <name>: the item "- `<name>:`" of The log alone, on one line.
+log_item() {
+  awk -v p="- \`$1:\`" '/^## / { log_ = $0 == "## The log"; on = 0 } /^- / { on = log_ && index($0, p) == 1 } /^$/ { on = 0 } on' "$SKILL" | flat
+}
+parts="$(log_item Parts)"
+session="$(log_item Session)"
+in_order "A1: a part's line starts with its number and its story" "$parts" "Each starts with the part's number" 'its own story as `@<id>`' 'title, request file'
+has "A2: a part with no story yet" "$parts" 'A part with no story yet gets its `@<id>` as soon as the story is added'
+has "A3: the session's id" "$session" 'the id of the session that runs the log' 'the value of `$CLAUDE_CODE_SESSION_ID`'
 
 # --- A15 to A17: Pick up ---
 pick="$(section 'Pick up')"
@@ -140,6 +152,11 @@ has "A16: an agent the log names" "$pick" "If the log has an agent at work on it
   'if its job is queued or running, only wait for it'
 has "A4, A17: no answer to the opening message yet" "$pick" 'also the opening message if `Design:` has no answer to it'
 has "A17" "$pick" 'Continuing `<log>`, last written <time>. If the other session is still open, please close it.' 'Show every unanswered question again'
+
+has "A5: the new session records itself" "$pick" 'Then write your own id into `Session:`'
+in_order "A5: before the message" "$pick" 'Check the log against the truth' 'write your own id into `Session:`' 'Send one message'
+has "A6: an older log" "$pick" 'adding the line if the log has none'
+has "A7: the time from before the takeover" "$pick" 'Note when the log was last written: the message in step 2 gives that time, not the time of your own writes'
 
 # --- A19: The end ---
 end="$(section 'The end')"
@@ -161,5 +178,12 @@ has "A20: the rule for every other task" "$(flat < "$RULE")" 'Only the user appr
 # --- A21: README ---
 readme="$(awk '/^## / { on = $0 == "## Use" } on' "$ROOT/README.md" | grep -A1 '^- Brainstorming:' | tail -1)"
 has "A21" "$readme" '- Orchestrate: type `/orchestrate <task>`' 'It needs an approved design' '`tasks/<epic>/orchestrate-<id>-<yyyy-mm-dd>.md`'
+
+# --- A8, A9: what the contract lists for running runs ---
+results="$(awk '/^## / { on = $0 == "## `results.log`"; next } on' "$ROOT/scripts/queue/stats-contract.md" | flat)"
+in_order "A8: a MERGED line's fields, not read yet" "$results" 'The app will also read, for the running `/orchestrate` runs it shows' \
+  'from a MERGED line, `<time> MERGED <branch>: #<pr> as <sha>`: the time, the branch and the PR number'
+has "A8" "$results" 'Three readers; the last one is not built yet'
+has "A9: the task id in a branch's name" "$results" "from a branch's name, \`<type>/<id>-<slug>\`: the task id"
 
 finish

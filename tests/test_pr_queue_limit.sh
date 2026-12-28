@@ -133,7 +133,10 @@ fresh; echo '{"is_error": true, "api_error_status": 401}' > "$TQ/tests_error"
 Q add "$TMP/wt-login" fix "Login" >/dev/null; runq "$R"
 is "a login error without a text" "$(tail -1 <<<"$out")" "pr-queue: repo: $(msg_of login fix/login "claude -p failed (exit 1)")"
 
-echo "-- A12: a limit in the judge"
+echo "-- A12: a limit or a login error in the judge"
+fresh; echo "needs changes" > "$TQ/verdict"; cp "$TMP/login.json" "$TQ/judge_error"; mkwt jlogin
+Q add "$TMP/wt-jlogin" fix "J" >/dev/null; before="$(snap)"; runq "$R"
+stopped_ok "A12: judge, login" fix/jlogin login
 fresh; echo "needs changes" > "$TQ/verdict"; cp "$TMP/limit.json" "$TQ/judge_error"; mkwt jlim; mkwt next3
 Q add "$TMP/wt-jlim" fix "J" >/dev/null; Q add "$TMP/wt-next3" fix "Next" >/dev/null; before="$(snap)"
 mkdir -p "$TQ/tmp"; TMPDIR="$TQ/tmp" runq "$R"
@@ -211,6 +214,11 @@ ends "A18: wait" 0 "$(grep ' MERGED fix/reuse: ' "$RQ/results.log")"
 fresh; cp "$TMP/limit.json" "$TQ/code_error"; mkwt reuse2; Q add "$TMP/wt-reuse2" fix "Reuse" >/dev/null
 until_saved fix-reuse2 tests; runq "$R"
 is "a test review that ended first is recorded" "$(finished fix/reuse2)" "[('code', 4, 'error'), ('tests', 0, 'ready')]"
+# The limit wins over a review that ended with changes to make: no judge, and the job isn't failed.
+fresh; echo "needs changes" > "$TQ/verdict"; cp "$TMP/limit.json" "$TQ/tests_error"; mkwt wins; Q add "$TMP/wt-wins" fix "W" >/dev/null; before="$(snap)"
+until_saved fix-wins medium-notests; runq "$R"
+stopped_ok "a limit beside a review that needs changes" fix/wins limit
+is "a limit beside a review that needs changes: no judge ran" "$(finished fix/wins)" "[('code', 1, 'needs changes'), ('tests', 4, 'error')]"
 
 echo "-- A19: only two looks in a row at a stopped queue end a wait"
 # by_hand: a queued job and a marker, no runner. merged_now: a shell line that gives the job a result.
@@ -253,11 +261,30 @@ assert_contains "A20: setup: queued while running" "$(cat "$TQ/add.out")" "fix/t
 is "A20: only the newer job is in queue/" "$(snap)" "$(cd "$TQ/newer" && cksum -- *)"
 assert_contains "A20: it is the newer one" "$(cat "$RQ"/queue/*.job)" "description=Newer"
 assert "A20: running/ and failed/ are empty" test -z "$(find "$RQ/running" "$RQ/failed" -type f)"
-is "A20: the older one is replaced, once" "$(python3 -I -c 'import json, sys
-print([(r["step"], r["reason"], r["branch"]) for r in map(json.loads, open(sys.argv[1])) if r["event"] == "job_failed" and r["job_id"] == sys.argv[2]])' "$EVENTS" "$old")" "[('queue', 'replaced', 'fix/twice')]"
+# ended <job id>: its job_failed events.
+ended() { python3 -I -c 'import json, sys
+print([(r["step"], r["reason"], r["branch"], r["sha"]) for r in map(json.loads, open(sys.argv[1])) if r["event"] == "job_failed" and r["job_id"] == sys.argv[2]])' "$EVENTS" "$1"; }
+is "A20: the older one is replaced, once, with no sha, as add does it" "$(ended "$old")" "[('queue', 'replaced', 'fix/twice', None)]"
 NEWER=1; is "A20: the message" "$(tail -1 <<<"$out")" "pr-queue: repo: $(msg_of limit fix/twice)"
 marker_is "A20" "$(msg_of limit fix/twice)"; NEWER=""
 assert "A20: the runner exits 1" test "$rc" = 1
+# Queued again just after the job went back (mv runs $TQ/on_mv once, after a move into queue/): add removes the older
+# job itself, and the stop doesn't record it a second time.
+cat > "$TQ/bin/mv" <<EOF
+#!/usr/bin/env bash
+"$(command -v mv)" "\$@"; rc=\$?
+if [[ "\$1" == *.job ]] && [ "\${*: -1}" = "$RQ/queue/" ] && [ -f "$TQ/on_mv" ]; then bash "$TQ/on_mv"; rm -f "$TQ/on_mv"; fi
+exit "\$rc"
+EOF
+chmod +x "$TQ/bin/mv"
+fresh; cp "$TMP/limit.json" "$TQ/code_error"; mkwt race; Q add "$TMP/wt-race" fix "Older" "$TMP/body.md" >/dev/null
+old="$(basename "$(find "$RQ/queue" -name '*.job')" .job)"
+echo "bash '$QS' add '$TMP/wt-race' fix Newer '$TMP/body.md' > '$TQ/add.out' 2>&1" > "$TQ/on_mv"
+runq "$R"; rm "$TQ/bin/mv"
+assert_contains "A20: just after: setup: queued then" "$(cat "$TQ/add.out")" "queued fix/race (1 in the queue of repo)"
+is "A20: just after: only the newer job is left" "$(cat "$RQ"/queue/*.job | grep '^description=')" "description=Newer"
+is "A20: just after: the older one is replaced, once" "$(ended "$old")" "[('queue', 'replaced', 'fix/race', None)]"
+NEWER=1; is "A20: just after: the message" "$(tail -1 <<<"$out")" "pr-queue: repo: $(msg_of limit fix/race)"; NEWER=""
 
 echo "-- A21: a marker that can't be written"
 fresh; cp "$TMP/limit.json" "$TQ/code_error"; mkwt nomark; Q add "$TMP/wt-nomark" fix "N" >/dev/null; before="$(snap)"

@@ -1907,6 +1907,11 @@ print(json.dumps({"result": sys.argv[1], "error": sys.argv[1], "session_id": sys
   assert_not_contains "A6 (467): $form: the key is nowhere" "$out" "made_up-xx"
   assert_not_contains "A6 (467): $form: nor the token" "$out" "yyy"
 done
+# Inside a list and an object of a logged field too.
+python3 -I -c 'import json, sys
+print(json.dumps({"result": "Made up.", "error": [sys.argv[1], {"k": "Bearer " + sys.argv[2]}]}))' "$KEY" "$TOKEN" > "$STUB/fail"
+failed "A6 (467): a key in a list: setup" "Made up." 2
+assert_contains "A6 (467): a key in a list, a token in an object in it: removed" "$out" '"error": ["[removed]", {"k": "Bearer [removed]"}]'
 # Cut after the removal: a key across the 200th character leaves no part of itself.
 failure "$(printf 'z%.0s' $(seq 185)) $KEY"; failed "A6 (467): a key at the cut" "$(printf 'z%.0s' $(seq 185)) [removed]" 2
 

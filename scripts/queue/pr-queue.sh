@@ -15,6 +15,8 @@
 # dead runner left in running/), if that one didn't merge and has one, and no PR of the branch merged (e.g. by hand)
 # since that job was queued. With an open PR the job has no body file, so that `run` keeps the PR's body, with its
 # later edits. When there is a body to keep and gh can't list the branch's PRs, `add` refuses.
+# A runner may move the latest job while `add` looks for its body and brief (to running/, back to queue/, to failed/ or
+# done/): `add` then looks again, and refuses when the branch's jobs still moved in the 10th look.
 #
 # A job with a brief (--brief <file>, or the one kept from the branch's earlier job) needs a "Not proven:" line in the
 # body `run` would use: the body file (given or kept), else the body of the branch's open PR (read with gh in the
@@ -260,6 +262,13 @@ jobs_for() {
     if [ -f "$job" ] && [ "$(field branch "$job")" = "$2" ]; then echo "$job"; fi
   done
 }
+# job_files <branch>: the files of the branch's jobs, in all folders, by their names only (fast: reads no file).
+job_files() {
+  local d f
+  for d in failed running queue "done"; do
+    for f in "$RQ/$d"/*-"${1//\//-}".{job,body,brief}; do if [ -f "$f" ]; then echo "$f"; fi; done
+  done
+}
 
 # need_not_proven <worktree> <branch> <body file or ""> [<the file is the earlier job's>]: for a job with a brief.
 # Dies unless the body `run` would use (the body file, else the branch's open PR's, as with_line leaves it) has a
@@ -364,27 +373,40 @@ add() {
   fi
   # The brief and the body: only the branch's latest job's (by its name, which starts with the time it was queued), and
   # not when that one merged, so that a later branch of the same name never gets an old one.
-  local latest="" old_body=""
-  for d in "$RQ/failed" "$RUNNING" "$QUEUE" "$RQ/done"; do
-    while read -r job; do
-      if [ -n "$job" ] && [[ "$(basename "$job")" > "$(basename "$latest")" ]]; then latest="$job"; fi
-    done < <(jobs_for "$d" "$branch")
+  # Copies, made before gh is asked below, since a runner may move the job's files at any time. A look counts only when
+  # no file of the branch's jobs moved during it: else the job, its brief or its body may have been missed.
+  local latest old_body kept kept_body name lost err files now tries=0
+  now="$(job_files "$branch")"
+  while :; do
+    files="$now"; latest=""; old_brief=""; old_body=""; kept=""; kept_body=""; lost=""; err=""
+    for d in "$RQ/failed" "$RUNNING" "$QUEUE" "$RQ/done"; do
+      while read -r job; do
+        if [ -n "$job" ] && [[ "$(basename "$job")" > "$(basename "$latest")" ]]; then latest="$job"; fi
+      done < <(jobs_for "$d" "$branch")
+    done
+    if [ -n "$latest" ] && [ "$(dirname "$latest")" != "$RQ/done" ]; then
+      # In any of the folders: the files of a job move one by one, so they can be apart for a moment (or for good, when
+      # the runner was killed just then).
+      name="$(basename "${latest%.job}")"
+      for d in "$RQ/failed" "$RUNNING" "$QUEUE"; do
+        if [ -f "$d/$name.brief" ]; then old_brief="$d/$name.brief"; fi
+        if [ -f "$d/$name.body" ]; then old_body="$d/$name.body"; fi
+      done
+    fi
+    if [ -z "$brief" ] && [ -n "$old_brief" ]; then
+      if ! kept="$(mktemp)" || ! err="$(cp "$old_brief" "$kept" 2>&1)"; then lost=brief; fi
+    fi
+    if [ -z "$lost" ] && [ -z "$body" ] && [ -n "$old_body" ]; then
+      if ! kept_body="$(mktemp)" || ! err="$(cp "$old_body" "$kept_body" 2>&1)"; then lost=body; fi
+    fi
+    now="$(job_files "$branch")"
+    if [ "$now" = "$files" ] && [ -z "$lost" ]; then break; fi
+    rm -f ${kept:+"$kept"} ${kept_body:+"$kept_body"}
+    if [ "$now" = "$files" ]; then [ -z "$err" ] || echo "$err" >&2; die "can't keep the $lost of the earlier job"; fi
+    tries=$((tries + 1))
+    [ "$tries" -lt 10 ] || die "the jobs of $branch keep moving between the queue's folders, so the earlier job's brief and body can't be kept: run add again"
   done
-  if [ -n "$latest" ] && [ "$(dirname "$latest")" != "$RQ/done" ]; then
-    if [ -f "${latest%.job}.brief" ]; then old_brief="${latest%.job}.brief"; fi
-    if [ -f "${latest%.job}.body" ]; then old_body="${latest%.job}.body"; fi
-  fi
-  # Copies, made before gh is asked below: a runner may move the earlier job's files before the new job is stored.
-  local kept="" kept_body=""
-  if [ -z "$brief" ] && [ -n "$old_brief" ]; then
-    if ! kept="$(mktemp)" || ! cp "$old_brief" "$kept"; then
-      rm -f ${kept:+"$kept"}; die "can't keep the brief of the earlier job"
-    fi
-  fi
-  if [ -z "$body" ] && [ -n "$old_body" ]; then
-    if ! kept_body="$(mktemp)" || ! cp "$old_body" "$kept_body"; then
-      rm -f ${kept:+"$kept"} ${kept_body:+"$kept_body"}; die "can't keep the body of the earlier job"
-    fi
+  if [ -n "$kept_body" ]; then
     # With an open PR the job keeps that PR's body, which may have been edited since the earlier job.
     # `pr list`, not `pr view`: it succeeds with no output when there is no PR, so a failure isn't taken for that.
     local open=""

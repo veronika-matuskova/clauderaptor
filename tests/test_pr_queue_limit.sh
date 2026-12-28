@@ -292,6 +292,40 @@ is "A20: just after: only the newer job is left" "$(cat "$RQ"/queue/*.job | grep
 is "A20: just after: the older one is replaced, once" "$(ended "$old")" "[('queue', 'replaced', 'fix/race', None)]"
 NEWER=1; is "A20: just after: the message" "$(tail -1 <<<"$out")" "pr-queue: repo: $(msg_of limit fix/race)"; NEWER=""
 
+# Queued again without --brief while the job runs, and the job moves during add's look for its brief: back to queue/
+# (a limit) or to failed/ (another error). looking/sed holds that look (its read of done/) until the job has moved.
+mkdir -p "$TQ/looking"
+cat > "$TQ/looking/sed" <<EOF
+#!/usr/bin/env bash
+if [ "\${!#}" = "$RQ/done/0-fix-other.job" ] && [ ! -e "$TQ/looks" ]; then
+  touch "$TQ/looks"
+  for _ in \$(seq 600); do [ -z "\$(ls -A "$RQ/running")" ] && break; "$REAL_SLEEP" 0.05; done
+fi
+exec "$(command -v sed)" "\$@"
+EOF
+chmod +x "$TQ/looking/sed"
+for to in queue failed; do
+  fresh; rm -f "$TQ/looks" "$TQ/add.rc"; mkwt "look$to"; mkdir -p "$RQ/done"; printf 'branch=fix/other\n' > "$RQ/done/0-fix-other.job"
+  if [ "$to" = queue ]; then cp "$TMP/limit.json" "$TQ/code_error"; else error_json "made up" 500 > "$TQ/code_error"; fi
+  Q add --brief "$TMP/brief.md" "$TMP/wt-look$to" fix "Older" "$TMP/body.md" >/dev/null
+  cat > "$TQ/again" <<EOF
+PATH="$TQ/looking:\$PATH" bash "$QS" add "$TMP/wt-look$to" fix Newer "$TMP/body.md" > "$TQ/add.out" 2>&1; echo \$? > "$TQ/add.rc"
+EOF
+  echo "setsid bash '$TQ/again' </dev/null >/dev/null 2>&1 & for _ in \$(seq 600); do [ -e '$TQ/looks' ] && break; '$REAL_SLEEP' 0.05; done" > "$TQ/on_error"
+  runq "$R"
+  for _ in $(seq 600); do [ -s "$TQ/add.rc" ] && break; "$REAL_SLEEP" 0.05; done
+  name="moved to $to/ during add's look"
+  assert "$name: setup: add was looking" test -e "$TQ/looks"
+  assert_contains "$name: setup: how the job ended" "$out" "$(if [ "$to" = queue ]; then echo "stopped by a Claude usage limit while reviewing fix/lookqueue"; else echo "FAILED fix/lookfailed: the review didn't run"; fi)"
+  is "$name: add exits 0" "$(cat "$TQ/add.rc")" 0
+  assert_contains "$name: add keeps the brief" "$(cat "$TQ/add.out")" "pr-queue: keeping the brief from the earlier job"
+  # A runner that failed the older job may have taken the newer one already.
+  newer="$(grep -lrx "description=Newer" "$RQ" --include='*.job')"
+  is "$name: the newer job has the brief" "$(cat "${newer%.job}.brief" 2>&1)" "$(cat "$TMP/brief.md")"
+  is "$name: and its body" "$(cat "${newer%.job}.body" 2>&1)" "$(cat "$TMP/body.md")"
+done
+is "moved to queue/ or failed/: the older job of the failed run stays in failed/" "$(grep -lrx "description=Older" "$RQ" --include='*.job' | xargs dirname)" "$RQ/failed"
+
 echo "-- A21: a marker that can't be written"
 fresh; cp "$TMP/limit.json" "$TQ/code_error"; mkwt nomark; Q add "$TMP/wt-nomark" fix "N" >/dev/null; before="$(snap)"
 mkdir -p "$RQ/stopped/x"

@@ -43,10 +43,11 @@ openers() { local p; for p in /proc/[0-9]*; do has_lock "${p#/proc/}" && echo "$
 unlocked() { for _ in $(seq 300); do [ -z "$(openers)" ] && return 0; sleep 0.1; done; return 1; }
 stop_runner() { touch "$TQ/go"; wait "$RPID" 2>/dev/null; unlocked; rm -f "$RQ"/failed/*; }
 
-# st <env argument...>: status; its output in $out, its stderr in $err, its exit code in $rc.
+# st <env argument...>: status; its output in $out, its stderr in $err, its exit code in $rc. A status that hangs
+# (e.g. on a pipe among the session files) is stopped after 20 s, with exit code 124: the check then fails.
 out=""; err=""; rc=0
 st() {
-  out="$(env "$@" bash "$ROOT/scripts/queue/pr-queue.sh" status </dev/null 2>"$TQ/err")"; rc=$?
+  out="$(env "$@" timeout 20 bash "$ROOT/scripts/queue/pr-queue.sh" status </dev/null 2>"$TQ/err")"; rc=$?
   err="$(cat "$TQ/err")"
 }
 # runner_lines: the Runner lines of $out, their time (when it has the format) replaced by <time>.

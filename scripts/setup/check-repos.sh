@@ -9,6 +9,8 @@
 #   The other local branches that differ from their upstream or have none are listed once per repo: by the main
 #   clone, or, when it isn't in repos/, by the repo's first worktree there. Branches checked out in a folder in
 #   repos/ are left out. A linked worktree's branch with no upstream gets no publish advice.
+#   A folder that isn't the top of its own checkout (a plain folder, even inside a git repo, or a bare repo) is
+#   skipped as not a git repo.
 set -uo pipefail
 REPOS="$(cd "$(dirname "$0")/../.." && pwd)/repos"
 mkdir -p "$REPOS"
@@ -45,11 +47,14 @@ declare -A fetch_note    # repo -> what to print after its fetch (unset: not fet
 
 # Which repo each folder belongs to; the blocks need to know about all folders before the first one is printed.
 scan_repos() {
-  local dir gitdir common branch
+  local dir top gitdir common branch
   for dir; do
+    # From a plain folder git finds the repo around it (repos/ is inside one), so the folder has to be the top of
+    # its checkout; a bare repo has none
+    top="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" \
+      && [ "$(readlink -f "$top")" = "$(readlink -f "$dir")" ] || continue
     { read -r gitdir; read -r common; } \
       < <(git -C "$dir" rev-parse --path-format=absolute --git-dir --git-common-dir 2>/dev/null)
-    [ -n "$common" ] || continue
     repo_of[$dir]=$common
     if [ "$gitdir" != "$common" ]; then
       linked[$dir]=1
@@ -57,7 +62,8 @@ scan_repos() {
     elif [ -z "${lister[$common]:-}" ] || [ -n "${linked[${lister[$common]}]:-}" ]; then
       lister[$common]=$dir   # the main clone, also when a worktree came first
     fi
-    branch="$(git -C "$dir" symbolic-ref --short -q HEAD)" && held[$common]+=" $branch "
+    # The full ref name, here and in check_repo: the short one is heads/<branch> when a tag has the same name
+    branch="$(git -C "$dir" symbolic-ref -q HEAD)" && held[$common]+=" ${branch#refs/heads/} "
   done
 }
 
@@ -84,13 +90,13 @@ check_branch() {
   if [ -z "$upstream" ]; then
     echo "   branch $branch has no upstream"
     # A worktree's branch is published by the PR queue
-    [ -n "${linked[$dir]:-}" ] || echo "   -> publish it: cd repos/$name && git push -u origin $branch"
+    [ -n "${linked[$dir]:-}" ] || echo "   -> publish it: cd repos/$name && git push -u origin HEAD"
     return
   fi
   # The upstream is set, but the fetch pruned it: there is nothing to count commits against
   if [ "$track" = "[gone]" ]; then
     echo "   branch $branch: its upstream $upstream is gone (deleted on the remote)"
-    echo "   -> if it was merged, switch to another branch; if not, publish it again: cd repos/$name && git push -u origin $branch"
+    echo "   -> if it was merged, switch to another branch; if not, publish it again: cd repos/$name && git push -u origin HEAD"
     return
   fi
 
@@ -141,7 +147,8 @@ check_repo() {
   fi
   [ -n "${fetch_note[$repo]}" ] && echo "${fetch_note[$repo]}"
 
-  branch="$(git -C "$dir" symbolic-ref --short -q HEAD)"
+  branch="$(git -C "$dir" symbolic-ref -q HEAD)"
+  branch="${branch#refs/heads/}"
   [ -z "$branch" ] && echo "   detached HEAD at $(git -C "$dir" rev-parse --short HEAD)"
 
   dirty="$(git -C "$dir" status --porcelain | wc -l)"
@@ -158,7 +165,7 @@ check_repo() {
 
   # Other local branches with unpushed commits
   [ "${lister[$repo]}" = "$dir" ] || return 0
-  git -C "$dir" for-each-ref --format='%(refname:short) %(upstream:short) %(upstream:track)' refs/heads \
+  git -C "$dir" for-each-ref --format='%(refname:lstrip=2) %(upstream:short) %(upstream:track)' refs/heads \
     | while read -r b up track; do
         [[ "${held[$repo]:-}" == *" $b "* ]] && continue   # it has a block of its own
         if [ -z "$up" ]; then echo "   other branch $b: not pushed (no upstream)"

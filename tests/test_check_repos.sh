@@ -37,7 +37,7 @@ assert_contains "behind suggestion" "$out" "cd repos/behind && git pull --ff-onl
 assert_contains "diverged"          "$out" "diverged (1 ahead, 1 behind origin/main)"
 assert_contains "dirty count"       "$out" "branch main: 1 uncommitted change(s)"
 assert_contains "dirty file listed" "$out" "file.txt"
-assert_contains "no upstream"       "$out" "git push -u origin feature"
+assert_contains "no upstream"       "$out" "cd repos/nobranch && git push -u origin HEAD"
 assert_contains "other branch"      "$out" "other branch wip: not pushed (no upstream)"
 assert_contains "non-git skipped"   "$out" "not a git repo, skipping"
 assert "never pushes by itself" test "$(git -C "$TMP/remote.git" rev-list --count main)" = 2
@@ -81,7 +81,7 @@ assert_contains "dirty in sync: says so" "$dirtyb" "branch main: in sync with or
 assert_not_contains "dirty in sync: not clean" "$dirtyb" "clean, up to date"
 assert_contains "dirty in sync: commit advice" "$dirtyb" "   -> commit or stash them: cd repos/dirty && git add -p && git commit"
 assert_contains "gone upstream: says so" "$gone" "   branch topic: its upstream origin/topic is gone (deleted on the remote)"
-assert_contains "gone upstream: advice"  "$gone" "   -> if it was merged, switch to another branch; if not, publish it again: cd repos/gone && git push -u origin topic"
+assert_contains "gone upstream: advice"  "$gone" "   -> if it was merged, switch to another branch; if not, publish it again: cd repos/gone && git push -u origin HEAD"
 assert_contains "gone upstream: changes" "$gone" "branch topic: 1 uncommitted change(s)"
 assert_contains "gone upstream: file"    "$gone" "?? file.txt"
 assert_contains "gone upstream: other branch" "$gone" "other branch wip: not pushed (no upstream)"
@@ -98,7 +98,7 @@ assert_not_contains "detached: no commit advice" "$detached" "commit or stash"
 assert "detached: no branch status line" test "$(grep -c '^   branch ' <<<"$detached")" = 0
 noup="$(block noup)"
 assert_contains "no upstream: says so"      "$noup" "branch topic has no upstream"
-assert_contains "no upstream: advice"       "$noup" "cd repos/noup && git push -u origin topic"
+assert_contains "no upstream: advice"       "$noup" "cd repos/noup && git push -u origin HEAD"
 assert_contains "no upstream: changes"      "$noup" "branch topic: 1 uncommitted change(s)"
 assert_contains "no upstream: other branch" "$noup" "other branch wip: not pushed (no upstream)"
 assert_not_contains "no upstream: no sync status" "$noup" "in sync with"
@@ -334,6 +334,101 @@ done
 assert "only those two note a failure" test "$(grep -c 'fetch failed' <<<"$out")" = 2
 assert_not_contains "worktrees: no integer errors" "$err" "integer expected"
 assert_not_contains "worktrees: no fatal"          "$err" "fatal"
+
+# Folders that aren't the top of their own checkout, in a workspace that is itself inside a git repo
+P="$TMP/plain"
+git clone -q "$TMP/remote.git" "$P" 2>/dev/null
+git -C "$P" checkout -q -b outer-work
+git -C "$P" branch -q outer-wip
+mkdir -p "$P/repos/a-plain" "$P/repos/b-emptygit/.git" "$P/repos/c-badgit" "$P/scripts/setup"
+: > "$P/repos/c-badgit/.git"
+cp "$ROOT/scripts/setup/check-repos.sh" "$P/scripts/setup/"
+git clone -q "$TMP/remote.git" "$TMP/linked"
+git -C "$TMP/linked" commit -q --allow-empty -m local
+ln -s "$TMP/linked" "$P/repos/d-link"
+git clone -q --bare "$TMP/remote.git" "$P/repos/e-bare"
+prun() {
+  : > "$B/fetch.log"
+  out="$(PATH="$B/bin:$PATH" bash "$P/scripts/setup/check-repos.sh" </dev/null 2>"$TMP/plain.err")"
+  err="$(cat "$TMP/plain.err")"
+}
+prun
+for d in a-plain b-emptygit c-badgit e-bare; do
+  assert "$d: only skipped" test "$(block "$d")" = "== $d"$'\n'"   not a git repo, skipping"
+done
+assert "plain folders: only the symlinked repo is fetched" test "$(wc -l < "$B/fetch.log")" = 1
+assert_contains "plain folders: that fetch is the symlinked repo's" "$(cat "$B/fetch.log")" "/repos/d-link fetch"
+assert_contains "symlinked repo: status" "$(block d-link)" "branch main: 1 commit(s) ahead of origin/main"
+assert_contains "symlinked repo: advice" "$(block d-link)" "-> push: cd repos/d-link && git push"
+assert "plain folders: nothing on stderr" test -z "$err"
+# A real worktree of the outer repo: it still lists the outer clone's branches, also the checked-out one
+git -C "$P" worktree add -q -b wt-branch --no-track "$P/repos/f-wt" origin/main 2>/dev/null
+prun
+fwt="$(block f-wt)"
+assert_contains "outer worktree: has its own block" "$fwt" "branch wt-branch has no upstream"
+assert_contains "outer worktree: lists the outer clone's branch" "$fwt" "other branch outer-work: not pushed (no upstream)"
+assert_contains "outer worktree: lists another branch" "$fwt" "other branch outer-wip: not pushed (no upstream)"
+assert "outer worktree: the plain folder stays skipped" test "$(block a-plain)" = "== a-plain"$'\n'"   not a git repo, skipping"
+assert "outer worktree: one fetch for it, one for the symlinked repo" test "$(wc -l < "$B/fetch.log")" = 2
+assert "outer worktree: nothing on stderr" test -z "$err"
+
+# A tag with the branch's name. A third workspace and remote.
+G="$TMP/tags"; mkdir -p "$G/ws/repos" "$G/ws/scripts/setup"
+cp "$ROOT/scripts/setup/check-repos.sh" "$G/ws/scripts/setup/"
+R="$G/ws/repos"
+git init -q --bare -b main "$G/remote.git"
+git clone -q "$G/remote.git" "$G/seed" 2>/dev/null
+commit "$G/seed" init
+git -C "$G/seed" push -q origin main main:rel main:old
+# tagged <folder> <branch>: a clone on that branch, tracking origin's, with a tag of the same name
+gclone() { git clone -q "$G/remote.git" "$R/$1"; }
+tagged() {
+  gclone "$1"
+  git -C "$R/$1" checkout -q -b "$2" --track "origin/$2"
+  git -C "$R/$1" tag "$2"
+}
+for r in sync ahead behind diverged dirty; do tagged "$r" rel; done
+tagged gone old
+git -C "$G/remote.git" branch -q -D old
+gclone noup; git -C "$R/noup" checkout -q -b topic; git -C "$R/noup" tag topic
+gclone other; git -C "$R/other" branch -q side; git -C "$R/other" tag side
+git -C "$R/other" branch -q --track rel origin/rel; git -C "$R/other" tag rel
+# A main clone and its worktree, whose branch has the tag
+gclone app
+git -C "$R/app" worktree add -q -b wt-topic --no-track "$R/app-wt" origin/main 2>/dev/null
+git -C "$R/app" tag wt-topic
+git -C "$G/seed" checkout -q rel
+commit "$G/seed" remote && git -C "$G/seed" push -q origin rel
+for r in sync dirty; do git -C "$R/$r" pull -q --ff-only origin refs/heads/rel; done
+git -C "$R/ahead" pull -q --ff-only origin refs/heads/rel
+commit "$R/ahead"
+commit "$R/diverged"
+echo x > "$R/dirty/file.txt"
+
+out="$(bash "$G/ws/scripts/setup/check-repos.sh" </dev/null)"
+# line <name> <repo> <line>: that whole line is in the repo's block
+line() { assert "$1" grep -qxF -- "$3" <<<"$(block "$2")"; }
+line "tag: in sync"      sync     "   branch rel: clean, up to date with origin/rel"
+line "tag: ahead"        ahead    "   branch rel: 1 commit(s) ahead of origin/rel"
+line "tag: ahead advice" ahead    "   -> push: cd repos/ahead && git push"
+line "tag: behind"       behind   "   branch rel: 1 commit(s) behind origin/rel"
+line "tag: behind advice" behind  "   -> pull: cd repos/behind && git pull --ff-only"
+line "tag: diverged"     diverged "   branch rel: diverged (1 ahead, 1 behind origin/rel)"
+line "tag: dirty"        dirty    "   branch rel: 1 uncommitted change(s)"
+line "tag: no upstream"  noup     "   branch topic has no upstream"
+line "tag: no upstream advice" noup "   -> publish it: cd repos/noup && git push -u origin HEAD"
+line "tag: upstream gone" gone    "   branch old: its upstream origin/old is gone (deleted on the remote)"
+line "tag: upstream gone advice" gone \
+  "   -> if it was merged, switch to another branch; if not, publish it again: cd repos/gone && git push -u origin HEAD"
+line "tag: other branch without upstream" other "   other branch side: not pushed (no upstream)"
+line "tag: other branch with upstream"    other "   other branch rel: [behind 1] vs origin/rel"
+line "tag: worktree's branch" app-wt "   branch wt-topic has no upstream"
+assert_not_contains "tag: worktree's branch is not listed as another" "$(block app)" "other branch"
+assert_not_contains "tag: no heads/ in the output" "$out" "heads/"
+# The advised publish command, run as printed, works with the tag there
+advice="$(block noup | sed -n 's/^   -> publish it: //p')"
+# shellcheck disable=SC2016  # $1 and $2 are the inner bash's
+assert "tag: the publish advice works" bash -c 'cd "$1" && eval "$2"' _ "$G/ws" "$advice"
 
 # Empty repos/: lists GitHub repos via gh and clones what the user types
 E="$TMP/empty"; mkdir -p "$E/bin" "$E/scripts/setup"; cp "$ROOT/scripts/setup/check-repos.sh" "$E/scripts/setup/"

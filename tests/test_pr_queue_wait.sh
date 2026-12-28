@@ -284,9 +284,9 @@ ends "A13: no runner" 3 "$(m_norunner fix/y 0)"
 assert "A13: no runner: nothing changed" test "$(state)" = "$before"
 
 # --- A15: an earlier job's late result is not the latest job's ---
-reset_pr; clear_q; mkwt late
+reset_pr; clear_q; mkwt late; echo body > "$TMP/late-body.md"   # a running job: add needs a body file
 cat > "$TQ/on_e2e" <<EOF
-bash "$ROOT/scripts/queue/pr-queue.sh" add "$TMP/wt-late" fix "Late 2" >/dev/null 2>&1
+bash "$ROOT/scripts/queue/pr-queue.sh" add "$TMP/wt-late" fix "Late 2" "$TMP/late-body.md" >/dev/null 2>&1
 mkdir -p "$TQ/aside"; mv "$RQ"/queue/*.job "$TQ/aside/"
 EOF
 touch "$TQ/e2e_fail"; Q add "$TMP/wt-late" fix "Late 1" >/dev/null; Q run "$R" >/dev/null

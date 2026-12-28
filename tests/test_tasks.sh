@@ -1202,6 +1202,44 @@ for w in 'tasks.py add <epic> <title> [--number N] [--desc D] [--status S] [--pa
   assert_contains "README's Task store says: $w" "$readme" "$w"
 done
 
+echo "-- audits: the rule (request 73)"
+# the audits bullet alone, with its lines and as one line
+bullet="$(awk '/^- /{on = /^- \*\*An audit of a whole repo has ended/} on' "$ROOT/claude/rules/tasks.md")"
+rule="$(tr -s '\n ' ' ' <<<"$bullet")"
+# shellcheck disable=SC2016,SC2088
+for w in 'An audit of a whole repo has ended' '(security, tests, repo health, UX or the whole app; also `review.sh --suite`)' \
+  'its results are saved and its findings are stories' "A review of one branch or PR isn't an audit" \
+  'add one entry at the end of the array `audits`' '~/code/clauderaptor/private/audits.json' \
+  'Leave earlier entries as they are, also those of the same repo and kind' \
+  '`repo`: the repo'\''s name' '`kind`: the word an earlier audit of that kind has in the list (Security, Tests, Repo health, UX, Whole app)' \
+  '`date`: the day of the audit' '`results`: exactly one of' "{\"kb\": \"<article's file name without .md>\"}" \
+  "{\"file\": \"<path from the tasks folder, starting with the epic's folder>\"}" '{"artifact": "https://claude.ai/' \
+  'A `file` result must be in the tasks folder and attached to a story' \
+  'a `--suite` report is saved elsewhere, so copy it into the epic'\''s folder and attach it first' \
+  'With none it is `[]`' 'never leave it out' 'a number, without `@`' \
+  '`smaller`: how many other findings there are' '`next`: the id of the next audit'\''s task, a story with `--due`' \
+  '`null` when no next audit is planned' 'the findings the audit rated high' \
+  'in an audit without ratings, those that can lose or leak data or cost money' \
+  '`python3 -m json.tool ~/code/clauderaptor/private/audits.json >/dev/null`' \
+  'name the serious findings to the user, so they can correct them'; do
+  assert_contains "the audits rule says: $w" "$rule" "$w"
+done
+# the example to copy is an entry that raptornest reads
+# shellcheck disable=SC2016
+example="$(sed -n '/^ *```json$/,/^ *```$/{/```/!p}' <<<"$bullet")"
+OUT="$(python3 -I -c 'import datetime, json, re, sys
+e = json.loads(sys.argv[1])
+def whole(v): return type(v) is int
+assert sorted(e) == ["date", "kind", "next", "repo", "results", "serious", "smaller"], "keys"
+assert re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", e["date"]), "date form"
+datetime.date.fromisoformat(e["date"])
+assert len(e["results"]) == 1 and set(e["results"]) <= {"kb", "file", "artifact"}, "results"
+assert type(e["serious"]) is list and e["serious"], "serious"
+assert all(whole(f["task"]) and type(f["what"]) is str and f["what"].strip() for f in e["serious"]), "serious item"
+assert whole(e["smaller"]) and whole(e["next"]), "smaller, next"
+print("valid")' "$example" 2>&1)"
+assert "the audits rule's example is a valid entry: $OUT" test "$OUT" = valid
+
 echo "-- help and docs (A20)"
 t -h; assert "-h exits 0" test "$RC" -eq 0
 for c in add-epic add status list move import edit edit-epic themes; do assert_contains "-h names $c" "$OUT" "$c"; done

@@ -8,7 +8,7 @@
 #   tools      git python3 curl gh shellcheck claude docker (FAIL) and node (warn); gh logged in; docker info
 #   install    ~/.claude links into claude/, settings.json is built
 #   resources  warns below 7 GiB of memory (WSL set to 8 GB shows 7.6), when capped.sh's overall cap
-#              (CAP_TOTAL_MEMORY, default 5G) leaves under 2 GiB for the rest, below 4 CPUs, and below 20 GiB free
+#              (CAP_TOTAL_MEMORY, default 12G) leaves under 2 GiB for the rest, below 4 CPUs, and below 20 GiB free
 #              in $HOME and, on WSL, on the Windows drive (/mnt/c), where WSL's virtual disk usually is
 # Exit code: the number of FAILs; warnings don't count.
 set -uo pipefail
@@ -117,7 +117,7 @@ else
   raise=""; on_wsl && raise="; raise it with memory= under [wsl2] in %UserProfile%\\.wslconfig, then wsl --shutdown"
   if [ "$mem" -lt $((7 * GIB)) ]; then warn "$line: under 7 GiB, Docker, reviews and test runs may not fit side by side$raise"
   else ok "$line"; fi
-  cap="${CAP_TOTAL_MEMORY:-5G}"; capk="$(kib "$cap")"
+  cap="${CAP_TOTAL_MEMORY:-12G}"; capk="$(kib "$cap")"
   if [ -z "$capk" ]; then ok "capped.sh's overall cap: $cap"
   elif [ $((mem - capk)) -lt $((2 * GIB)) ]; then
     warn "capped.sh's overall cap ($cap) leaves $(gib $((mem > capk ? mem - capk : 0))) for everything else: lower CAP_TOTAL_MEMORY$raise"

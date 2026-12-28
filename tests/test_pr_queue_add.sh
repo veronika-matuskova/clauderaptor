@@ -591,6 +591,28 @@ for state in CLOSED MERGED; do
   kb_clear; old_job failed 1 "earlier body"; echo "$state" > "$TQ/pr_state"; kb_add
   assert "$state PR: the body is kept" test "$(kb_body)" = "earlier body"
 done
+# gh can't list the PRs: one may be open, so nothing is guessed; a given body file needs no gh.
+rm -f "$TQ/pr_state"
+gh_failed="pr-queue: gh can't say whether fix/kb has an open PR, so whether to keep the earlier job's body: pass a body file"
+kb_clear; old_job queue 1 "Not proven: none"; cp "$TMP/kb-brief.md" "$RQ/queue/1-fix-kb.brief"; jobs="$(kb_jobs)"
+touch "$TQ/list_fail"; events_before="$(cat "$EVENTS")"; kb_add
+assert "gh fails: exit 1"                test "$rc" = 1
+assert "gh fails: the message"           test "$out" = "$gh_failed"
+assert "gh fails: the queued job stays"  test "$(kb_jobs)" = "$jobs"
+assert "gh fails: no event"              test "$(cat "$EVENTS")" = "$events_before"
+assert "gh fails: no temp file"          test -z "$(ls -A "$TMP/kb-tmp")"
+out="$(Q add "$TMP/wt-kb" fix "Kb" "$TMP/kb-first.md")"
+assert_contains "gh fails, with a body file: queued" "$out" "queued fix/kb"
+rm -f "$TQ/list_fail"
+
+# Another branch's running job doesn't stop this one's re-queue.
+kb_clear; old_job failed 1 "earlier body"
+printf 'worktree=%s\nbranch=fix/kb-other\n' "$TMP/wt-kb" > "$RQ/running/1-fix-kb-other.job"
+kb_add
+assert "another branch runs: exit 0"     test "$rc" = 0
+assert "another branch runs: the body"   test "$(kb_body)" = "earlier body"
+rm -f "$RQ/running/1-fix-kb-other.job"
+
 # With a brief and an open PR it is the PR's body that needs the line, not the earlier job's.
 kb_pr_refused='pr-queue: the body of the open PR #7 has no "Not proven:" line, which a job with a brief needs: add one to the PR, outside a "Local end-to-end run" section, or pass a body file with one ("Not proven: none" is fine)'
 kb_clear; old_job failed 1 "Not proven: none"; cp "$TMP/kb-brief.md" "$RQ/failed/1-fix-kb.brief"
@@ -644,7 +666,7 @@ done
 # The body is copied before gh is asked: a runner that takes the old job meanwhile doesn't lose it.
 mkdir -p "$TQ/kbgh"
 # shellcheck disable=SC2016  # expands in the stub
-printf '#!/usr/bin/env bash\ncase "$*" in *number,state*) mv %q.* %q 2>/dev/null ;; esac\nexec %q "$@"\n' "$RQ/queue/1-fix-kb" "$RQ/running/" "$TQ/bin/gh" > "$TQ/kbgh/gh"
+printf '#!/usr/bin/env bash\ncase "$*" in "pr list"*) mv %q.* %q 2>/dev/null ;; esac\nexec %q "$@"\n' "$RQ/queue/1-fix-kb" "$RQ/running/" "$TQ/bin/gh" > "$TQ/kbgh/gh"
 chmod +x "$TQ/kbgh/gh"
 out="$(PATH="$TQ/kbgh:$TQ/bin:$PATH" bash "$ROOT/scripts/queue/pr-queue.sh" add "$TMP/wt-kb" fix "Kb" </dev/null 2>&1)"
 assert "body taken at gh: the old job was taken" test -e "$RQ/running/1-fix-kb.job"

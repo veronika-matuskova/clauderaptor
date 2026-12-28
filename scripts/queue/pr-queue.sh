@@ -12,7 +12,8 @@
 # Without a body file, `add` refuses a branch whose job is being processed now: that job's PR may merge before the new
 # one's turn, and the new PR would have no description. Else, when gh (run in the worktree) shows no open PR for the
 # branch, it keeps the body file of the branch's latest job, if that one didn't merge and has one. With an open PR the
-# job has no body file, so that `run` keeps the PR's body, with its later edits.
+# job has no body file, so that `run` keeps the PR's body, with its later edits. When there is a body to keep and gh
+# can't list the branch's PRs, `add` refuses.
 #
 # A job with a brief (--brief <file>, or the one kept from the branch's earlier job) needs a "Not proven:" line in the
 # body `run` would use: the body file (given or kept), else the body of the branch's open PR (read with gh in the
@@ -243,9 +244,6 @@ jobs_for() {
   done
 }
 
-# open_pr <worktree> <branch>: the number of the branch's open PR; nothing when gh shows none.
-open_pr() { (cd "$1" && gh pr view "$2" --json number,state -q 'select(.state=="OPEN") | .number' 2>/dev/null); }
-
 # need_not_proven <worktree> <branch> <body file or ""> [<the file is the earlier job's>]: for a job with a brief.
 # Dies unless the body `run` would use (the body file, else the branch's open PR's, as with_line leaves it) has a
 # "Not proven:" line (see the header).
@@ -263,7 +261,7 @@ need_not_proven() {
     fi
     return
   fi
-  pr="$(open_pr "$1" "$2")"
+  pr="$(cd "$1" && gh pr view "$2" --json number,state -q 'select(.state=="OPEN") | .number' 2>/dev/null)"
   [ -n "$pr" ] || die "$2 has no body file and gh shows no open PR, so there is no \"Not proven:\" line, $why: pass a body file with one $fine"
   text="$(cd "$1" && gh pr view "$pr" --json body -q .body 2>/dev/null)" ||
     die "can't read the body of the open PR #$pr to find its \"Not proven:\" line, $why: pass a body file with one $fine"
@@ -370,7 +368,13 @@ add() {
       rm -f ${kept:+"$kept"} ${kept_body:+"$kept_body"}; die "can't keep the body of the earlier job"
     fi
     # With an open PR the job keeps that PR's body, which may have been edited since the earlier job.
-    if [ -n "$(open_pr "$wt" "$branch")" ]; then rm -f "$kept_body"; kept_body=""; fi
+    # `pr list`, not `pr view`: it succeeds with no output when there is no PR, so a failure isn't taken for that.
+    local open=""
+    if ! open="$(cd "$wt" && gh pr list --head "$branch" --state open --json number -q '.[].number' 2>/dev/null)"; then
+      rm -f ${kept:+"$kept"} "$kept_body"
+      die "gh can't say whether $branch has an open PR, so whether to keep the earlier job's body: pass a body file"
+    fi
+    if [ -n "$open" ]; then rm -f "$kept_body"; kept_body=""; fi
   fi
   # In a subshell, so that a refusal can remove the copies.
   if [ "$brief" != none ] && [ -n "$brief$old_brief" ]; then

@@ -43,6 +43,8 @@ Common fields, on every event:
 ### `job_started`
 
 - No fields of its own. Read: the job's start time.
+- It can come twice or more for one job: a stop on a Claude usage limit or login error puts the job back in
+  `queue/`, and the next runner starts it again. The first one is the start time, so the job's times include the stop.
 - Read by the report, for the step a running job shows.
 
 ### `main_merged`
@@ -60,7 +62,7 @@ Common fields, on every event:
 
 - `kind`: which review. Not read.
 - `level`: the review level. Not read.
-- `exit`: review.sh's exit code. Not read.
+- `exit`: review.sh's exit code; 4 is a Claude usage limit and 5 a login error, both with the verdict `error`. Not read.
 - `verdict`: `ready`, `needs changes`, `escalate` or `error`. Not read.
 - `review_file`: the review file's name. Read: it links the review to its job.
 - `cached`: true when the review was reused. Not read.
@@ -109,7 +111,8 @@ Common fields, on every event:
 ### `job_failed`
 
 - `step`: where the job stopped. Not read.
-- `reason`: the failure reason (`replaced` means the job never ran). Read.
+- `reason`: the failure reason (`replaced` means the job never ran, or was stopped by a Claude limit or login error
+  after the branch was queued again). Read.
 - `found`: the reviews that found changes to make, a list of `code` and `tests`. Read.
 - Read: the job ended failed, or escalated if an `escalated` event came before.
 
@@ -174,9 +177,11 @@ was dropped, to a repo's log only, with no event. Two readers:
   the old single queue's folders (`legacy/` and the same folders in `PR_QUEUE_DIR`). The job id is the file's
   name, which starts with the queue time in nanoseconds. Lines read by `stats.py`: `worktree`, `branch`, `type`,
   `description`. `report.py` reads the `queue`, `running` and `done` folders (not `failed`) and only `branch`: a
-  running job's row, and which branches have a job queued or running or done. A job that `run` moves to `failed/`
+  running job's row, and which branches have a job queued or running or done. A job can go back from `running/` to
+  `queue/`, under the same name: when a Claude usage limit or login error stops the queue. A job that `run` moves to `failed/`
   without a result gets the line `abandoned=1`, for `pr-queue.sh wait`; the stats app doesn't read it.
 - `repos/<repo>/checkout`, the file `checkout`: it holds the path of the repo's main checkout, whose git history is read.
+- `repos/<repo>/stopped`: why a repo's queue is stopped, one line, for `pr-queue.sh status` and `wait`. Not read.
 - Job logs: `repos/<repo>/logs/**/*.log` and the old queue's `logs/`. Read: the `== <time> <branch>` line that
   starts each round, and the `(saved to <file>)` line of a review, for the time of a review without a sidecar.
 

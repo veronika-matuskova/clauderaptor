@@ -28,7 +28,8 @@ mkdir -p "$STUB"
 # A sniff session (review.sh --sniff, by its prompt) is logged only as $STUB/sniffs/<n>.args (and the count in
 # $STUB/sniffs/n), touching none of the files above; it returns $STUB/sniff_result for "Mode: claims" (default
 # "Claims: 0", "Requests: 0") and $STUB/answer_result for "Mode: answer" (default "Answered: 0"), and exits 1
-# with $STUB/sniff_fail. With $STUB/sniff_plain it is an ordinary call (the tests of --sniff itself).
+# with $STUB/sniff_fail. $STUB/fail, fail2 and sniff_fail are printed first: claude's output as it fails (empty: none).
+# With $STUB/sniff_plain it is an ordinary call (the tests of --sniff itself).
 # Every call records its SNIFF_IN_SESSION ("unset" without one) in $STUB/env_sniff.
 cat > "$TMP/bin/claude" <<'EOF'
 #!/usr/bin/env bash
@@ -37,7 +38,7 @@ case "$*" in *"Sniff the claims in one text"*)
   if [ ! -f "$STUB/sniff_plain" ]; then
     k=$(( $(cat "$STUB/sniffs/n" 2>/dev/null || echo 0) + 1 )); mkdir -p "$STUB/sniffs"; echo "$k" > "$STUB/sniffs/n"
     printf '%s\n' "$@" > "$STUB/sniffs/$k.args"
-    [ -f "$STUB/sniff_fail" ] && exit 1
+    [ -f "$STUB/sniff_fail" ] && { cat "$STUB/sniff_fail"; exit 1; }
     r="$STUB/sniff_result"; d=$'Claims: 0\nRequests: 0\n'
     case "$*" in *$'BEGIN INPUT\nMode: answer\n'*) r="$STUB/answer_result"; d=$'Answered: 0\n' ;; esac
     exec python3 -I -c 'import json, os, sys
@@ -52,9 +53,9 @@ cp "$STUB/args" "$STUB/calls/$n.args"; cp "$STUB/stdin" "$STUB/calls/$n.stdin"
 prev=""; for a in "$@"; do [ "$prev" = --append-system-prompt-file ] && cp "$a" "$STUB/sysprompt"; prev="$a"; done
 round=""; case " $* " in *" --resume "*) round=1 ;; esac
 result="$STUB/result"; if [ -n "$round" ] && [ -f "$STUB/result2" ]; then result="$STUB/result2"; fi
-[ -f "$STUB/fail" ] && exit 1
+[ -f "$STUB/fail" ] && { cat "$STUB/fail"; exit 1; }
 if [ -n "$round" ]; then
-  [ -f "$STUB/fail2" ] && exit 1
+  [ -f "$STUB/fail2" ] && { cat "$STUB/fail2"; exit 1; }
   [ -f "$STUB/hook2" ] && bash "$STUB/hook2"
   [ -f "$STUB/json2" ] && exec cat "$STUB/json2"
 else
@@ -1833,6 +1834,126 @@ for r in NULL '' $' \n'; do
   assert "A13 (23): result ${r@Q}: the report alone is saved" test "$(below "$(code_file)")" = $'No findings.\nVerdict: ready'
 done
 rm "$STUB/json"
+
+# --- why claude -p failed: its text, the raw fields and the exit code (task 467) ---
+rm -f "$STUB"/{hook,hook2,json,json2,fail,fail2,nosid,result2,sniff_result,answer_result}; touch "$STUB/sniff_plain"
+LIMIT="You've hit your 5-hour limit · resets 7:40pm (Europe/Prague)"
+LOGIN="Failed to authenticate: OAuth session expired and could not be refreshed"
+# failure <text> [status]: claude's JSON for an API error, in $STUB/fail.
+failure() { python3 -I -c 'import json, sys
+print(json.dumps({"type": "result", "subtype": "success", "is_error": True, "result": sys.argv[1],
+                  "api_error_status": int(sys.argv[2]) if len(sys.argv) > 2 else None, "session_id": "sess-f"}))' "$@" > "$STUB/fail"; }
+# failed <name> <text or ""> <exit code> [review.sh args...]: a run whose claude fails: its last line and exit code (out: all).
+failed() {
+  local name="$1" want="review: claude -p failed (exit 1)${2:+: $2}" code="$3"; shift 3
+  if [ $# -eq 0 ]; then set -- "$W"; fi
+  out="$(rv "$@")"
+  if [ "$(tail -2 <<<"$out")" = "$want"$'\n'"exit=$code" ]; then pass "$name"; else fail "$name"; printf '       want: %s exit=%s\n       | %s\n' "$want" "$code" "${out//$'\n'/$'\n       | '}"; fi
+}
+commit "a failing claude"
+echo "The request." > "$TMP/fail-request.md"; echo "Claims." > "$TMP/fail-input.md"; printf '1. important: a.js:3: x.\nVerdict: needs changes\n' > "$TMP/fail-review.md"
+for kind in code tests suite judge plan sniff; do
+  case "$kind" in
+    code) set -- "$W" ;;
+    judge) set -- --judge "$W" "$TMP/fail-review.md" ;;
+    plan) set -- --plan "$W" "$TMP/fail-request.md" ;;
+    sniff) set -- --sniff "$W" HEAD "$TMP/fail-input.md" ;;
+    *) set -- "--$kind" "$W" ;;
+  esac
+  failure "API Error: made up" 500; failed "A1 (467): $kind: Claude's text in the last line, exit 2" "API Error: made up" 2 "$@"
+  failure "$LIMIT" 429; failed "A7 (467): $kind: a usage limit: exit 4" "$LIMIT" 4 "$@"
+  failure "$LOGIN"; failed "A7 (467): $kind: a login error: exit 5" "$LOGIN" 5 "$@"
+done
+echo '{"is_error": true, "subtype": "error_during_execution", "errors": ["first made up", "second"]}' > "$STUB/fail"
+failed "A1 (467): no result: the text comes from errors" "first made up; second" 2
+printf '%s\n' '{"is_error": true, "result": " \n", "errors": ["You'"'"'ve hit your weekly limit"]}' > "$STUB/fail"
+failed "A1 (467): a blank result: from errors too, also for the exit code" "You've hit your weekly limit" 4
+echo '{"is_error": true, "result": null, "errors": "no list"}' > "$STUB/fail"
+failed "A1 (467): neither: the line without a text" "" 2
+
+# A3: one clean line, at most 200 characters (\xe2\x80\xa8 is U+2028, \xc2\x85 is U+0085: both break a line)
+failure $'one\ntwo\r\n\tthree \e[1;31mred\e[0m\a four\xe2\x80\xa8five\xc2\x85six'
+failed "A3 (467): line breaks and escape codes are taken out" "one two three red four five six" 2
+n200="$(printf 'ž%.0s' $(seq 200))"
+failure "$n200"; failed "A3 (467): 200 characters stay whole" "$n200" 2
+failure "${n200}x"; failed "A3 (467): 201 are cut to 200" "$(printf 'ž%.0s' $(seq 199))…" 2
+echo '{"is_error": true, "result": "half \ud83d a pair"}' > "$STUB/fail"
+failed "a lone surrogate doesn't lose the text" "half a pair" 2
+
+# A4: output that isn't a JSON object
+printf 'Something broke\nbadly\n' > "$STUB/fail"; failed "A4 (467): plain text in the last line, exit 2" "Something broke badly" 2
+assert_not_contains "A4 (467): plain text: no fields line" "$out" "claude error fields:"
+: > "$STUB/fail"; failed "A4 (467): empty output: the line as before" "" 2
+assert "A4 (467): empty output: nothing else is printed" test "$out" = $'review: claude -p failed (exit 1)\nexit=2'
+echo "$LIMIT" > "$STUB/fail"; failed "A4 (467): a limit's text that isn't JSON: exit 2" "$LIMIT" 2
+echo '["a", 1]' > "$STUB/fail"; failed "A4 (467): JSON that is no object: as it is" '["a", 1]' 2
+
+# A5: the raw fields, in the line before
+printf '%s\n' '{"type": "result", "subtype": "success", "is_error": true, "result": "Made up.", "api_error_status": 500, "terminal_reason": "api_error",
+  "stop_reason": null, "error": {"kind": "x\ny"}, "session_id": "sess-f", "made_up_field": "made-up value"}' > "$STUB/fail"
+failed "A5 (467): the failure line is the last" "Made up." 2
+assert "A5 (467): the fields line, whole, and nothing else" test "$(head -n -2 <<<"$out")" = 'claude error fields: {"subtype": "success", "is_error": true, "api_error_status": 500, "terminal_reason": "api_error", "stop_reason": null, "error": {"kind": "x y"}, "session_id": "sess-f", "keys": ["type", "subtype", "is_error", "result", "api_error_status", "terminal_reason", "stop_reason", "error", "session_id", "made_up_field"]}'
+echo '{"result": "Made up."}' > "$STUB/fail"; failed "A5 (467): no known fields: the last line" "Made up." 2
+assert_contains "A5 (467): only fields that are there" "$out" 'claude error fields: {"keys": ["result"]}'
+
+# A6: no credentials; the key is built from parts, so that the secret scan of this repo passes
+KEY="sk-""ant-api03-made_up-$(printf 'x%.0s' $(seq 20))"; TOKEN="made.up/token+$(printf 'y%.0s' $(seq 20))=="
+for form in JSON plain; do
+  if [ "$form" = JSON ]; then
+    python3 -I -c 'import json, sys
+print(json.dumps({"result": sys.argv[1], "error": sys.argv[1], "session_id": sys.argv[2], "x " + sys.argv[2]: 1}))' "bad key $KEY, Authorization: Bearer $TOKEN end" "$KEY" > "$STUB/fail"
+  else echo "bad key $KEY, Authorization: Bearer $TOKEN end" > "$STUB/fail"; fi
+  failed "A6 (467): $form: both are removed" "bad key [removed], Authorization: Bearer [removed] end" 2
+  assert_not_contains "A6 (467): $form: the key is nowhere" "$out" "made_up-xx"
+  assert_not_contains "A6 (467): $form: nor the token" "$out" "yyy"
+done
+# Cut after the removal: a key across the 200th character leaves no part of itself.
+failure "$(printf 'z%.0s' $(seq 185)) $KEY"; failed "A6 (467): a key at the cut" "$(printf 'z%.0s' $(seq 185)) [removed]" 2
+
+# A7: a usage limit is 4, a login error 5; A8: anything else is 2
+failure "You've hit your session limit · resets 3:45pm"; failed "A7 (467): the session limit, with no status" "You've hit your session limit · resets 3:45pm" 4
+for text in "Not logged in · Please run /login" "Login expired · Please run /login" "Please run /login · made up"; do
+  failure "$text"; failed "A7 (467): $text: exit 5" "$text" 5
+done
+failure "Something new" 401; failed "A7 (467): status 401 with an unknown text: exit 5" "Something new" 5
+for text in "API Error: Server is temporarily limiting requests (not your usage limit)" "Request rejected (429)"; do
+  failure "$text" 429; failed "A8 (467): $text: exit 2" "$text" 2
+done
+failure "API Error: 500 Internal server error" 500; failed "A8 (467): a 500 error: exit 2" "API Error: 500 Internal server error" 2
+for text in "The page says You've hit your limit" "It says: Not logged in" "It says: Failed to authenticate"; do
+  failure "$text"; failed "A8 (467): only in the middle: $text: exit 2" "$text" 2
+done
+# claude's exit code is named, and the time limit keeps its own line and exit code
+mkdir -p "$TMP/codebin"; failure "Not logged in"; mv "$STUB/fail" "$TMP/codebin/out"
+printf '#!/usr/bin/env bash\ncat "%s"; exit "$(cat "$STUB/code")"\n' "$TMP/codebin/out" > "$TMP/codebin/claude"; chmod +x "$TMP/codebin/claude"
+for code in 3 124 137; do
+  echo "$code" > "$STUB/code"; out="$(PATH="$TMP/codebin:$PATH" bash "$ROOT/scripts/queue/review.sh" "$W" 2>&1; echo "exit=$?")"
+  if [ "$code" = 3 ]; then assert_contains "(467) the exit code is claude's" "$out" $'review: claude -p failed (exit 3): Not logged in\nexit=5'
+  else assert "(467) exit $code: the time limit, exit 2" test "$out" = $'review: the review took longer than 1800s (REVIEW_TIMEOUT) and was stopped\nexit=2'; fi
+done
+# no python3: the line as before, exit 2
+mkdir -p "$TMP/nopy"; printf '#!/usr/bin/env bash\nexit 127\n' > "$TMP/nopy/python3"; chmod +x "$TMP/nopy/python3"
+failure "$LIMIT"; out="$(PATH="$TMP/nopy:$TMP/bin:$PATH" bash "$ROOT/scripts/queue/review.sh" --tests "$W" 2>&1; echo "exit=$?")"
+assert_contains "(467) no python3: the failure line still comes" "$out" $'review: claude -p failed (exit 1)\nexit=2'
+
+# A2: the planner's resumed call
+rm -f "$STUB/fail" "$STUB/sniff_plain"; hbrief > "$STUB/result"
+failure "$LIMIT" 429; mv "$STUB/fail" "$STUB/fail2"; out="$(pv)"; pfile="$(saved_of "$out")"
+assert_contains "A2 (467): the round's failure has the text" "$out" "note: the round failed (exit 1): $LIMIT; the brief's hard flags are unanswered"
+assert "A2 (467): the first brief stays" test "$(tail -n +3 "$pfile")" = "$(cat "$STUB/result")"
+assert_contains "A2 (467): the fields are logged" "$out" 'claude error fields: {"subtype": "success", "is_error": true, "api_error_status": 429,'
+with="$(tail -1 <<<"$out")"; : > "$STUB/fail2"; out="$(pv)"; rm "$STUB/fail2"
+assert "A2 (467): the exit code is the same as without a text" test "$with" = "$(tail -1 <<<"$out")"
+assert "A2 (467): and it is 1" test "$with" = "exit=1"
+assert_contains "A2 (467): without a text: the note as before" "$out" "note: the round failed (exit 1); the brief's"
+
+# A22: the header
+header="$(sed -n '/^set -uo pipefail/q; p' "$ROOT/scripts/queue/review.sh" | sed 's/^# *//' | tr '\n' ' ' | tr -s ' ')"
+for text in '4 = a usage limit: the text starts with "You'"'"'ve hit your "' '5 = a login error: the status is 401, or the text starts with "Failed to authenticate", "Not logged in", "Login expired" or "Please run /login"' \
+  '"review: claude -p failed (exit <n>): <text>"' '"claude error fields: <JSON>"'; do
+  assert_contains "A22 (467): the header: $text" "$header" "$text"
+done
+rm -f "$STUB"/{fail,fail2,result2,sniff_plain}
 
 # --- user rule files for the main session only (request 69): left out and named in one line; a repo's never are ---
 MARK='<!-- main session only -->'; READ_THEM="Read them only if the change touches what they describe."

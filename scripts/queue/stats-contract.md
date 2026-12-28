@@ -157,7 +157,7 @@ glob picks them up too (a row without a kind).
 `results.log` in each `repos/<repo>/` folder, and the old single queue's in `PR_QUEUE_DIR`. Each line is
 `<time> FAILED <branch>: <text>`, `<time> MERGED <branch>: <text>`, `<time> READY <branch>: <text>` or
 `<time> DROPPED <branch>: <reason>`. A DROPPED line is written by `pr-queue.sh drop`, for a failed branch whose task
-was dropped, to a repo's log only, with no event. Two readers:
+was dropped, to a repo's log only, with no event. Three readers; the last one is not built yet:
 
 - `stats.py`: for the time before a repo had events, these lines make the jobs.
   - A failed line's text gives the reason, by the first of the `REASONS` patterns it contains (for example
@@ -170,6 +170,9 @@ was dropped, to a repo's log only, with no event. Two readers:
   and text, unless a later MERGED, READY or DROPPED line of the branch follows it, the branch has a queued or running job,
   or a done job was queued after the line. At most 5 lines per repo, newest first. A text with "needs your
   decision" is shown as a badge. With no `results.log` the list is empty.
+- The app will also read, for the running `/orchestrate` runs it shows:
+  - from a MERGED line, `<time> MERGED <branch>: #<pr> as <sha>`: the time, the branch and the PR number.
+  - from a branch's name, `<type>/<id>-<slug>`: the task id.
 
 ## Other state
 

@@ -170,7 +170,7 @@ git -C "$R/b-equaldirty" fetch -q && git -C "$R/b-equaldirty" merge -q --ff-only
 echo x > "$R/b-equaldirty/file.txt"
 
 # Pushed under its own name without -u, as the PR queue pushes: the upstream stays the base
-for r in b-pushed b-part b-fork b-localpushed b-localfork b-forksame; do bclone "$R/$r"; done
+for r in b-pushed b-part b-fork b-localpushed b-localfork b-forksame b-suffix; do bclone "$R/$r"; done
 git -C "$R/b-pushed" checkout -q -b feat/5-own --track origin/main
 commit "$R/b-pushed"
 git -C "$R/b-pushed" push -q origin HEAD:refs/heads/feat/5-own
@@ -195,6 +195,11 @@ git -C "$R/b-localpushed" push -q origin HEAD:refs/heads/feat/9-own
 git -C "$R/b-forksame" checkout -q -b feat/10-same
 git -C "$R/b-forksame" push -q -u zfork feat/10-same
 commit "$R/b-forksame"
+
+# A base whose name ends in the branch's name
+git -C "$R/b-suffix" push -q origin main:feat/11-x
+git -C "$R/b-suffix" checkout -q -b 11-x --track origin/feat/11-x
+commit "$R/b-suffix"
 
 # A git that records each fetch
 cat > "$B/bin/git" <<EOF
@@ -224,6 +229,7 @@ base_block "base: pushed without -u, counts stay on the base" b-pushed \
 base_block "base: only part of a pushed name" b-part "   branch feat/6: 1 commit(s) ahead of origin/main $base"
 base_block "base: pushed to another remote than the upstream's" b-fork \
   "   branch feat/7-fork: 1 commit(s) ahead of origin/main $base"
+base_block "base: its name ends in the branch's" b-suffix "   branch 11-x: 1 commit(s) ahead of origin/feat/11-x $base"
 base_block "base: a local branch, pushed to origin" b-localpushed \
   "   branch feat/9-own: 1 commit(s) ahead of main (its base)"
 base_block "base: a local branch, pushed to any remote" b-localfork \
@@ -265,8 +271,8 @@ assert_not_contains "no main clone: not its own branch"              "$liba" "ot
 toola="$(block tool-a)"
 assert_contains "detached first worktree lists" "$toola" "other branch tool-wip: not pushed (no upstream)"
 assert_not_contains "detached first worktree: not the second's branch" "$toola" "other branch tool-two"
-# 14 normal clones, and app, lib, tool, dead
-assert "one fetch per repo" test "$(wc -l < "$B/fetch.log")" = 18
+# 15 normal clones, and app, lib, tool, dead
+assert "one fetch per repo" test "$(wc -l < "$B/fetch.log")" = 19
 for w in dead dead-wt; do
   assert_contains "$w: fetch failure noted" "$(block "$w")" "(fetch failed; remote info may be stale)"
 done

@@ -591,7 +591,17 @@ for state in CLOSED MERGED; do
   kb_clear; old_job failed 1 "earlier body"; echo "$state" > "$TQ/pr_state"; kb_add
   assert "$state PR: the body is kept" test "$(kb_body)" = "earlier body"
 done
-rm -f "$TQ/pr_state"
+# With a brief and an open PR it is the PR's body that needs the line, not the earlier job's.
+kb_pr_refused='pr-queue: the body of the open PR #7 has no "Not proven:" line, which a job with a brief needs: add one to the PR, outside a "Local end-to-end run" section, or pass a body file with one ("Not proven: none" is fine)'
+kb_clear; old_job failed 1 "Not proven: none"; cp "$TMP/kb-brief.md" "$RQ/failed/1-fix-kb.brief"
+echo OPEN > "$TQ/pr_state"; echo "no line" > "$TQ/pr_body"; kb_add
+assert "open PR without the line, earlier body with it: refused" test "$out" = "$kb_pr_refused"
+assert "open PR without the line: nothing queued" test -z "$(kb_jobs)"
+assert "open PR without the line: no temp file" test -z "$(ls -A "$TMP/kb-tmp")"
+echo "no line" > "$RQ/failed/1-fix-kb.body"; echo "Not proven: none" > "$TQ/pr_body"; kb_add
+assert_contains "open PR with the line, earlier body without it: queued" "$out" "queued fix/kb"
+assert "open PR with the line: no body stored" test -z "$(kb_body)"
+rm -f "$TQ/pr_state" "$TQ/pr_body"
 
 # With a brief the kept body needs the line, and the refusal names it, not its temp copy.
 kb_refused='pr-queue: the body kept from the earlier job has no "Not proven:" line, which a job with a brief needs: pass a body file with one outside a "Local end-to-end run" section ("Not proven: none" is fine)'

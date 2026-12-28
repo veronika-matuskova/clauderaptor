@@ -107,6 +107,234 @@ assert_not_contains "stderr: no fatal"          "$err" "fatal"
 assert_contains "other branch ahead" "$(block sidework)" "other branch side: [ahead 1] vs origin/side"
 assert_contains "fetch failure"      "$(block nofetch)" "(fetch failed; remote info may be stale)"
 
+# A branch whose upstream has another name (its base), and worktrees. A second workspace and remote.
+B="$TMP/base"; mkdir -p "$B/ws/repos" "$B/ws/scripts/setup" "$B/out" "$B/bin"
+cp "$ROOT/scripts/setup/check-repos.sh" "$B/ws/scripts/setup/"
+R="$B/ws/repos"
+git init -q --bare -b main "$B/remote.git"
+git clone -q "$B/remote.git" "$B/seed" 2>/dev/null
+git -C "$B/seed" commit -q --allow-empty -m init
+git -C "$B/seed" push -q origin main main:develop
+bclone() { git clone -q "$B/remote.git" "$1"; }
+commit() { git -C "$1" commit -q --allow-empty -m "${2:-local}"; }
+
+# Normal clones on a branch that tracks a base
+for r in b-ahead b-behind b-diverged b-develop b-equal b-equaldirty b-local b-gone; do bclone "$R/$r"; done
+for r in b-ahead b-diverged b-equal b-equaldirty b-behind; do git -C "$R/$r" checkout -q -b feat/1-x --track origin/main; done
+git -C "$R/b-develop" checkout -q -b feat/1-x --track origin/develop
+git -C "$R/b-local" checkout -q -b feat/1-x --track main
+commit "$R/b-local"
+git -C "$R/b-gone" push -q origin main:oldbase
+git -C "$R/b-gone" checkout -q -b feat/1-x --track origin/oldbase
+git -C "$B/remote.git" branch -q -D oldbase
+
+# app: main clone in repos/, with worktrees in and outside it. 'a-wt' is printed before the main clone.
+bclone "$R/app"
+git -C "$R/app" branch -q wip
+git -C "$R/app" branch -q feat/2        # part of the name of a branch with its own block
+git -C "$R/app" branch -q 2-a           # the end of that name
+git -C "$R/app" worktree add -q -b feat/2-a "$R/a-wt" origin/main 2>/dev/null
+git -C "$R/app" worktree add -q -b feat/3-noup --no-track "$R/app-noup" origin/main 2>/dev/null
+git -C "$R/app" worktree add -q --detach "$R/app-det" 2>/dev/null
+git -C "$R/app" worktree add -q -b feat/4-away --no-track "$B/out/away" origin/main 2>/dev/null
+git -C "$R/app" worktree add -q -b pushed "$R/app-pushed" --no-track origin/main 2>/dev/null
+git -C "$R/app-pushed" push -q -u origin pushed
+commit "$R/app-pushed"
+commit "$R/a-wt"
+echo x > "$R/app-noup/file.txt"
+
+# lib and tool: the main clone is outside repos/. tool's first worktree is detached.
+for r in lib tool; do
+  bclone "$B/out/$r"
+  commit "$B/out/$r"
+  git -C "$B/out/$r" branch -q "$r-wip"
+done
+git -C "$B/out/lib" worktree add -q -b lib-one --no-track "$R/lib-a" origin/main 2>/dev/null
+git -C "$B/out/lib" worktree add -q -b lib-two --no-track "$R/lib-b" origin/main 2>/dev/null
+git -C "$B/out/tool" worktree add -q --detach "$R/tool-a" 2>/dev/null
+git -C "$B/out/tool" worktree add -q -b tool-two --no-track "$R/tool-b" origin/main 2>/dev/null
+
+# dead: its remote is gone
+bclone "$R/dead"
+git -C "$R/dead" worktree add -q -b dead-one "$R/dead-wt" origin/main 2>/dev/null
+git -C "$R/dead" branch -q dead-wip
+git -C "$R/dead" remote set-url origin "$B/missing.git"
+
+# The remote moves on after all clones: only a fetch shows it
+commit "$B/seed" remote && git -C "$B/seed" push -q origin main
+commit "$R/b-diverged"
+for i in 1 2; do commit "$R/b-ahead"; done
+git -C "$R/b-ahead" fetch -q && git -C "$R/b-ahead" rebase -q origin/main
+git -C "$R/b-develop" commit -q --allow-empty -m local
+git -C "$R/b-equal" fetch -q && git -C "$R/b-equal" merge -q --ff-only origin/main
+git -C "$R/b-equaldirty" fetch -q && git -C "$R/b-equaldirty" merge -q --ff-only origin/main
+echo x > "$R/b-equaldirty/file.txt"
+
+# Pushed under its own name without -u, as the PR queue pushes: the upstream stays the base
+for r in b-pushed b-part b-fork b-localpushed b-localfork b-forksame b-suffix \
+  b-full b-partmany b-both b-onlybehind b-localfirst b-locallast b-forkpart; do bclone "$R/$r"; done
+git -C "$R/b-pushed" checkout -q -b feat/5-own --track origin/main
+commit "$R/b-pushed"
+git -C "$R/b-pushed" push -q origin HEAD:refs/heads/feat/5-own
+commit "$R/b-pushed"
+# Pushed in full
+git -C "$R/b-full" checkout -q -b feat/12-full --track origin/main
+commit "$R/b-full"
+git -C "$R/b-full" push -q origin HEAD:refs/heads/feat/12-full
+# More than one commit after the push
+git -C "$R/b-partmany" checkout -q -b feat/13-many --track origin/main
+commit "$R/b-partmany"
+git -C "$R/b-partmany" push -q origin HEAD:refs/heads/feat/13-many
+for i in 1 2 3; do commit "$R/b-partmany"; done
+# Ahead and behind at once, partly pushed
+git -C "$R/b-both" checkout -q -b feat/14-both HEAD~1
+git -C "$R/b-both" branch -q -u origin/main
+commit "$R/b-both"
+git -C "$R/b-both" push -q origin HEAD:refs/heads/feat/14-both
+commit "$R/b-both"
+# Only behind its base, with a ref of its own name that lacks the last commit of HEAD
+commit "$R/b-onlybehind"
+git -C "$R/b-onlybehind" push -q origin HEAD:refs/heads/next
+git -C "$R/b-onlybehind" reset -q --hard HEAD~1
+git -C "$R/b-onlybehind" checkout -q -b feat/15-behind
+git -C "$R/b-onlybehind" branch -q -u origin/next
+git -C "$R/b-onlybehind" push -q origin HEAD~1:refs/heads/feat/15-behind
+# Pushed branches whose names only contain this one's
+git -C "$R/b-part" checkout -q -b feat/6 --track origin/main
+commit "$R/b-part"
+git -C "$R/b-part" push -q origin HEAD:refs/heads/feat/6-x HEAD:refs/heads/old/feat/6
+# A second remote: it counts only when the upstream is a local branch. Its name sorts after origin.
+for r in b-fork b-localfork b-localpushed b-forksame b-localfirst b-locallast b-forkpart; do
+  git init -q --bare -b main "$B/$r.git"
+  git -C "$R/$r" remote add zfork "$B/$r.git"
+done
+git -C "$R/b-fork" checkout -q -b feat/7-fork --track origin/main
+git -C "$R/b-localfork" checkout -q -b feat/8-fork --track main
+git -C "$R/b-localpushed" checkout -q -b feat/9-own --track main
+for r in b-fork b-localfork b-localpushed; do commit "$R/$r"; done
+git -C "$R/b-fork" push -q zfork HEAD:refs/heads/feat/7-fork
+git -C "$R/b-localfork" push -q zfork HEAD:refs/heads/feat/8-fork
+git -C "$R/b-localpushed" push -q origin HEAD:refs/heads/feat/9-own
+# A local upstream and the name on both remotes: one is up to date, the other a commit short.
+# b-localfirst: origin (first by name) is up to date; b-locallast: zfork is.
+# Each has its own branch name: both clones share origin.
+for r in b-localfirst:feat/16-two:origin:zfork b-locallast:feat/18-two:zfork:origin; do
+  IFS=: read -r dir branch full short <<<"$r"
+  git -C "$R/$dir" checkout -q -b "$branch" --track main
+  commit "$R/$dir"
+  git -C "$R/$dir" push -q "$short" "HEAD:refs/heads/$branch"
+  commit "$R/$dir"
+  git -C "$R/$dir" push -q "$full" "HEAD:refs/heads/$branch"
+done
+# A remote upstream: only its remote counts, though the other one is up to date
+git -C "$R/b-forkpart" checkout -q -b feat/17-fork --track origin/main
+commit "$R/b-forkpart"
+git -C "$R/b-forkpart" push -q origin HEAD:refs/heads/feat/17-fork
+commit "$R/b-forkpart"
+git -C "$R/b-forkpart" push -q zfork HEAD:refs/heads/feat/17-fork
+# The same name on the second remote: not a base, so it keeps its advice
+git -C "$R/b-forksame" checkout -q -b feat/10-same
+git -C "$R/b-forksame" push -q -u zfork feat/10-same
+commit "$R/b-forksame"
+
+# A base whose name ends in the branch's name
+git -C "$R/b-suffix" push -q origin main:feat/11-x
+git -C "$R/b-suffix" checkout -q -b 11-x --track origin/feat/11-x
+commit "$R/b-suffix"
+
+# A git that records each fetch
+cat > "$B/bin/git" <<EOF
+#!/usr/bin/env bash
+for a in "\$@"; do [ "\$a" = fetch ] && echo "\$*" >> "$B/fetch.log"; done
+exec "$(command -v git)" "\$@"
+EOF
+chmod +x "$B/bin/git"
+out="$(PATH="$B/bin:$PATH" bash "$B/ws/scripts/setup/check-repos.sh" </dev/null 2>"$B/err")"
+err="$(cat "$B/err")"
+
+base="(its base; not pushed under its own name)"
+# base_block <name> <repo> <line>: that whole line is there, with no push or pull advice
+base_block() {
+  local b; b="$(block "$2")"
+  if grep -qxF -- "$3" <<<"$b"; then pass "$1"; else fail "$1"; echo "       expected the line: $3"; echo "$b"; fi
+  assert_not_contains "$1: no push advice" "$b" "git push"
+  assert_not_contains "$1: no pull advice" "$b" "git pull"
+}
+base_block "base: ahead"    b-ahead    "   branch feat/1-x: 2 commit(s) ahead of origin/main $base"
+base_block "base: behind"   b-behind   "   branch feat/1-x: 1 commit(s) behind origin/main $base"
+base_block "base: diverged" b-diverged "   branch feat/1-x: 1 ahead, 1 behind origin/main $base"
+base_block "base: not main" b-develop  "   branch feat/1-x: 1 commit(s) ahead of origin/develop $base"
+base_block "base: a local branch" b-local "   branch feat/1-x: 1 commit(s) ahead of main $base"
+base_block "base: pushed without -u, counts stay on the base" b-pushed \
+  "   branch feat/5-own: 2 commit(s) ahead of origin/main (its base; 1 commit(s) not pushed under its own name)"
+base_block "base: fully pushed" b-full "   branch feat/12-full: 1 commit(s) ahead of origin/main (its base)"
+base_block "base: several commits after the push" b-partmany \
+  "   branch feat/13-many: 4 commit(s) ahead of origin/main (its base; 3 commit(s) not pushed under its own name)"
+base_block "base: ahead and behind, partly pushed" b-both \
+  "   branch feat/14-both: 2 ahead, 1 behind origin/main (its base; 1 commit(s) not pushed under its own name)"
+base_block "base: only behind, ref lacks HEAD" b-onlybehind \
+  "   branch feat/15-behind: 1 commit(s) behind origin/next (its base)"
+base_block "base: a local branch, up to date on the first remote" b-localfirst \
+  "   branch feat/16-two: 2 commit(s) ahead of main (its base)"
+base_block "base: a local branch, up to date on the last remote" b-locallast \
+  "   branch feat/18-two: 2 commit(s) ahead of main (its base)"
+base_block "base: only the upstream's remote is counted" b-forkpart \
+  "   branch feat/17-fork: 2 commit(s) ahead of origin/main (its base; 1 commit(s) not pushed under its own name)"
+base_block "base: only part of a pushed name" b-part "   branch feat/6: 1 commit(s) ahead of origin/main $base"
+base_block "base: pushed to another remote than the upstream's" b-fork \
+  "   branch feat/7-fork: 1 commit(s) ahead of origin/main $base"
+base_block "base: its name ends in the branch's" b-suffix "   branch 11-x: 1 commit(s) ahead of origin/feat/11-x $base"
+base_block "base: a local branch, pushed to origin" b-localpushed \
+  "   branch feat/9-own: 1 commit(s) ahead of main (its base)"
+base_block "base: a local branch, pushed to any remote" b-localfork \
+  "   branch feat/8-fork: 1 commit(s) ahead of main (its base)"
+forksame="$(block b-forksame)"
+assert_contains "same name on another remote: ahead" "$forksame" "branch feat/10-same: 1 commit(s) ahead of zfork/feat/10-same"
+assert_contains "same name on another remote: push advice" "$forksame" "-> push: cd repos/b-forksame && git push"
+assert_not_contains "same name on another remote: no base note" "$forksame" "its base"
+assert_contains "base: equal" "$(block b-equal)" "branch feat/1-x: clean, up to date with origin/main"
+assert_not_contains "base: equal has no base note" "$(block b-equal)" "its base"
+assert_contains "base: equal, dirty" "$(block b-equaldirty)" "branch feat/1-x: in sync with origin/main (apart from local changes)"
+assert_not_contains "base: equal and dirty has no base note" "$(block b-equaldirty)" "its base"
+assert_contains "base: gone comes first" "$(block b-gone)" "branch feat/1-x: its upstream origin/oldbase is gone (deleted on the remote)"
+assert_not_contains "base: gone has no base note" "$(block b-gone)" "its base"
+
+base_block "worktree on a base" a-wt "   branch feat/2-a: 1 ahead, 1 behind origin/main $base"
+assert_contains "worktree, same name: push advice" "$(block app-pushed)" "-> push: cd repos/app-pushed && git push"
+noup="$(block app-noup)"
+assert_contains "worktree, no upstream: says so" "$noup" "   branch feat/3-noup has no upstream"
+assert_not_contains "worktree, no upstream: no publish advice" "$noup" "publish"
+assert_not_contains "worktree, no upstream: no push" "$noup" "git push"
+assert_contains "worktree: its changes" "$noup" "branch feat/3-noup: 1 uncommitted change(s)"
+assert_contains "worktree: detached" "$(block app-det)" "detached HEAD at "
+for w in a-wt app-noup app-det app-pushed lib-b tool-b dead-wt; do
+  assert_not_contains "$w: no other branches" "$(block "$w")" "other branch"
+done
+app="$(block app)"
+assert_contains "main clone: lists a branch"                  "$app" "other branch wip: not pushed (no upstream)"
+assert_contains "main clone: lists a part of a held name"     "$app" "other branch feat/2: not pushed (no upstream)"
+assert_contains "main clone: lists the end of a held name"    "$app" "other branch 2-a: not pushed (no upstream)"
+assert_contains "main clone: lists a worktree outside repos/" "$app" "other branch feat/4-away: not pushed (no upstream)"
+for b in feat/2-a feat/3-noup pushed; do
+  assert_not_contains "main clone: $b has its own block" "$app" "other branch $b:"
+done
+liba="$(block lib-a)"
+assert_contains "no main clone: first worktree lists"   "$liba" "other branch lib-wip: not pushed (no upstream)"
+assert_contains "no main clone: the outside clone's branch" "$liba" "other branch main: [ahead 1, behind 1] vs origin/main"
+assert_not_contains "no main clone: not the second worktree's branch" "$liba" "other branch lib-two"
+assert_not_contains "no main clone: not its own branch"              "$liba" "other branch lib-one"
+toola="$(block tool-a)"
+assert_contains "detached first worktree lists" "$toola" "other branch tool-wip: not pushed (no upstream)"
+assert_not_contains "detached first worktree: not the second's branch" "$toola" "other branch tool-two"
+# 22 normal clones, and app, lib, tool, dead
+assert "one fetch per repo" test "$(wc -l < "$B/fetch.log")" = 26
+for w in dead dead-wt; do
+  assert_contains "$w: fetch failure noted" "$(block "$w")" "(fetch failed; remote info may be stale)"
+done
+assert "only those two note a failure" test "$(grep -c 'fetch failed' <<<"$out")" = 2
+assert_not_contains "worktrees: no integer errors" "$err" "integer expected"
+assert_not_contains "worktrees: no fatal"          "$err" "fatal"
+
 # Empty repos/: lists GitHub repos via gh and clones what the user types
 E="$TMP/empty"; mkdir -p "$E/bin" "$E/scripts/setup"; cp "$ROOT/scripts/setup/check-repos.sh" "$E/scripts/setup/"
 cat > "$E/bin/gh" <<EOF

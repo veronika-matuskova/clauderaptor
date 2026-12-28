@@ -15,7 +15,8 @@ Q() { PATH="$TQ/bin:$PATH" bash "$ROOT/scripts/queue/pr-queue.sh" "$@" </dev/nul
 # $TQ/checks_seq: check results to report, one per call (the last repeats): pass, fail, pending, cancel, none.
 # $TQ/head_lag: report a stale head this many times. $TQ/on_checks: a script run once, at the first checks call.
 # With $TQ/create_fail, `pr create` fails; with $TQ/edit_fail, `pr edit` fails and leaves the body; with
-# $TQ/body_fail, `pr view --json body` fails; with $TQ/title_fail, `pr view --json title` fails. `pr merge` writes
+# $TQ/body_fail, `pr view --json body` fails; with $TQ/list_fail, `pr list` fails (with $TQ/merged_fail, only for merged PRs);
+# `pr list --state merged` prints $TQ/merged_at, one mergedAt per line; with $TQ/title_fail, `pr view --json title` fails. `pr merge` writes
 # its --subject to $TQ/merge_subject (no file without one).
 cat > "$TQ/bin/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -37,6 +38,12 @@ case "$1 $2" in
         n="$(cat "$TQ/head_lag" 2>/dev/null || echo 0)"
         if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$TQ/head_lag"; echo stale; exit 0; fi
         git --git-dir="$origin" rev-parse "refs/heads/$(cat "$TQ/pr_branch")" ;;
+    esac ;;
+  "pr list")
+    [ -f "$TQ/list_fail" ] && { echo "gh: list failed" >&2; exit 1; }
+    case "$*" in
+      *"--state open"*) if [ "$(cat "$TQ/pr_state" 2>/dev/null)" = OPEN ]; then echo 7; fi ;;
+      *"--state merged"*) [ -f "$TQ/merged_fail" ] && { echo "gh: list failed" >&2; exit 1; }; if [ -f "$TQ/merged_at" ]; then cat "$TQ/merged_at"; fi ;;
     esac ;;
   "pr create")
     [ -f "$TQ/create_fail" ] && exit 1
@@ -193,7 +200,7 @@ reset_pr() {
     "$TQ/verdict" "$TQ/tests_verdict" "$TQ/judge_verdict" "$TQ/judge_hang" "$TQ/claude_fail" "$TQ/sync" "$TQ"/started-* "$TQ/sync.log" \
     "$TQ/e2e_nopass" "$TQ/push_reject" "$TQ/awake.pids" "$TQ/awake.args" "$TQ/awake.ended" "$TQ/awake_fail" \
     "$TQ/awake.seq" "$TQ/awake.fds" "$TQ/awake_slow" "$TQ/bench_seq" "$TQ/bench_fail" "$PR_QUEUE_DIR/speed-baseline" \
-    "$TQ/code_sniff" "$TQ/tests_sniff" "$TQ/judge_sniff" "$TQ/create_fail" "$TQ/edit_fail" "$TQ/body_fail" \
+    "$TQ/code_sniff" "$TQ/tests_sniff" "$TQ/judge_sniff" "$TQ/create_fail" "$TQ/edit_fail" "$TQ/body_fail" "$TQ/list_fail" "$TQ/merged_fail" "$TQ/merged_at" \
     "$TQ/pr_title" "$TQ/title_fail" "$TQ/merge_subject"
   : > "$TQ/gh.log"; : > "$TQ/created.log"; : > "$TQ/npm.log"; : > "$TQ/claude.log"; : > "$TQ/bench.log"
 }

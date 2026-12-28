@@ -77,8 +77,8 @@ OLD="$TMP/wt-old"; reset_pr; mkwt old
 PR_QUEUE_BRANCH_CHECK=0 Q add "$OLD" fix x >/dev/null
 addq "$OLD" fix x
 assert_contains "A5: queued" "$out" "queued fix/old (1 in"
-touch "$TQ/e2e_fail"
-echo "bash '$ROOT/scripts/queue/pr-queue.sh' add '$OLD' fix x > '$TQ/add.out' 2>&1; rm '$RQ'/queue/*" > "$TQ/on_e2e"
+touch "$TQ/e2e_fail"; echo body > "$TQ/body.md"
+echo "bash '$ROOT/scripts/queue/pr-queue.sh' add '$OLD' fix x '$TQ/body.md' > '$TQ/add.out' 2>&1; rm '$RQ'/queue/*" > "$TQ/on_e2e"   # a running job: add needs a body file
 Q run >/dev/null
 assert_contains "A5: running" "$(cat "$TQ/add.out")" "queued fix/old (1 in"
 addq "$OLD" fix x; let_in "A5: failed" fix/old

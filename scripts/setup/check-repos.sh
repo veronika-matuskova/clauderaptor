@@ -4,7 +4,8 @@
 # - Otherwise: fetches each repo once, shows each folder's status and suggests push/pull; for a branch whose
 #   upstream was deleted on the remote, it says to switch branches or publish again. A branch whose upstream has
 #   another name (its base, e.g. origin/main) gets the counts without push or pull advice, and says when it isn't
-#   pushed under its own name either. A detached HEAD shows its uncommitted changes.
+#   pushed under its own name either, or how many of its commits aren't, when it is ahead of its base.
+#   A detached HEAD shows its uncommitted changes.
 #   The other local branches that differ from their upstream or have none are listed once per repo: by the main
 #   clone, or, when it isn't in repos/, by the repo's first worktree there. Branches checked out in a folder in
 #   repos/ are left out. A linked worktree's branch with no upstream gets no publish advice.
@@ -60,20 +61,23 @@ scan_repos() {
   done
 }
 
-# Whether there is a remote-tracking ref of the branch's own name (a push leaves one, also without -u): on the
-# upstream's remote, or on any remote when the upstream is a local branch ($2 is then ".").
-has_own_ref() {
-  local dir="$1" branch="$3" remote remotes=("$2")
+# The commits of HEAD that aren't in the remote-tracking ref of the branch's own name (a push leaves one, also
+# without -u): the ref on the upstream's remote, or, when the upstream is a local branch ($2 is then "."), the
+# smallest count over all remotes that have it. Prints nothing when there is no such ref.
+own_ref_unpushed() {
+  local dir="$1" branch="$3" remote n least="" remotes=("$2")
   [ "$2" = . ] && mapfile -t remotes < <(git -C "$dir" remote)
   for remote in "${remotes[@]}"; do
-    git -C "$dir" show-ref --verify -q "refs/remotes/$remote/$branch" && return 0
+    git -C "$dir" show-ref --verify -q "refs/remotes/$remote/$branch" || continue
+    n="$(git -C "$dir" rev-list --count "refs/remotes/$remote/$branch..HEAD")"
+    if [ -z "$least" ] || [ "$n" -lt "$least" ]; then least=$n; fi
   done
-  return 1
+  echo "$least"
 }
 
 # The current branch against its upstream.
 check_branch() {
-  local dir="$1" name="$2" branch="$3" dirty="$4" upstream remote remoteref track ahead behind base=""
+  local dir="$1" name="$2" branch="$3" dirty="$4" upstream remote remoteref track ahead behind base="" unpushed
   # for-each-ref is empty when there's no upstream (newer git's rev-parse prints '@{upstream}' instead)
   read -r upstream remote remoteref track < <(git -C "$dir" for-each-ref \
     --format='%(upstream:short) %(upstream:remotename) %(upstream:remoteref) %(upstream:track)' "refs/heads/$branch")
@@ -93,8 +97,14 @@ check_branch() {
   read -r ahead behind < <(git -C "$dir" rev-list --left-right --count "HEAD...$upstream")
   # An upstream with another name is the branch's base: git refuses a plain push to it, so no push or pull advice
   if [ "$remoteref" != "refs/heads/$branch" ]; then
-    base=" (its base; not pushed under its own name)"
-    has_own_ref "$dir" "$remote" "$branch" && base=" (its base)"
+    unpushed="$(own_ref_unpushed "$dir" "$remote" "$branch")"
+    if [ -z "$unpushed" ]; then
+      base=" (its base; not pushed under its own name)"
+    elif [ "$ahead" -eq 0 ] || [ "$unpushed" -eq 0 ]; then
+      base=" (its base)"   # only behind: all its commits are in the base
+    else
+      base=" (its base; $unpushed commit(s) not pushed under its own name)"
+    fi
   fi
   if [ "$ahead" -eq 0 ] && [ "$behind" -eq 0 ]; then
     [ "$dirty" -eq 0 ] && echo "   branch $branch: clean, up to date with $upstream"

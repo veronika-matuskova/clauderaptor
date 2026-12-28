@@ -115,7 +115,9 @@ unset PR_QUEUE_SPEED_MAX
 # ready) or $TQ/judge_verdict (default needs changes). $TQ/claude_fail makes them all fail.
 # With $TQ/sync, each session waits up to 30 s for the other one to start, and logs in sync.log if it did.
 # With $TQ/hang, each session logs its pid in $TQ/hung and hangs for 30 s; on TERM it takes 0.5 s to end.
-# $TQ/judge_hang does the same for a judge only. A session whose prompt gives it the change's brief logs its
+# $TQ/code_hang, $TQ/tests_hang and $TQ/judge_hang do the same for that kind only. $TQ/code_error, $TQ/tests_error and
+# $TQ/judge_error: that kind prints the file and exits 1, as claude does on an API error (once the other kind hangs, if
+# it is to), after $TQ/on_error, a script run once, first. A session whose prompt gives it the change's brief logs its
 # kind and the brief's text in $TQ/brief.log. $TQ/code_sniff, $TQ/tests_sniff and $TQ/judge_sniff: lines (e.g.
 # findings, or a Sniff: line) added to that kind's result, before its verdict. A judge given a sniff file also logs
 # "judge-sniff <that line>". A sniff session (review.sh --sniff) only logs "sniff <its first line>".
@@ -137,7 +139,12 @@ else
 fi
 if [ -n "$b" ]; then echo "$kind $(cat "$b")" >> "$TQ/brief.log"; fi
 [ -f "$TQ/claude_fail" ] && exit 1
-if [ "$kind" = judge ] && [ -f "$TQ/judge_hang" ]; then trap 'sleep 0.5; exit 1' TERM; echo "$$" >> "$TQ/hung"; sleep 30; fi
+if [ -f "$TQ/${kind}_error" ]; then
+  if [ -n "$other" ] && [ -f "$TQ/${other}_hang" ]; then for _ in $(seq 300); do [ -s "$TQ/hung" ] && break; sleep 0.1; done; fi
+  if [ -f "$TQ/on_error" ]; then bash "$TQ/on_error"; rm -f "$TQ/on_error"; fi
+  cat "$TQ/${kind}_error"; exit 1
+fi
+if [ -f "$TQ/${kind}_hang" ]; then trap 'sleep 0.5; exit 1' TERM; echo "$$" >> "$TQ/hung"; sleep 30; fi
 if [ -f "$TQ/hang" ]; then trap 'sleep 0.5; exit 1' TERM; echo "$$" >> "$TQ/hung"; sleep 30; fi
 if [ -f "$TQ/sync" ] && [ -n "$other" ]; then
   touch "$TQ/started-$kind"
@@ -201,7 +208,8 @@ reset_pr() {
     "$TQ/e2e_nopass" "$TQ/push_reject" "$TQ/awake.pids" "$TQ/awake.args" "$TQ/awake.ended" "$TQ/awake_fail" \
     "$TQ/awake.seq" "$TQ/awake.fds" "$TQ/awake_slow" "$TQ/bench_seq" "$TQ/bench_fail" "$PR_QUEUE_DIR/speed-baseline" \
     "$TQ/code_sniff" "$TQ/tests_sniff" "$TQ/judge_sniff" "$TQ/create_fail" "$TQ/edit_fail" "$TQ/body_fail" "$TQ/list_fail" "$TQ/merged_fail" "$TQ/merged_at" \
-    "$TQ/pr_title" "$TQ/title_fail" "$TQ/merge_subject"
+    "$TQ/pr_title" "$TQ/title_fail" "$TQ/merge_subject" \
+    "$TQ/code_hang" "$TQ/tests_hang" "$TQ/code_error" "$TQ/tests_error" "$TQ/judge_error" "$TQ/on_error"
   : > "$TQ/gh.log"; : > "$TQ/created.log"; : > "$TQ/npm.log"; : > "$TQ/claude.log"; : > "$TQ/bench.log"
 }
 # code_reviews / test_reviews: the review sessions claude.log shows since the last reset

@@ -45,6 +45,17 @@
 # a review that left out the tests counts only for another one that does. Prints the findings and a last
 # line "Verdict: ready" or "Verdict: needs changes", then "(saved to <file>)".
 # Exit 0 = ready, 1 = needs changes, 2 = the review didn't run (3 = escalate: a judge only, below).
+# When claude -p itself fails (but for the time limit), the last line on stderr is "review: claude -p failed (exit
+# <n>): <text>", with Claude's own reason: the "result" of its JSON output, else its "errors", else the output as it
+# is; one line, at most 200 characters (no text: the line ends after "(exit <n>)"). If the output is a JSON object,
+# the line before it is "claude error fields: <JSON>", with only the output's subtype, is_error, api_error_status,
+# terminal_reason, stop_reason, error and session_id, and "keys", the names of all its fields. In both lines, API keys
+# (sk-ant-...) and Bearer values are replaced by "[removed]". The exit code then tells, in every mode:
+#   4 = a usage limit: the text starts with "You've hit your " (status 429 alone is no plan limit);
+#   5 = a login error: the status is 401, or the text starts with "Failed to authenticate", "Not logged in",
+#       "Login expired" or "Please run /login";
+#   2 = anything else, and any output that isn't a JSON object.
+# pr-queue.sh stops the repo's queue on 4 and 5.
 # An audit is saved as <repo>-suite-<sha>.md with every finding. It prints only its summary and the file,
 # and exits 0, or 2 if it didn't run.
 # Each review saved gets a sidecar <review>.json next to it, for stats: the session's ids, cost, time and tokens,
@@ -102,6 +113,8 @@
 # "(sniff saved to <file>)". A sniff that didn't run (sniff.sh missing, or exit 4) only adds a note. The brief's
 # title and sidecar count both planner calls of a round (not the sniff sessions'): time and turns add up, and the
 # cost is the resumed call's total_cost_usd, already the session's total (without one, the first call's stays).
+# A resumed call that fails gives the note "the round failed (exit <n>): <text>", with the text as above; it never
+# makes the exit code 4 or 5.
 # A session that leftover background work wakes after its report gives a last answer without the report; Claude
 # Code (2.1.353 and later) then lists the answers before it in "earlier_results". A code or test review, judge or
 # audit is saved with all the answers, oldest first, one blank line between them; the last verdict line counts.
@@ -148,6 +161,48 @@ if any(t.strip() for t in earlier):
         text = "\n\n".join(re.sub(r"\A(?:[^\S\n]*\n)+", "", t).rstrip() for t in turns)
 print(text, end="" if text.endswith("\n") else "\n")
 ' "$1" <"$2"
+}
+# claude_error <file>: why claude -p failed, from its output. Sets err_text (one clean line, or empty) and err_code (4 a
+# usage limit, 5 a login error, else 2), and prints the "claude error fields:" line to stderr (see the header).
+claude_error() {
+  local fields=""
+  err_text=""; err_code=2
+  { IFS= read -r err_code; IFS= read -r err_text; IFS= read -r fields; } < <(python3 -I -c '
+import json, re, sys, unicodedata
+raw = open(sys.argv[1], "rb").read().decode("utf-8", "replace")
+def clean(s):  # one line, without escape codes, control characters and credentials, at most 200 characters
+    s = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", s)
+    s = "".join(" " if c.isspace() else "" if unicodedata.category(c) in ("Cc", "Cs") else c for c in s)
+    s = " ".join(s.split())
+    s = re.sub(r"sk-ant-[\w-]+", "[removed]", s)
+    s = re.sub(r"(?i)\b(bearer) [^\s\x22\x27]+", r"\1 [removed]", s)
+    return s if len(s) <= 200 else s[:199] + "…"
+def safe(v):
+    if isinstance(v, str): return clean(v)
+    if isinstance(v, list): return [safe(x) for x in v]
+    if isinstance(v, dict): return {clean(k): safe(x) for k, x in v.items()}
+    return v
+try: d = json.loads(raw)
+except Exception: d = None
+code, fields = 2, ""
+if isinstance(d, dict):
+    text = d.get("result")
+    if not isinstance(text, str) or not text.strip():
+        errors = d.get("errors")
+        text = "; ".join(e for e in errors if isinstance(e, str)) if isinstance(errors, list) else ""
+    text = clean(text)
+    if text.startswith("You\x27ve hit your "): code = 4
+    elif str(d.get("api_error_status")) == "401" or text.startswith(
+            ("Failed to authenticate", "Not logged in", "Login expired", "Please run /login")): code = 5
+    known = ("subtype", "is_error", "api_error_status", "terminal_reason", "stop_reason", "error", "session_id")
+    shown = {k: safe(d[k]) for k in known if k in d}
+    fields = json.dumps({**shown, "keys": [clean(k) for k in d]})
+else:
+    text = clean(raw)
+sys.stdout.buffer.write(f"{code}\n{text}\n{fields}\n".encode())
+' "$1" 2>/dev/null)
+  case "$err_code" in 4|5) ;; *) err_code=2 ;; esac
+  if [ -n "$fields" ]; then echo "claude error fields: $fields" >&2; fi
 }
 # state: what must not change during a review: the worktree's HEAD and files, and where the main checkout is
 # (its files may change: someone may be working there). An audit or a plan may run in a checkout someone works in.
@@ -510,7 +565,10 @@ session=$!
 wait "$session"; rc=$?; session=""
 trap - INT TERM HUP
 if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then die "the review took longer than ${limit}s (REVIEW_TIMEOUT) and was stopped"; fi
-[ "$rc" -eq 0 ] || die "claude -p failed (exit $rc)"
+if [ "$rc" -ne 0 ]; then
+  claude_error "$json"
+  echo "review: claude -p failed (exit $rc)${err_text:+: $err_text}" >&2; exit "$err_code"
+fi
 if [ "$mode" = sniff ]; then   # only the result: no file, no sidecar
   result_text sniff "$json" || die "couldn't read claude's output"
   exit 0
@@ -661,7 +719,8 @@ $reqs"
         if [ "$rc2" -eq 124 ] || [ "$rc2" -eq 137 ]; then
           reason="the round took longer than ${limit}s (REVIEW_TIMEOUT) and was stopped"
         elif [ "$rc2" -ne 0 ]; then
-          reason="the round failed (exit $rc2)"
+          claude_error "$scratch/round.json"
+          reason="the round failed (exit $rc2)${err_text:+: $err_text}"
         # In $json (the sidecar's), both calls' time and turns add up, and the cost is the resumed call's (already the
         # session's running total; without one, the first call's stays). Its session_id stays the first's.
         elif ! res="$(python3 -I -c '

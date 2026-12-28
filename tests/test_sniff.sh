@@ -960,13 +960,13 @@ assert_contains "A15: sniff.conf names its query" "$(grep -n 'SELECT' "$ROOT/scr
 
 echo "-- the session (--session): one review.sh --sniff, through a stub claude"
 # A stub claude for the session: counts its calls ($TMP/session-calls), keeps its -p prompt, returns
-# $TMP/session-result, or exits 1 with $TMP/session-fail. The rules come from a stand-in for ~/.claude.
+# $TMP/session-result, or prints $TMP/session-fail and exits 1. The rules come from a stand-in for ~/.claude.
 mkdir -p "$TMP/sbin" "$TMP/cc" "$TMP/tmpd"
 cat > "$TMP/sbin/claude" <<EOF
 #!/usr/bin/env bash
 echo called >> "$TMP/session-calls"
 prev=""; for a in "\$@"; do [ "\$prev" = -p ] && printf '%s' "\$a" > "$TMP/session-prompt"; prev="\$a"; done
-[ -f "$TMP/session-fail" ] && exit 1
+[ -f "$TMP/session-fail" ] && { cat "$TMP/session-fail"; exit 1; }
 python3 -I -c 'import json, sys; print(json.dumps({"result": open(sys.argv[1]).read(), "session_id": "s1"}))' "$TMP/session-result"
 EOF
 chmod +x "$TMP/sbin/claude"
@@ -1132,6 +1132,11 @@ assert "A11: a failed session: exit 4" test "$rc" = 4
 assert_not_contains "A11: a failed session isn't an error in the sniff" "$err" "the sniff failed"
 assert "A11: a failed session: nothing on stdout" test -z "$out"
 assert "a failed session: no temp folder left" test -z "$(ls -A "$TMP/tmpd")"
+for text in "API Error: made up" "You've hit your session limit · resets 3:45pm" "Not logged in · Please run /login"; do
+  printf '{"is_error": true, "result": "%s"}\n' "$text" > "$TMP/session-fail"; ss 'Plain.' --session --author reviewer; rm "$TMP/session-fail"
+  assert "A9 (467): a failed session passes Claude's text on: $text" test "$err" = "sniff: the session didn't run: claude -p failed (exit 1): $text"
+  assert "A9 (467): exit 4: $text" test "$rc" = 4
+done
 REVIEW_CONFIG="$TMP/none.conf" ss 'Plain.' --session --author reviewer
 assert_contains "a session that doesn't start: review.sh's reason" "$err" "sniff: the session didn't run: missing $TMP/none.conf"
 assert "a session that doesn't start: exit 4" test "$rc" = 4

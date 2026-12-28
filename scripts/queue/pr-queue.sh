@@ -15,6 +15,8 @@
 # dead runner left in running/), if that one didn't merge and has one, and no PR of the branch merged (e.g. by hand)
 # since that job was queued. With an open PR the job has no body file, so that `run` keeps the PR's body, with its
 # later edits. When there is a body to keep and gh can't list the branch's PRs, `add` refuses.
+# A runner may move the latest job while `add` looks for its body and brief (to running/, back to queue/, to failed/ or
+# done/): `add` then looks again, and refuses when the branch's jobs still moved in the 10th look.
 #
 # A job with a brief (--brief <file>, or the one kept from the branch's earlier job) needs a "Not proven:" line in the
 # body `run` would use: the body file (given or kept), else the body of the branch's open PR (read with gh in the
@@ -46,6 +48,8 @@
 # started first. So after a kill of a runner's pid alone, the line shows the job that lives on. Control characters
 # and line breaks are taken out of the name and the id, and nothing else of the environment is shown. The line is
 # looked up in /proc each time: nothing is stored, and the lock is never taken.
+# Under it, from a stop on a Claude limit or login error (step 2) until a runner starts:
+#   - "Stopped: <YYYY-MM-DD HH:MM:SS> <why it stopped and what to do>".
 #
 # `drop` appends "<time> DROPPED <branch>: <reason>" to the results.log of the checkout's repo and prints the line; it
 # changes nothing else. The reason's line breaks become spaces. It refuses a folder that isn't a git checkout, a repo
@@ -57,6 +61,8 @@
 #   - "<branch> has no job in the queue of <repo>";
 #   - "<branch> is queued, but no runner has worked on the queue of <repo> for <n> s", after
 #     $PR_QUEUE_WAIT_NO_RUNNER seconds (default 120) without a runner;
+#   - "<branch> is queued, but the queue of <repo> is stopped: <time> <why it stopped and what to do>; then run wait
+#     again", when no runner works on it after a stop on a Claude limit or login error (seen in two looks in a row);
 #   - "the job of <branch> died without a result";
 #   - "<branch> is still <queued|running> after <n> s", after $PR_QUEUE_WAIT_MAX seconds (default 6600).
 # Each says what to do. It looks every PR_QUEUE_POLL seconds (default 5). Both limits are whole seconds.
@@ -99,6 +105,17 @@
 #      a wrong reference is the review's mistake. A mark never fails the job, and adds no Flags: line and no event;
 #      the log says "<n> reference(s) in the findings of <review file> not found at <sha> (sniff: <file>)", and a
 #      check that didn't run only "the reference check of <review file> didn't run: <reason>".
+#      A review or judge that ends on a Claude usage limit or login error (review.sh's exit 4 or 5) stops the repo's
+#      queue: the other review is stopped at once, the job goes back from running/ to queue/ unchanged, with no result
+#      line, and the runner takes no further job and exits 1. It prints one of
+#        pr-queue: <repo>: stopped by a Claude usage limit while reviewing <branch>: <Claude's text>. The job is back in
+#        the queue. Wait for the reset, then start pr-queue.sh run again
+#        pr-queue: <repo>: stopped by a Claude login error while reviewing <branch>: <Claude's text>. The job is back in
+#        the queue. Log in to Claude Code (/login), then start pr-queue.sh run again
+#      and keeps the time and the message (from "stopped by") in repos/<repo>/stopped, for `status` and `wait`, until
+#      the repo's next runner starts. If the branch was queued again meanwhile, the stopped job is removed (job_failed,
+#      reason replaced) and the message says "A newer job of the branch is in the queue" instead. Any other error of
+#      Claude's fails the job, with its text. The next run reuses the reviews that ended as ready.
 #      A Ctrl-C of the runner, a hangup, or a TERM to its whole process group (kill -- -<pgid>), stops the
 #      reviews, the judge and their sessions; a kill of the runner's pid alone leaves its job running;
 #   3. if the repo has scripts/e2e-gate.mjs and the commit has no local pass: `npm run test:e2e:full`, under the lock.
@@ -144,7 +161,8 @@
 # now (the script isn't in a git repo, or the folder isn't in the commit). The top-level `run` (without a checkout)
 # never restarts: it keeps its old code, and the runners it starts later run the new script.
 # State lives in $PR_QUEUE_DIR (default ${XDG_STATE_HOME:-~/.local/state}/pr-queue): repos/<repo>/ holds a
-# repo's jobs (queue, running, done, failed), logs, results.log and run.lock; e2e.lock and reviews/ are shared.
+# repo's jobs (queue, running, done, failed), logs, results.log, run.lock and stopped (above); e2e.lock and reviews/ are
+# shared.
 # Jobs of the old single queue ($PR_QUEUE_DIR/queue, ...) move to their repo's queue once no runner of the
 # old version holds $PR_QUEUE_DIR/run.lock.
 # Each step also appends a stats event (scripts/queue/events.sh: one JSON line, ids and numbers only) to
@@ -242,6 +260,13 @@ jobs_for() {
   local job
   for job in "$1"/*.job; do
     if [ -f "$job" ] && [ "$(field branch "$job")" = "$2" ]; then echo "$job"; fi
+  done
+}
+# job_files <branch>: the files of the branch's jobs, in all folders, by their names only (fast: reads no file).
+job_files() {
+  local d f
+  for d in failed running queue "done"; do
+    for f in "$RQ/$d"/*-"${1//\//-}".{job,body,brief}; do if [ -f "$f" ]; then echo "$f"; fi; done
   done
 }
 
@@ -348,27 +373,40 @@ add() {
   fi
   # The brief and the body: only the branch's latest job's (by its name, which starts with the time it was queued), and
   # not when that one merged, so that a later branch of the same name never gets an old one.
-  local latest="" old_body=""
-  for d in "$RQ/failed" "$RUNNING" "$QUEUE" "$RQ/done"; do
-    while read -r job; do
-      if [ -n "$job" ] && [[ "$(basename "$job")" > "$(basename "$latest")" ]]; then latest="$job"; fi
-    done < <(jobs_for "$d" "$branch")
+  # Copies, made before gh is asked below, since a runner may move the job's files at any time. A look counts only when
+  # no file of the branch's jobs moved during it: else the job, its brief or its body may have been missed.
+  local latest old_body kept kept_body name lost err files now tries=0
+  now="$(job_files "$branch")"
+  while :; do
+    files="$now"; latest=""; old_brief=""; old_body=""; kept=""; kept_body=""; lost=""; err=""
+    for d in "$RQ/failed" "$RUNNING" "$QUEUE" "$RQ/done"; do
+      while read -r job; do
+        if [ -n "$job" ] && [[ "$(basename "$job")" > "$(basename "$latest")" ]]; then latest="$job"; fi
+      done < <(jobs_for "$d" "$branch")
+    done
+    if [ -n "$latest" ] && [ "$(dirname "$latest")" != "$RQ/done" ]; then
+      # In any of the folders: the files of a job move one by one, so they can be apart for a moment (or for good, when
+      # the runner was killed just then).
+      name="$(basename "${latest%.job}")"
+      for d in "$RQ/failed" "$RUNNING" "$QUEUE"; do
+        if [ -f "$d/$name.brief" ]; then old_brief="$d/$name.brief"; fi
+        if [ -f "$d/$name.body" ]; then old_body="$d/$name.body"; fi
+      done
+    fi
+    if [ -z "$brief" ] && [ -n "$old_brief" ]; then
+      if ! kept="$(mktemp)" || ! err="$(cp "$old_brief" "$kept" 2>&1)"; then lost=brief; fi
+    fi
+    if [ -z "$lost" ] && [ -z "$body" ] && [ -n "$old_body" ]; then
+      if ! kept_body="$(mktemp)" || ! err="$(cp "$old_body" "$kept_body" 2>&1)"; then lost=body; fi
+    fi
+    now="$(job_files "$branch")"
+    if [ "$now" = "$files" ] && [ -z "$lost" ]; then break; fi
+    rm -f ${kept:+"$kept"} ${kept_body:+"$kept_body"}
+    if [ "$now" = "$files" ]; then [ -z "$err" ] || echo "$err" >&2; die "can't keep the $lost of the earlier job"; fi
+    tries=$((tries + 1))
+    [ "$tries" -lt 10 ] || die "the jobs of $branch keep moving between the queue's folders, so the earlier job's brief and body can't be kept: run add again"
   done
-  if [ -n "$latest" ] && [ "$(dirname "$latest")" != "$RQ/done" ]; then
-    if [ -f "${latest%.job}.brief" ]; then old_brief="${latest%.job}.brief"; fi
-    if [ -f "${latest%.job}.body" ]; then old_body="${latest%.job}.body"; fi
-  fi
-  # Copies, made before gh is asked below: a runner may move the earlier job's files before the new job is stored.
-  local kept="" kept_body=""
-  if [ -z "$brief" ] && [ -n "$old_brief" ]; then
-    if ! kept="$(mktemp)" || ! cp "$old_brief" "$kept"; then
-      rm -f ${kept:+"$kept"}; die "can't keep the brief of the earlier job"
-    fi
-  fi
-  if [ -z "$body" ] && [ -n "$old_body" ]; then
-    if ! kept_body="$(mktemp)" || ! cp "$old_body" "$kept_body"; then
-      rm -f ${kept:+"$kept"} ${kept_body:+"$kept_body"}; die "can't keep the body of the earlier job"
-    fi
+  if [ -n "$kept_body" ]; then
     # With an open PR the job keeps that PR's body, which may have been edited since the earlier job.
     # `pr list`, not `pr view`: it succeeds with no output when there is no PR, so a failure isn't taken for that.
     local open=""
@@ -441,7 +479,7 @@ with_line() {
 # slow_machine (the speed check before e2e), no_e2e_pass, moved (commits after the review), push, pr, head, checks_failed, checks_timeout, merge; and
 # abandoned, for a job a dead runner left in running/ (step start) or whose process ended without failjob (step
 # unknown), both in run_repo; and replaced (step queue), for a queued job that a re-queue of its branch replaces
-# (add).
+# (add, stop_queue).
 JOB=""; LOG=""; BRANCH=""
 failjob() {
   emit job_failed step="$1" reason="$2" "${@:4}"
@@ -471,17 +509,45 @@ review_finished() {
   emit review_finished kind="$1" level:opt="$2" exit:int="$3" verdict="$verdict" review_file:opt="${file##*/}" \
     cached:bool="$(grep -qx 'already \(reviewed\|judged\) as ready' <<<"$4" && echo 1)"
 }
-# stop_reviews <signal>: a Ctrl-C, hangup or TERM to the process group during step 2 stops both reviews
-# (review.sh then stops its claude -p session and waits for it) and removes their output files. Then this job's
-# process ends by the same signal, so the runner does too. It stops this shell's jobs, not the saved pids: a
-# review started just before the signal has no saved pid yet, and a reaped one's pid may belong to another process.
-stop_reviews() {
+# end_reviews: stops the reviews still running (review.sh then stops its claude -p session and waits for it), waits for
+# them and removes their output files. It stops this shell's jobs, not the saved pids: a review started just before a
+# signal has no saved pid yet, and a reaped one's pid may belong to another process.
+end_reviews() {
   local pid
   for pid in $(jobs -p); do kill "$pid" 2>/dev/null; done
   wait
   rm -f "$code_out" "$tests_out" "$judge_out"; rm -rf "${sniff_tmp:-}"
+}
+# stop_reviews <signal>: a Ctrl-C, hangup or TERM to the process group during step 2 stops both reviews.
+# Then this job's process ends by the same signal, so the runner does too.
+stop_reviews() {
+  end_reviews
   trap - "$1"; kill -"$1" "$BASHPID"
 }
+# stop_queue <4|5> <review.sh output>: a Claude usage limit (4) or login error (5) ended a review or the judge. Puts the
+# job back in queue/, writes the marker (the stopped file) and prints why. Returns $STOPPED, the job process's exit
+# status that ends run_repo: no other path gives it, and it holds even when the marker can't be written.
+STOPPED=90
+stop_queue() {
+  local name="${JOB##*/}" text f job newer="" what="usage limit" todo="Wait for the reset" back="The job is back in the queue" msg
+  if [ "$1" -eq 5 ]; then what="login error"; todo="Log in to Claude Code (/login)"; fi
+  text="$(tail -1 <<<"$2")"; text="${text#review: }"; text="${text#claude -p failed (exit *): }"
+  # The .job file last: a job in queue/ is complete.
+  for f in "$JOB.body" "$JOB.brief" "$JOB.job"; do if [ -f "$f" ]; then mv "$f" "$QUEUE/"; fi; done
+  # Looked up after the move, as add looks for older jobs after it stored its own: whichever comes last sees both.
+  while read -r job; do if [[ "$job" > "$QUEUE/$name.job" ]]; then newer=1; fi; done < <(jobs_for "$QUEUE" "$BRANCH")
+  if [ -n "$newer" ]; then
+    back="A newer job of the branch is in the queue"
+    if rm "$QUEUE/$name.job" 2>/dev/null; then EV_SHA="" emit job_failed step=queue reason=replaced; fi
+    rm -f "$QUEUE/$name.body" "$QUEUE/$name.brief"
+  fi
+  msg="stopped by a Claude $what while reviewing $BRANCH: $text. $back. $todo, then start pr-queue.sh run again"
+  { echo "$(date '+%F %T') $msg" > "$RQ/stopped"; } 2>/dev/null
+  echo "pr-queue: $REPO: $msg" | tee -a "$LOG"
+  return "$STOPPED"
+}
+# stop_marker: why the current repo's queue is stopped, or nothing.
+stop_marker() { head -1 "$RQ/stopped" 2>/dev/null; }
 
 # sniff_title <sha>: the sniff file's title line, if $sniff_file is new (or empty).
 sniff_title() {
@@ -620,8 +686,31 @@ process() {
       REVIEW_BY=queue REVIEW_DIR="$REVIEWS" REVIEW_BRIEF="$brief" "$HERE/review.sh" --tests "$wt" >"$tests_out" 2>&1 &
       tests_pid=$!
     fi
-    if [ -n "$code_pid" ]; then wait "$code_pid"; review_rc=$?; review_result review "$code_out" "$review_rc" code "$level"; fi
-    if [ -n "$tests_pid" ]; then wait "$tests_pid"; review_rc=$?; review_result "test review" "$tests_out" "$review_rc" tests ""; fi
+    # Whichever ends first, so that a limit or login error (4, 5) in one stops the other at once. The results are
+    # still taken in this order: the code review's, then the test review's.
+    local code_rc="" tests_rc="" left done_pid stopped=""
+    while :; do
+      left=()
+      if [ -n "$code_pid" ] && [ -z "$code_rc" ]; then left+=("$code_pid"); fi
+      if [ -n "$tests_pid" ] && [ -z "$tests_rc" ]; then left+=("$tests_pid"); fi
+      [ ${#left[@]} -gt 0 ] || break
+      done_pid=""; wait -n -p done_pid "${left[@]}"; review_rc=$?
+      # wait -n doesn't know a job that bash has already reaped; wait <pid> still has its status.
+      if [ -z "${done_pid:-}" ]; then done_pid="${left[0]}"; wait "$done_pid"; review_rc=$?; fi
+      if [ "$done_pid" = "$code_pid" ]; then
+        code_rc=$review_rc; review_result review "$code_out" "$code_rc" code "$level"
+      else
+        tests_rc=$review_rc
+      fi
+      case "$review_rc" in 4|5) stopped="$review_rc"; break ;; esac
+    done
+    if [ -n "$tests_rc" ]; then review_result "test review" "$tests_out" "$tests_rc" tests ""; fi
+    if [ -n "$stopped" ]; then
+      local limited="$code_out"; if [ "$tests_rc" = "$stopped" ]; then limited="$tests_out"; fi
+      limited="$(cat "$limited")"
+      end_reviews; trap - INT TERM HUP
+      stop_queue "$stopped" "$limited"; return
+    fi
     rm -f "$code_out" "$tests_out"
     if [ -n "$problems" ]; then trap - INT TERM HUP; failjob review review_error "${problems#; }$findings" found:list="${found_kinds%$'\n'}"; return; fi
     if [ ${#found[@]} -gt 0 ] && [ "${PR_QUEUE_JUDGE:-1}" = 0 ]; then
@@ -643,6 +732,7 @@ process() {
       trap - INT TERM HUP
       judged="$(cat "$judge_out")"; rm -f "$judge_out"; printf '%s\n' "$judged" >> "$LOG"
       review_finished judge "" "$review_rc" "$judged"
+      case "$review_rc" in 4|5) stop_queue "$review_rc" "$judged"; return ;; esac
       local jfile; jfile="$(sed -n 's/^(saved to \(.*\))$/\1/p' <<<"$judged" | tail -1)"
       case "$review_rc" in
         0) echo "   the judge found nothing to fix (judge: $jfile)" | tee -a "$LOG" ;;
@@ -1020,13 +1110,15 @@ runner_line() {
 queue_tree() { git -C "$HERE" rev-parse --verify -q HEAD:./ 2>/dev/null; }
 
 # run_repo: works through the queue of the current repo until it is empty. When scripts/queue/ has changed, it
-# replaces itself with the new script before the next job (see the header).
+# replaces itself with the new script before the next job (see the header). A job stopped by a Claude limit or login
+# error ends it with 1, with the jobs still queued.
 run_repo() {
   # A restarted runner still has the lock on fd 9. Opening the file again would let go of it, and a process that a
   # job left behind with fd 9 open would then keep this runner from getting it back.
   [ "$LOCK_PID" = "$$" ] || exec 9>"$RQ/run.lock"
   flock -n 9 || { echo "pr-queue: $REPO: a runner is already working on the queue"; return 0; }
-  local job name awake="${PR_QUEUE_AWAKE:-1}" tree commit now
+  local job name awake="${PR_QUEUE_AWAKE:-1}" tree commit now job_rc
+  rm -f "$RQ/stopped" 2>/dev/null   # a new runner: an earlier stop is over
   tree="$(queue_tree)"; commit="$(git -C "$HERE" rev-parse --short HEAD 2>/dev/null)"
   # Jobs left in running/ belong to a runner that died (we hold the lock).
   for job in "$RUNNING"/*.job; do
@@ -1052,8 +1144,9 @@ run_repo() {
     fi
     if [ "$awake" = 1 ]; then awake_start; fi
     # The job doesn't get the helper's pipe (fd 7): only this shell's end closes it.
-    ( process "$RUNNING/$name.job" ) 7>&- || true
+    ( process "$RUNNING/$name.job" ) 7>&-; job_rc=$?
     awake_stop
+    if [ "$job_rc" -eq "$STOPPED" ]; then exec 9>&-; return 1; fi
     # A job that left its file behind (a crash) must not loop forever.
     if [ -f "$RUNNING/$name.job" ]; then
       echo "pr-queue: $REPO: $name did not finish; moved to failed/"
@@ -1130,7 +1223,8 @@ wait_for() {
   if [ ! -d "$1" ] || ! repo_dir "$1"; then die "$1 is not a git checkout"; fi
   RQ="$REPO_DIR"; REPO="${RQ##*/}"
   # Times in microseconds. start: of this wait; seen: the last look that saw a runner, or start.
-  local again start seen now sure="" word
+  # halted: the last look saw a stopped queue.
+  local again start seen now sure="" word marker halted=""
   again="$(awk -v p="$poll" 'BEGIN { print (p < 1 ? p : 1) }')"
   start="${EPOCHREALTIME//[.,]/}"; seen="$start"
   while :; do
@@ -1138,19 +1232,30 @@ wait_for() {
     now="${EPOCHREALTIME//[.,]/}"
     case "$SEEN" in
       queued|running)
-        sure=""
+        sure=""; marker=""
         if [ "$SEEN" = running ] || runner_alive; then
           seen="$now"
+        else
+          marker="$(stop_marker)"
+        fi
+        if [ -n "$marker" ]; then
+          # Only at a second look in a row: a runner may just be starting.
+          if [ -n "$halted" ]; then
+            echo "pr-queue: $branch is queued, but the queue of $REPO is stopped: $marker; then run wait again"
+            return 3
+          fi
         elif [ $((now - seen)) -ge $((10#$idle * 1000000)) ]; then
           echo "pr-queue: $branch is queued, but no runner has worked on the queue of $REPO for $(((now - seen) / 1000000)) s; start pr-queue.sh run, then run wait again"
           return 3
         fi
+        halted="$marker"
         if [ $((now - start)) -ge $((10#$max * 1000000)) ]; then
           echo "pr-queue: $branch is still $SEEN after $(((now - start) / 1000000)) s; run wait again"
           return 3
         fi
         sleep "$poll" ;;
       *)
+        halted=""
         # An end only if a second look finds the same: add removes the old queued job before it writes the new
         # one, and a runner that finishes lets go of the lock.
         [ "$JOB_FILE $SEEN" != "$sure" ] || break
@@ -1170,13 +1275,14 @@ wait_for() {
 }
 
 status() {
-  local d job any=""
+  local d job any="" marker
   migrate
   for d in "$STATE"/repos/*/; do
     [ -d "$d" ] || continue
     set_repo "${d%/}"; any=1
     echo "$REPO ($(cat "$RQ/checkout" 2>/dev/null)):"
     runner_line
+    marker="$(stop_marker)"; if [ -n "$marker" ]; then echo "  Stopped: $marker"; fi
     echo "  Running:"; for job in "$RUNNING"/*.job; do [ -f "$job" ] && echo "    $(field branch "$job")"; done
     echo "  Queued:"; find "$QUEUE" -name '*.job' | sort | while read -r job; do echo "    $(field branch "$job")"; done
     echo "  Last results:"; tail -n "${1:-10}" "$RESULTS" 2>/dev/null | sed 's/^/    /'

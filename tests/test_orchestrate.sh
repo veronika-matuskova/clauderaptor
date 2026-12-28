@@ -183,7 +183,7 @@ has "A21" "$readme" '- Orchestrate: type `/orchestrate <task>`' 'It needs an app
 results="$(awk '/^## / { on = $0 == "## `results.log`"; next } on' "$ROOT/scripts/queue/stats-contract.md" | flat)"
 in_order "A8: a MERGED line's fields, not read yet" "$results" 'The app will also read, for the running `/orchestrate` runs it shows' \
   'from a MERGED line, `<time> MERGED <branch>: #<pr> as <sha>`: the time, the branch and the PR number'
-has "A8" "$results" 'Three readers; the last one is not built yet' '`<time> MERGED <branch>: #<pr> as <sha>`' 'the time, the branch and the PR number'
+has "A8" "$results" 'Three readers; the last one is not built yet'
 has "A9: the task id in a branch's name" "$results" "from a branch's name, \`<type>/<id>-<slug>\`: the task id"
 
 finish

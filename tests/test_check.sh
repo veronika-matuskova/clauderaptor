@@ -33,7 +33,7 @@ EOF
   python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$D/run/systemd/private"
   printf 'ID=ubuntu\nPRETTY_NAME="Ubuntu 24.04 LTS"\n' > "$D/os-release"
   echo "cpuset cpu io memory pids" > "$D/controllers"
-  printf 'MemTotal:       %s kB\nSwapTotal:       3145728 kB\n' $((12 * 1048576)) > "$D/meminfo"
+  printf 'MemTotal:       %s kB\nSwapTotal:       3145728 kB\n' $((24 * 1048576)) > "$D/meminfo"
   G="$D/gitconfig"
   git config --file "$G" user.name t; git config --file "$G" user.email t@t
   echo key > "$H/.ssh/k.pub"; git config --file "$G" user.signingkey "$H/.ssh/k.pub"; git config --file "$G" commit.gpgsign true; git config --file "$G" gpg.format ssh
@@ -54,8 +54,8 @@ assert_contains "good: summary" "$OUT" "== 0 failed, 0 warnings"
 for s in system git tools install resources; do assert_contains "good: section $s" "$OUT" "== $s"; done
 assert_not_contains "good: no FAIL" "$OUT" "FAIL"
 assert_not_contains "good: no warn" "$OUT" "warn "
-assert_contains "good: memory and swap" "$OUT" "ok    memory: 12.0 GiB, swap 3.0 GiB"
-assert_contains "good: room left by the cap" "$OUT" "overall cap (5G) leaves 7.0 GiB for everything else"
+assert_contains "good: memory and swap" "$OUT" "ok    memory: 24.0 GiB, swap 3.0 GiB"
+assert_contains "good: room left by the cap" "$OUT" "overall cap (12G) leaves 12.0 GiB for everything else"
 assert_contains "good: CPUs" "$OUT" "ok    CPUs: 8"
 assert_contains "good: cpu controller" "$OUT" "ok    cpu controller"
 assert_contains "good: Windows drive" "$OUT" "Windows drive $D/c"
@@ -151,11 +151,14 @@ setup lowmem; printf 'MemTotal: %s kB\n' $((7 * 1048576 - 1)) > "$D/meminfo"; ch
 assert "lowmem: exits 0" [ "$RC" -eq 0 ]
 assert_contains "lowmem: warns" "$OUT" "warn  memory: 7.0 GiB, swap 0.0 GiB: under 7 GiB"
 assert_contains "lowmem: .wslconfig hint" "$OUT" '%UserProfile%\.wslconfig'
-assert_contains "lowmem: the cap leaves too little" "$OUT" "warn  capped.sh's overall cap (5G) leaves 2.0 GiB"
+assert_contains "lowmem: the cap leaves too little" "$OUT" "warn  capped.sh's overall cap (12G) leaves 0.0 GiB"
 assert_contains "lowmem: 2 warnings" "$OUT" "0 failed, 2 warnings"
 setup at7; printf 'MemTotal: %s kB\n' $((7 * 1048576)) > "$D/meminfo"; check
 assert_contains "at7: exactly 7 GiB is ok" "$OUT" "ok    memory: 7.0 GiB"
-assert_contains "at7: the cap leaves exactly 2 GiB" "$OUT" "ok    capped.sh's overall cap (5G) leaves 2.0 GiB"
+setup at14; printf 'MemTotal: %s kB\n' $((14 * 1048576)) > "$D/meminfo"; check
+assert_contains "at14: the cap leaves exactly 2 GiB" "$OUT" "ok    capped.sh's overall cap (12G) leaves 2.0 GiB"
+setup under14; printf 'MemTotal: %s kB\n' $((14 * 1048576 - 1)) > "$D/meminfo"; check
+assert_contains "under14: the cap leaves too little" "$OUT" "warn  capped.sh's overall cap (12G) leaves 2.0 GiB for everything else: lower CAP_TOTAL_MEMORY"
 setup notwsl; printf 'MemTotal: %s kB\n' 1048576 > "$D/meminfo"; check WSL_DISTRO_NAME=
 assert_contains "notwsl: warns" "$OUT" "warn  not WSL"
 assert_not_contains "notwsl: no .wslconfig hint" "$OUT" ".wslconfig"
@@ -165,15 +168,15 @@ setup nomeminfo; rm "$D/meminfo"; check
 assert_contains "nomeminfo: warns" "$OUT" "warn  memory: can't read $D/meminfo"
 
 # CAP_TOTAL_MEMORY: read in systemd's units; other forms are shown as they are
-setup capm; check CAP_TOTAL_MEMORY=11264M
-assert_contains "capm: M units" "$OUT" "warn  capped.sh's overall cap (11264M) leaves 1.0 GiB"
+setup capm; check CAP_TOTAL_MEMORY=23552M
+assert_contains "capm: M units" "$OUT" "warn  capped.sh's overall cap (23552M) leaves 1.0 GiB"
 setup capt; check CAP_TOTAL_MEMORY=1T
 assert_contains "capt: T units" "$OUT" "leaves 0.0 GiB"
 setup capb; check CAP_TOTAL_MEMORY=$((4 * 1073741824))
-assert_contains "capb: bytes" "$OUT" "leaves 8.0 GiB"
+assert_contains "capb: bytes" "$OUT" "leaves 20.0 GiB"
 setup capk; check CAP_TOTAL_MEMORY=$((4 * 1048576))K
-assert_contains "capk: K units" "$OUT" "leaves 8.0 GiB"
-setup capg; check CAP_TOTAL_MEMORY=10.5G
+assert_contains "capk: K units" "$OUT" "leaves 20.0 GiB"
+setup capg; check CAP_TOTAL_MEMORY=22.5G
 assert_contains "capg: decimals" "$OUT" "leaves 1.5 GiB"
 setup cappct; check CAP_TOTAL_MEMORY=50%
 assert_contains "cappct: shown as it is" "$OUT" "ok    capped.sh's overall cap: 50%"

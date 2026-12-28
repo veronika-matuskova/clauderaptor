@@ -88,7 +88,7 @@ assert "the command's exit code"            test "$rc" = 3
 assert_contains "a scope of its own, in capped.slice" "$(cat "$LOG")" \
   "--scope --quiet --collect --slice=capped.slice --unit=capped-"
 assert_contains "the overall cap on capped.slice" "$(cat "$LOG")" \
-  "systemctl --user set-property --runtime capped.slice TasksMax=4000 MemoryMax=5G MemorySwapMax=0 CPUQuota=$(($(nproc --all) * 60))%"
+  "systemctl --user set-property --runtime capped.slice TasksMax=4000 MemoryMax=12G MemorySwapMax=0 CPUQuota=$(($(nproc --all) * 60))%"
 assert_contains "the default caps"          "$(cat "$LOG")" \
   "-p TasksMax=2000 -p MemoryMax=4G -p MemorySwapMax=0 -p TimeoutStopSec=10 -- bash -c"
 assert_contains "the check: the same caps, in capped.slice" "$(cat "$LOG")" \
@@ -236,7 +236,7 @@ if [ -z "$(env -u CAP_OFF bash "$ROOT/scripts/capped.sh" true 2>&1)" ]; then
     setsid sleep '"$m"' </dev/null >/dev/null 2>&1 & sleep 0.2
     [ "$(cut -d: -f3 /proc/$!/cgroup)" = "$cg" ] && echo "setsid child in the scope"' _ "$ROOT/scripts/capped.sh")"
   assert_contains "real: the caps apply"      "$out" "pids.max=30 memory.max=314572800 swap.max=0"
-  assert_contains "real: the overall cap applies" "$out" "slice=capped.slice pids.max=4000 memory.max=5368709120 swap.max=0"
+  assert_contains "real: the overall cap applies" "$out" "slice=capped.slice pids.max=4000 memory.max=12884901888 swap.max=0"
   # With the cpu controller delegated (setup.sh caps), the overall CPU cap applies: 60% of the CPUs per 100 ms
   if [[ "$out" != *"slice: no cpu controller"* ]]; then
     assert_contains "real: the overall CPU cap applies" "$out" "slice cpu.max=$(($(nproc --all) * 60000)) 100000"

@@ -790,6 +790,11 @@ queue running after -
 EOF
 # The job's files are apart: failjob moves the .job file first, stop_queue last.
 moving_job running; mv "$RQ/running/1-fix-kb.job" "$RQ/failed/"; move_add "done" none; both_kept "only the .job file is in failed/ yet"
+# The .job file is there already, and the brief and the body follow during the look.
+moving_job running; mv "$RQ/running/1-fix-kb.job" "$RQ/failed/"
+echo "echo moved >> '$TQ/moves'; mv '$RQ/running'/1-fix-kb.* '$RQ/failed/'" > "$TQ/on_move"; move_add before -
+assert "brief and body follow the .job file: setup: they moved, once" test "$(cat "$TQ/moves")" = moved
+both_kept "brief and body follow the .job file"
 moving_job queue; mv "$RQ/queue/1-fix-kb.job" "$RQ/running/"; move_add "done" none
 assert "only the .job file is still in running/: the brief" test "$(cat "$(find "$RQ/queue" -name '*-fix-kb.brief' ! -name '1-*')")" = "moved brief"
 assert "only the .job file is still in running/: the body" test "$(cat "$(find "$RQ/queue" -name '*-fix-kb.body' ! -name '1-*')")" = "$old_body"

@@ -37,6 +37,28 @@ A ref is `<epic>/<number>` or `@<id>`, as `tasks.py list` prints them. The epic 
   a new timer. A story that already exists gets the date with `tasks.py edit <ref> --due <YYYY-MM-DD>`. Name the task to
   the user: a date alone starts nothing. Agents in worktrees still never change the store: they put such a follow-up in
   their report, and the main session adds it.
+- **An audit of a whole repo has ended** (security, tests, repo health, UX or the whole app; also `review.sh --suite`),
+  its results are saved and its findings are stories: add one entry at the end of the array `audits` in
+  `~/code/clauderaptor/private/audits.json`, which raptornest's Home shows. Leave earlier entries as they are, also
+  those of the same repo and kind: Home shows only the latest. A review of one branch or PR isn't an audit. A made-up
+  entry to copy:
+  ```json
+  {"repo": "demo", "kind": "Security", "date": "2026-12-22", "results": {"kb": "demo-security-review"},
+   "serious": [{"task": 530, "what": "the demo door has no lock"}], "smaller": 6, "next": 540}
+  ```
+  - `repo`: the repo's name. `kind`: the word an earlier audit of that kind has in the list (Security, Tests, Repo
+    health, UX, Whole app), so that the new one replaces it on Home. `date`: the day of the audit, `YYYY-MM-DD`.
+  - `results`: exactly one of `{"kb": "<article's file name without .md>"}`,
+    `{"file": "<path from the tasks folder, starting with the epic's folder>"}` or
+    `{"artifact": "https://claude.ai/..."}`. A `file` result must be in the tasks folder and attached to a story, or Home
+    can't open it: a `--suite` report is saved elsewhere, so copy it into the epic's folder and attach it first.
+  - `serious`: the findings the audit rated high; in an audit without ratings, those that can lose or leak data or cost
+    money. Each has its `task`'s id (a number, without `@`) and a few words in `what`. With none it is `[]`: never leave
+    it out, or Home says "Unknown".
+  - `smaller`: how many other findings there are. `next`: the id of the next audit's task, a story with `--due`;
+    `null` when no next audit is planned.
+  - Then check the file, `python3 -m json.tool ~/code/clauderaptor/private/audits.json >/dev/null`, and name the serious
+    findings to the user, so they can correct them.
 - **You drop the request:** `tasks.py status <ref> dropped`. If the last queue result of the request's branch is
   FAILED, also run `~/code/clauderaptor/scripts/queue/pr-queue.sh drop <checkout> <branch> "<reason>"`.
 - **"add an idea to <project>: <text>":** the epic is the one epic whose name contains the project's name; with no

@@ -494,7 +494,7 @@ assert_contains "A15 last daemon-reload fails: message" "$ERR" "tasks-sync: syst
 assert "A15 last daemon-reload fails: files were removed" test ! -e "$UD/clauderaptor-tasks-sync.timer"
 
 # --- secret scan (46d). Its A-numbers are 46d's: named "scan A<n>"
-LEAK="secret scan: pre-commit: leaks found in the staged changes (redacted); remove them, or allow a false alarm in .gitleaks.toml at the top of this repo; commit aborted"
+LEAK="secret scan: pre-commit: leaks found in the staged changes (redacted); remove them, or allow a false alarm in .gitleaks.toml at the top of this repo (it must start with [extend] and useDefault = true, or every rule is off); commit aborted"
 NOTFOUND="secret scan: pre-commit: gitleaks not found: run clauderaptor's scripts/setup/install.sh (it installs the pinned version); commit aborted"
 rhead() { git -C "$TMP/rem/$1.git" rev-parse main; }
 

@@ -363,7 +363,7 @@ The queue's stats viewer lives in a separate private repo. What it reads from th
 ## Tests
     tests/run.sh
 
-Runs before every commit via the pre-commit hook, which also scans the staged changes with gitleaks, and CI scans the PR's commits, merge commits included. Both use `scripts/secret-scan.sh`, which names the file, line and rule of each leak (at most 20), never the secret, and also fails when the scan didn't run. The scan also reads files that git wouldn't show as text: those with `-diff`, `binary` or a textconv in `.gitattributes`, or with a NUL byte. Not scanned are:
+Runs before every commit via the pre-commit hook, which also scans the staged changes with gitleaks, and CI scans the PR's commits, merge commits included. Both use `scripts/secret-scan.sh`, which names the file, line and rule of each leak (at most 20), never the secret, and also fails when the scan didn't run. Allow a false alarm in `.gitleaks.toml` at the top of the repo (there is none until one is needed). It must start with `[extend]` and `useDefault = true`: without them every rule is off, and the scan passes every secret without a message. The scan also reads files that git wouldn't show as text: those with `-diff`, `binary` or a textconv in `.gitattributes`, or with a NUL byte. Not scanned are:
 
 - file types gitleaks skips by name (images, `.bin` and others)
 - UTF-16 and compressed content

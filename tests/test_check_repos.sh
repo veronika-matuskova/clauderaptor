@@ -170,7 +170,7 @@ git -C "$R/b-equaldirty" fetch -q && git -C "$R/b-equaldirty" merge -q --ff-only
 echo x > "$R/b-equaldirty/file.txt"
 
 # Pushed under its own name without -u, as the PR queue pushes: the upstream stays the base
-for r in b-pushed b-part b-fork b-localpushed b-localfork; do bclone "$R/$r"; done
+for r in b-pushed b-part b-fork b-localpushed b-localfork b-forksame; do bclone "$R/$r"; done
 git -C "$R/b-pushed" checkout -q -b feat/5-own --track origin/main
 commit "$R/b-pushed"
 git -C "$R/b-pushed" push -q origin HEAD:refs/heads/feat/5-own
@@ -180,7 +180,7 @@ git -C "$R/b-part" checkout -q -b feat/6 --track origin/main
 commit "$R/b-part"
 git -C "$R/b-part" push -q origin HEAD:refs/heads/feat/6-x HEAD:refs/heads/old/feat/6
 # A second remote: it counts only when the upstream is a local branch. Its name sorts after origin.
-for r in b-fork b-localfork b-localpushed; do
+for r in b-fork b-localfork b-localpushed b-forksame; do
   git init -q --bare -b main "$B/$r.git"
   git -C "$R/$r" remote add zfork "$B/$r.git"
 done
@@ -191,6 +191,10 @@ for r in b-fork b-localfork b-localpushed; do commit "$R/$r"; done
 git -C "$R/b-fork" push -q zfork HEAD:refs/heads/feat/7-fork
 git -C "$R/b-localfork" push -q zfork HEAD:refs/heads/feat/8-fork
 git -C "$R/b-localpushed" push -q origin HEAD:refs/heads/feat/9-own
+# The same name on the second remote: not a base, so it keeps its advice
+git -C "$R/b-forksame" checkout -q -b feat/10-same
+git -C "$R/b-forksame" push -q -u zfork feat/10-same
+commit "$R/b-forksame"
 
 # A git that records each fetch
 cat > "$B/bin/git" <<EOF
@@ -224,6 +228,10 @@ base_block "base: a local branch, pushed to origin" b-localpushed \
   "   branch feat/9-own: 1 commit(s) ahead of main (its base)"
 base_block "base: a local branch, pushed to any remote" b-localfork \
   "   branch feat/8-fork: 1 commit(s) ahead of main (its base)"
+forksame="$(block b-forksame)"
+assert_contains "same name on another remote: ahead" "$forksame" "branch feat/10-same: 1 commit(s) ahead of zfork/feat/10-same"
+assert_contains "same name on another remote: push advice" "$forksame" "-> push: cd repos/b-forksame && git push"
+assert_not_contains "same name on another remote: no base note" "$forksame" "its base"
 assert_contains "base: equal" "$(block b-equal)" "branch feat/1-x: clean, up to date with origin/main"
 assert_not_contains "base: equal has no base note" "$(block b-equal)" "its base"
 assert_contains "base: equal, dirty" "$(block b-equaldirty)" "branch feat/1-x: in sync with origin/main (apart from local changes)"
@@ -257,8 +265,8 @@ assert_not_contains "no main clone: not its own branch"              "$liba" "ot
 toola="$(block tool-a)"
 assert_contains "detached first worktree lists" "$toola" "other branch tool-wip: not pushed (no upstream)"
 assert_not_contains "detached first worktree: not the second's branch" "$toola" "other branch tool-two"
-# 13 normal clones, and app, lib, tool, dead
-assert "one fetch per repo" test "$(wc -l < "$B/fetch.log")" = 17
+# 14 normal clones, and app, lib, tool, dead
+assert "one fetch per repo" test "$(wc -l < "$B/fetch.log")" = 18
 for w in dead dead-wt; do
   assert_contains "$w: fetch failure noted" "$(block "$w")" "(fetch failed; remote info may be stale)"
 done

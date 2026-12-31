@@ -402,7 +402,7 @@ for path in sys.argv[1:]:
     for raw in text.split("\n"):
         m = line.match(clean(raw, float("inf"), ("Cc", "Cs", "Cf")))
         if not m or "<file:line>" in m[3].lower(): continue
-        rest, before = m[3].strip(), re.sub(r"^[\s>]*[*+•-] ", "", m[1])   # without its list mark
+        rest, before = m[3].strip(), re.sub(r"^[\s>]*\* ", "", m[1])   # without a "*" list mark
         for mark in ("**", "__", "\x60", "*", "_"):   # markdown opened before the text and closed after it
             if before.count(mark) % 2 and rest.endswith(mark): rest = rest[:-len(mark)].rstrip()
         if not re.search(r"\w", rest): continue

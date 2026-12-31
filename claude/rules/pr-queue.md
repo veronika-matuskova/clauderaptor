@@ -77,9 +77,11 @@
 - To the main session: after a branch is queued, whoever queued it, run `cd <main checkout> &&
   ~/code/clauderaptor/scripts/queue/pr-queue.sh wait <checkout> <branch>`, once per queued branch, with the Bash tool's
   `run_in_background: true` and `timeout: 7200000` (2 hours). Run it also when another
-  session's runner is working on the queue. It is the only watcher: write no loops of your own. Agents still
-  never wait for the queue. Start `pr-queue.sh run` with the same `cd <main checkout> &&`: the merge removes the
+  session's runner is working on the queue. After `add`, `wait` alone is enough: when nobody runs the repo's queue, it
+  starts a runner itself. Start `pr-queue.sh run` yourself only after a stop on a Claude limit or login error, or when
+  `wait` says so, with the same `cd <main checkout> &&`: the merge removes the
   branch's worktree, and the Bash tool reports exit 1 for any command whose folder is gone when it ends.
+  `wait` is the only watcher: write no loops of your own. Agents still never wait for the queue.
   When `wait` ends with exit 0, the branch is merged. With 2 it failed: handle the line it printed as above. With
   any other code, do what it printed; a READY or DROPPED line is the result.
 - When you start a developing or fixing agent, set the Agent tool's `model`. If the brief's `Queue:` line includes

@@ -56,16 +56,29 @@
 # with no queue, an empty reason, a branch with a queued or running job, and a branch whose last result isn't FAILED.
 #
 # `wait` follows the latest job of the branch in the checkout's repo until it has a result, and prints that line of
-# results.log. It only reads, and starts no runner. It exits 0 for MERGED only, 2 for FAILED, 1 for wrong arguments
-# or settings, and 3 for anything else: a READY or DROPPED line, or one of these lines, when no result will come:
+# results.log. It exits 0 for MERGED only, 2 for FAILED, 1 for wrong arguments or settings, and 3 for anything else: a
+# READY or DROPPED line, or one of these lines, when no result will come:
 #   - "<branch> has no job in the queue of <repo>";
-#   - "<branch> is queued, but no runner has worked on the queue of <repo> for <n> s", after
-#     $PR_QUEUE_WAIT_NO_RUNNER seconds (default 120) without a runner;
+#   - "<branch> is queued and nobody runs the queue of <repo>, but wait couldn't start a runner: <reason>";
+#   - "<branch> is queued, but no runner has worked on the queue of <repo> for <n> s, though wait started one", after
+#     $PR_QUEUE_WAIT_NO_RUNNER seconds (default 120) without a runner since the start;
 #   - "<branch> is queued, but the queue of <repo> is stopped: <time> <why it stopped and what to do>; then run wait
 #     again", when no runner works on it after a stop on a Claude limit or login error (seen in two looks in a row);
 #   - "the job of <branch> died without a result";
 #   - "<branch> is still <queued|running> after <n> s", after $PR_QUEUE_WAIT_MAX seconds (default 6600).
 # Each says what to do. It looks every PR_QUEUE_POLL seconds (default 5). Both limits are whole seconds.
+# When two looks in a row find the branch's job queued, nobody running the repo's queue and no stop, `wait` starts a
+# runner for the repo, once per `wait`, and prints
+#   pr-queue: nobody runs the queue of <repo>, so wait started a runner; its output: <repos/<repo>/runner.log>
+# So after `add`, `wait` alone is enough. After a stop on a Claude limit or login error it starts nothing: start `run`
+# by hand then. `wait` itself only reads the queue's state and never takes the runner's lock; when two waits start a
+# runner at the same time, the lock lets one of them work and the other one ends.
+# The runner is `run <main checkout>` in a transient systemd user service, pr-queue-<pid of wait>-<random number>, so it
+# outlives `wait` and its session. `systemctl --user list-units 'pr-queue-*'` lists it, and `systemctl --user stop
+# <unit>` sends TERM to the runner, its job and the job's reviews at once, and KILL to what is left after 90 s. It gets
+# these variables of `wait`'s, the ones that are set and not empty: PATH, CLAUDE_CONFIG_DIR, CLAUDE_CODE_SESSION_ID,
+# XDG_STATE_HOME and the settings of the queue, its reviews, its events and capped.sh (the list is in launch_runner).
+# No others, and no tokens (e.g. GH_TOKEN): `systemctl --user show` prints the values.
 #
 # For each job, `run` does, in order:
 #   1. merge origin/main into the branch (a conflict fails the job and is aborted);
@@ -161,8 +174,8 @@
 # now (the script isn't in a git repo, or the folder isn't in the commit). The top-level `run` (without a checkout)
 # never restarts: it keeps its old code, and the runners it starts later run the new script.
 # State lives in $PR_QUEUE_DIR (default ${XDG_STATE_HOME:-~/.local/state}/pr-queue): repos/<repo>/ holds a
-# repo's jobs (queue, running, done, failed), logs, results.log, run.lock and stopped (above); e2e.lock and reviews/ are
-# shared.
+# repo's jobs (queue, running, done, failed), logs, results.log, run.lock, stopped (above) and runner.log (the output of
+# the runners that `wait` started); e2e.lock and reviews/ are shared.
 # Jobs of the old single queue ($PR_QUEUE_DIR/queue, ...) move to their repo's queue once no runner of the
 # old version holds $PR_QUEUE_DIR/run.lock.
 # Each step also appends a stats event (scripts/queue/events.sh: one JSON line, ids and numbers only) to
@@ -1211,6 +1224,36 @@ look() {
   esac
 }
 
+# launch_runner: starts a runner for the current repo as a transient systemd user service (see the header), with its
+# output in $RQ/runner.log. Returns 1 when that failed, with the reason in LAUNCH_ERROR.
+LAUNCH_ERROR=""
+launch_runner() {
+  local name err rc opts=()
+  # Run by bash, by name: runner_line counts only a process named bash.
+  local cmd=(bash "$HERE/pr-queue.sh" run "$MAIN_CHECKOUT")
+  LAUNCH_ERROR=""
+  if ! command -v systemd-run >/dev/null; then LAUNCH_ERROR="systemd-run not found"; return 1; fi
+  # As in capped.sh: newer versions expand ${...} and $$ in the command.
+  [[ "$(systemd-run --help 2>/dev/null)" != *--expand-environment* ]] || opts+=(--expand-environment=no)
+  for name in PATH CLAUDE_CONFIG_DIR CLAUDE_CODE_SESSION_ID XDG_STATE_HOME STATS_EVENTS STATS_EVENTS_FILE SNIFF_CONFIG \
+    PR_QUEUE_DIR PR_QUEUE_REVIEW PR_QUEUE_TEST_REVIEW PR_QUEUE_JUDGE PR_QUEUE_AWAKE PR_QUEUE_SPEED_MAX \
+    PR_QUEUE_SPEED_WAIT PR_QUEUE_BENCH PR_QUEUE_POLL PR_QUEUE_MERGE PR_QUEUE_CHECKS_WAIT PR_QUEUE_CHECKS_TIMEOUT \
+    REVIEW_DIR REVIEW_TIMEOUT REVIEW_MODEL REVIEW_EFFORT REVIEW_CONFIG \
+    CAP_TASKS CAP_MEMORY CAP_TOTAL_TASKS CAP_TOTAL_MEMORY CAP_TOTAL_CPU CAP_OFF; do
+    if [ -n "${!name:-}" ]; then opts+=("--setenv=$name=${!name}"); fi
+  done
+  # OOMPolicy: one process killed for lack of memory doesn't end the runner. KillMode: a stop sends TERM to every process
+  # of the service, so the job's own trap stops its reviews; "mixed" would kill them once the main process has ended.
+  err="$(systemd-run --user --quiet --collect --unit="pr-queue-$$-$RANDOM" --working-directory="$MAIN_CHECKOUT" \
+    -p OOMPolicy=continue -p KillMode=control-group -p TimeoutStopSec=90 \
+    -p StandardOutput=append:"$RQ/runner.log" -p StandardError=append:"$RQ/runner.log" \
+    "${opts[@]}" -- "${cmd[@]}" 2>&1 >/dev/null)"; rc=$?
+  [ "$rc" -ne 0 ] || return 0
+  LAUNCH_ERROR="$(printable "${err##*$'\n'}")"
+  [ -n "$LAUNCH_ERROR" ] || LAUNCH_ERROR="systemd-run exited $rc"
+  return 1
+}
+
 # wait_for <checkout> <branch>: `wait`, see the header. (Not named wait: that is bash's own.)
 wait_for() {
   [ $# -eq 2 ] || usage
@@ -1221,9 +1264,10 @@ wait_for() {
   # Once, at the start: the merge removes the worktree. Nothing is created (no use_repo).
   if [ ! -d "$1" ] || ! repo_dir "$1"; then die "$1 is not a git checkout"; fi
   RQ="$REPO_DIR"; REPO="${RQ##*/}"
-  # Times in microseconds. start: of this wait; seen: the last look that saw a runner, or start.
-  # halted: the last look saw a stopped queue.
-  local again start seen now sure="" word marker halted=""
+  # Times in microseconds. start: of this wait; seen: the last look that saw a runner, or the attempt to start one.
+  # halted: the last look saw a stopped queue. alone: the last look saw the job queued, no runner and no stop.
+  # tried: this wait has tried to start a runner. failed: why that failed, until a look sees a runner or a stop.
+  local again start seen now sure="" word marker halted="" alone="" was_alone tried="" failed=""
   again="$(awk -v p="$poll" 'BEGIN { print (p < 1 ? p : 1) }')"
   start="${EPOCHREALTIME//[.,]/}"; seen="$start"
   while :; do
@@ -1231,20 +1275,38 @@ wait_for() {
     now="${EPOCHREALTIME//[.,]/}"
     case "$SEEN" in
       queued|running)
-        sure=""; marker=""
+        sure=""; marker=""; was_alone="$alone"; alone=""
+        # The marker after the runner: a runner that stops writes it before it lets go of the lock.
         if [ "$SEEN" = running ] || runner_alive; then
           seen="$now"
         else
           marker="$(stop_marker)"
+          [ -n "$marker" ] || alone=1
         fi
+        # systemd-run can fail (e.g. time out) although the service started, or another runner may have come.
+        [ -n "$alone" ] || failed=""
         if [ -n "$marker" ]; then
           # Only at a second look in a row: a runner may just be starting.
           if [ -n "$halted" ]; then
             echo "pr-queue: $branch is queued, but the queue of $REPO is stopped: $marker; then run wait again"
             return 3
           fi
+        elif [ -n "$failed" ]; then
+          echo "pr-queue: $branch is queued and nobody runs the queue of $REPO, but wait couldn't start a runner: $failed; start pr-queue.sh run, then run wait again"
+          return 3
+        elif [ -z "$tried" ]; then
+          # Only at a second look in a row, here too.
+          if [ -n "$alone" ] && [ -n "$was_alone" ]; then
+            tried=1
+            if launch_runner; then
+              echo "pr-queue: nobody runs the queue of $REPO, so wait started a runner; its output: $RQ/runner.log"
+            else
+              failed="$LAUNCH_ERROR"
+            fi
+            seen="${EPOCHREALTIME//[.,]/}"
+          fi
         elif [ $((now - seen)) -ge $((10#$idle * 1000000)) ]; then
-          echo "pr-queue: $branch is queued, but no runner has worked on the queue of $REPO for $(((now - seen) / 1000000)) s; start pr-queue.sh run, then run wait again"
+          echo "pr-queue: $branch is queued, but no runner has worked on the queue of $REPO for $(((now - seen) / 1000000)) s, though wait started one; read $RQ/runner.log, start pr-queue.sh run, then run wait again"
           return 3
         fi
         halted="$marker"
@@ -1254,7 +1316,7 @@ wait_for() {
         fi
         sleep "$poll" ;;
       *)
-        halted=""
+        halted=""; alone=""
         # An end only if a second look finds the same: add removes the old queued job before it writes the new
         # one, and a runner that finishes lets go of the lock.
         [ "$JOB_FILE $SEEN" != "$sure" ] || break
@@ -1264,7 +1326,7 @@ wait_for() {
   done
   case "$SEEN" in
     none) echo "pr-queue: $branch has no job in the queue of $REPO; check the name, or queue it with pr-queue.sh add" ;;
-    died) echo "pr-queue: the job of $branch died without a result; check $RQ/logs/$branch.log, queue the branch again with pr-queue.sh add, start pr-queue.sh run, then run wait again" ;;
+    died) echo "pr-queue: the job of $branch died without a result; check $RQ/logs/$branch.log, queue the branch again with pr-queue.sh add, then run wait again" ;;
     *)
       printf '%s\n' "${SEEN#result }"
       read -r _ _ _ word _ <<<"$SEEN"

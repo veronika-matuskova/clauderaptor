@@ -131,6 +131,10 @@ is "A3: the command, with the main checkout" "$(sed '1,/^--$/d' "$TQ/sdrun_args"
 $QS
 run
 $R"
+# Called by a relative path: the service runs in another folder.
+queued; out="$(cd "$ROOT" && PATH="$TQ/bin:$PATH" BASH_ENV="$TQ/clock" PR_QUEUE_POLL=1 PR_QUEUE_WAIT_NO_RUNNER=0 \
+  bash scripts/queue/pr-queue.sh wait "$R" fix/x </dev/null 2>&1)"
+is "A3: the script's absolute path, also when wait is called by a relative one" "$(sed '1,/^--$/d' "$TQ/sdrun_args" | sed -n 2p)" "$QS"
 for option in --scope --wait --pipe; do assert "A3: no $option" test "$(grep -c -e "^$option" "$TQ/sdrun_args")" = 0; done
 queued; touch "$TQ/sdrun_old"; PR_QUEUE_WAIT_NO_RUNNER=0 clocked "$R" fix/x
 is "A4: setup: a call" "$(sd_calls)" 1

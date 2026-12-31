@@ -1686,6 +1686,7 @@ long="Left open: bug | a.js:1 | $(printf 'é%.0s' {1..274})"   # 300 characters,
 assert "A8 (83): the long line has 300 characters" test "$(python3 -I -c 'import sys; print(len(sys.argv[1]))' "$long")" = 300
 assert "A8 (83): 300 characters stay whole" test "$(given "$long")" = "$long"
 assert "A8 (83): 301 characters are cut to 300, with a mark" test "$(given "${long}x")" = "${long%é}…"
+assert "A8 (83): the list mark and markdown before the line don't count" test "$(given "- **$long**")" = "$long"
 # A9: at most 30 lines, bugs first
 asks=(); for i in {1..30}; do asks+=("Left open: ask | a.js:$i | idea $i"); done
 assert "A9 (83): 30 lines are all given" test "$(given "${asks[@]}")" = "$(printf '%s\n' "${asks[@]}")"
@@ -1696,7 +1697,9 @@ assert "A10 (83): case, list marks and markdown, a missing third part" test "$(g
   '- **Left open: Bug | a.js:3 | x**' '2. LEFT OPEN: ask | a.js:4' '> `Left open: bug | a.js:5 | runs f()`' \
   '* **Left open:** bug | a.js:6 | calls **g**' '__Left open: bug__ | a.js:7 | `h()`' '_Left open: bug|a.js:8|y_' \
   '+ Left open: bug | a.js:9 | plus' '• **Left open: bug | a.js:10 | dot**' \
-  '**Left open**: bug | a.js:11 | colon' '*Left open: bug | a.js:12 | italic*' 'Left open: **bug** | a.js:13 | kind' '__Left open: bug | a.js:14 | line__')" = \
+  '**Left open**: bug | a.js:11 | colon' '*Left open: bug | a.js:12 | italic*' 'Left open: **bug** | a.js:13 | kind' '__Left open: bug | a.js:14 | line__' \
+  '1) Left open: bug | a.js:15 | numbered' '__Left open__: bug | a.js:16 | under' '`Left open`: `bug` | a.js:17 | code' \
+  '`Left open:` bug | a.js:18 | code colon' '__Left open:__ bug | a.js:19 | under colon' 'Left open : bug | a.js:20 | space')" = \
   "Left open: bug | a.js:3 | x
 Left open: bug | a.js:5 | runs f()
 Left open: bug | a.js:6 | calls **g**
@@ -1708,6 +1711,12 @@ Left open: bug | a.js:11 | colon
 Left open: bug | a.js:12 | italic
 Left open: bug | a.js:13 | kind
 Left open: bug | a.js:14 | line
+Left open: bug | a.js:15 | numbered
+Left open: bug | a.js:16 | under
+Left open: bug | a.js:17 | code
+Left open: bug | a.js:18 | code colon
+Left open: bug | a.js:19 | under colon
+Left open: bug | a.js:20 | space
 Left open: ask | a.js:4"
 assert "A10 (83): none, other kinds, no text and the template are no findings" test "$(given \
   'Left open: none' 'Left open: nit | a.js:1 | x' 'Left open: bug |' 'Left open: ask | | **' 'Left open: bug a.js:1' \

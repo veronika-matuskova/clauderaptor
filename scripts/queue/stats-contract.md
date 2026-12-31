@@ -151,6 +151,8 @@ glob picks them up too (a row without a kind).
   judge's `[CONFIRMED]`, `[DOWNGRADED]` and `[REJECTED]` rulings with the review each rules on.
 - The mutations line: `Mutations: <n> tried, <n> caught, <n> survived`.
 - The verdict: the last line `Verdict: ready|needs changes|escalate`.
+- The lines before it, `Left open: <bug|ask> | <file:line> | <what happens>`, the real findings that don't block.
+  Not read, and no finding of their own.
 
 ## `results.log`
 

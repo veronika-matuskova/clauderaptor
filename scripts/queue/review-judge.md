@@ -62,10 +62,18 @@ The report goes back to the queue. Keep it short, and make the verdict the last 
     To fix: <the numbers of the CONFIRMED verdicts, Critical first | none>
     Escalate: <the numbers of the REJECTED or DOWNGRADED findings that would be Critical if real, and that you
       couldn't settle by a run | none>
+    Left open: <bug | ask> | <file:line> | <what happens>
     Verdict: needs changes | ready | escalate
 
 - Every blocking finding of every review gets exactly one verdict, numbered in one list.
 - Each REJECTED or DOWNGRADED finding says "Critical if real: yes" or "no".
+- `Left open:` keeps a real finding that doesn't block from getting lost. Write one line for each DOWNGRADED
+  finding of a code review that is one of these two, and leave the line out when there is none:
+  - `Left open: bug | <file:line> | <what happens>`: wrong behaviour that is real, also when it was there before
+    the change.
+  - `Left open: ask | <file:line> | <what happens>`: anything else worth a decision of the user, such as an
+    improvement, an idea, or behaviour that the brief prescribes but that looks wrong.
+  Wording nits, trivia and findings of a test review get no line.
 - The verdict:
   - `escalate` when the Escalate line isn't `none`. The user decides those: the agent isn't asked to fix them,
     and the branch doesn't merge until the user has.

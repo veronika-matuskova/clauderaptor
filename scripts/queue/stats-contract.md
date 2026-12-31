@@ -187,6 +187,7 @@ was dropped, to a repo's log only, with no event. Three readers; the last one is
   without a result gets the line `abandoned=1`, for `pr-queue.sh wait`; the stats app doesn't read it.
 - `repos/<repo>/checkout`, the file `checkout`: it holds the path of the repo's main checkout, whose git history is read.
 - `repos/<repo>/stopped`: why a repo's queue is stopped, one line, for `pr-queue.sh status` and `wait`. Not read.
+- `repos/<repo>/runner.log`: the output of the runners that `pr-queue.sh wait` started. Not read.
 - Job logs: `repos/<repo>/logs/**/*.log` and the old queue's `logs/`. Read: the `== <time> <branch>` line that
   starts each round, and the `(saved to <file>)` line of a review, for the time of a review without a sidecar.
 

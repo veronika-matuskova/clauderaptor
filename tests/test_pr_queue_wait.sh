@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
+# shellcheck disable=SC2016  # the backticks in the docs' texts are meant literally
 # Tests for pr-queue.sh wait: the result line and exit code it ends with (real queue runs), following a branch's
 # latest job, the branch name as a whole, the four ends without a result and their time limits and default
 # settings, the abandoned=1 mark run_repo writes, the second look before an end, that it only reads and never
-# takes the runner's lock, wrong input, and the rule and docs that name it. The shared setup is in
-# tests/pr_queue_lib.sh.
+# takes the runner's lock, wrong input, and the rule and docs that name it. The runner that wait starts is in
+# tests/test_pr_queue_wait_start.sh; here the systemd-run stub only logs. The shared setup is in tests/pr_queue_lib.sh.
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/lib.sh"
 # shellcheck source=tests/pr_queue_lib.sh
@@ -53,8 +54,12 @@ job() {
 # line <word> <branch>: a result line, added to the log and printed.
 line() { echo "2026-01-01 00:00:00 $1 $2: made up" | tee -a "$LOG"; }
 m_nojob() { echo "pr-queue: $1 has no job in the queue of ${2:-repo}; check the name, or queue it with pr-queue.sh add"; }
-m_norunner() { echo "pr-queue: $1 is queued, but no runner has worked on the queue of repo for $2 s; start pr-queue.sh run, then run wait again"; }
-m_died() { echo "pr-queue: the job of $1 died without a result; check $RQ/logs/$1.log, queue the branch again with pr-queue.sh add, start pr-queue.sh run, then run wait again"; }
+# m_norunner: all that a wait prints that started a runner (the stub: nothing runs) and then saw none.
+m_norunner() {
+  m_started repo
+  echo "pr-queue: $1 is queued, but no runner has worked on the queue of repo for $2 s, though wait started one; read $RQ/runner.log, start pr-queue.sh run, then run wait again"
+}
+m_died() { echo "pr-queue: the job of $1 died without a result; check $RQ/logs/$1.log, queue the branch again with pr-queue.sh add, then run wait again"; }
 m_still() { echo "pr-queue: $1 is still $2 after $3 s; run wait again"; }
 result_of() { grep " $1 $2: " "$LOG" | tail -1; }
 
@@ -97,7 +102,8 @@ for _ in $(seq 600); do [ -e "$TQ/in_e2e" ] && break; "$REAL_SLEEP" 0.05; done
 assert "A3: waits while running" alive
 touch "$TQ/go"; wait "$RPID"; waited
 assert "A14: the merge removed the worktree" test ! -e "$TMP/wt-d"
-ends "A3, A4, A14: only the new job's line" 0 "$(result_of MERGED fix/d)"
+ends "A3, A4, A14: only the new job's line" 0 "$(m_started repo)
+$(result_of MERGED fix/d)"
 assert_contains "A4: merged" "$out" " MERGED fix/d: "
 
 # --- the latest job is the one with the highest name, in whichever folder ---
@@ -146,7 +152,7 @@ PR_QUEUE_WAIT_NO_RUNNER=2 waitbg "$R" fix/x
 assert "A7: waits while a runner works" alive
 t0="$(ms)"; release; waited; took=$(($(ms) - t0))
 ends "A7: after the runner ended" 3 "$(m_norunner fix/x 2)"
-assert "A7: counted from the last look with a runner" test "$took" -ge 1600
+assert "A7: not before 2 s after the runner ended" test "$took" -ge 2000
 # The limits are decimal, also with a leading 0.
 hold "$RQ/run.lock"
 PR_QUEUE_WAIT_MAX=00 PR_QUEUE_WAIT_NO_RUNNER=08 waitq "$R" fix/x
@@ -224,7 +230,8 @@ slept() { sort "$TQ/slept" | uniq -c | awk '{ printf "%sx%s ", $1, $2 }'; }
 clear_q; job queue 1-fix-x fix/x
 PR_QUEUE_WAIT_MAX=600 PR_QUEUE_POLL='' clocked
 ends "default PR_QUEUE_WAIT_NO_RUNNER" 3 "$(m_norunner fix/x 120)"
-assert "default PR_QUEUE_POLL is 5" test "$(slept)" = "24x5 "
+# 5 s until the second look starts a runner, then 120 s.
+assert "default PR_QUEUE_POLL is 5" test "$(slept)" = "25x5 "
 # 08 is no octal number: PR_QUEUE_WAIT_MAX is read as decimal.
 hold "$RQ/run.lock"
 PR_QUEUE_WAIT_MAX=08 PR_QUEUE_POLL=8 clocked
@@ -354,7 +361,9 @@ for text in 'once per queued branch' 'run_in_background: true' 'timeout: 7200000
   "another session's runner" 'exit 0, the branch is merged' 'With 2 it failed: handle the line it printed as above' \
   'With any other code, do what it printed; a READY or DROPPED line is the result' 'write no loops of your own' 'never wait for the queue' \
   'run `cd <main checkout> && ~/code/clauderaptor/scripts/queue/pr-queue.sh wait' \
-  'Start `pr-queue.sh run` with the same `cd <main checkout> &&`' 'reports exit 1 for any command whose folder is gone'; do
+  'After `add`, `wait` alone is enough: when nobody runs the repo'"'"'s queue, it starts a runner itself' \
+  'Start `pr-queue.sh run` yourself only after a stop on a Claude limit or login error, or when `wait` says so, with the same `cd <main checkout> &&`' \
+  'reports exit 1 for any command whose folder is gone'; do
   assert_contains "A19: $text" "$(tr '\n' ' ' <<<"$rule" | tr -s ' ')" "$text"
 done
 
@@ -363,8 +372,23 @@ header="$(sed -n '/^set -uo pipefail/q; p' "$ROOT/scripts/queue/pr-queue.sh")"
 for text in 'exits 0 for MERGED only, 2 for FAILED, 1 for wrong arguments' 'and 3 for anything else' '(default 120)' '(default 6600)'; do
   assert_contains "A20: header: $text" "$header" "$text"
 done
-assert_contains "A20: README" "$(grep '^- Parallel agents:' "$ROOT/README.md")" 'wait <checkout> <branch>'
+flat="$(printf '%s\n' "$header" | sed 's/^# *//' | tr '\n' ' ' | tr -s ' ')"
+for text in '`wait` starts a runner for the repo, once per `wait`' 'after `add`, `wait` alone is enough' \
+  'After a stop on a Claude limit or login error it starts nothing: start `run` by hand then' \
+  'pr-queue: nobody runs the queue of <repo>, so wait started a runner; its output: <repos/<repo>/runner.log>' \
+  "but wait couldn't start a runner: <reason>" 'for <n> s, though wait started one' \
+  'no tokens (e.g. GH_TOKEN): `systemctl --user show` prints the values' 'runner.log (the output of the runners that `wait` started)'; do
+  assert_contains "A20: header: $text" "$flat" "$text"
+done
+assert_not_contains "A20: header: the old behaviour is gone" "$flat" "starts no runner"
+readme="$(grep '^- Parallel agents:' "$ROOT/README.md")"
+for text in 'wait <checkout> <branch>' "When nobody runs the repo's queue, \`wait\` starts a runner for it, once" 'its output in `runner.log`' \
+  '`run` is needed only after a stop on a Claude limit or login error, or when `wait` says so'; do
+  assert_contains "A20: README: $text" "$readme" "$text"
+done
 jobfiles="$(awk '/^- / { on = /^- Job files:/ } /^$/ { on = 0 } on' "$ROOT/scripts/queue/stats-contract.md")"
 assert_contains "A20: stats contract" "$jobfiles" 'abandoned=1'
+assert_contains "A20: stats contract: runner.log" "$(cat "$ROOT/scripts/queue/stats-contract.md")" \
+  '`repos/<repo>/runner.log`: the output of the runners that `pr-queue.sh wait` started. Not read.'
 
 finish

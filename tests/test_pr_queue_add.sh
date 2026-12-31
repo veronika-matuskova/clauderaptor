@@ -829,6 +829,23 @@ pr-queue: can't keep the brief of the earlier job"
 assert "a copy that fails: one look" test "$(wc -l < "$TQ/reads")" = 1
 kb_clear; rm -f "$RQ"/*/0-fix-other.job
 
+# --- several earlier jobs: the latest --review and --tests win, each on its own (a job without one doesn't clear it) ---
+# opts_job <dir> <time> <review> <tests>: an earlier job of fix/kb with these options.
+opts_job() { old_job "$1" "$2"; sed -i "s/^review=\$/review=$3/; s/^tests=\$/tests=$4/" "$RQ/$1/$2-fix-kb.job"; }
+# opts_kept <name> <review> <tests>: a re-queue without the options says that it keeps these, and the new job has them.
+opts_kept() {
+  kb_add; local new; new="$(find "$RQ/queue" -name '*-fix-kb.job' ! -name '[0-9]-*')"
+  assert "$1: exit 0" test "$rc" = 0
+  assert "$1: says so" test "$(grep keeping <<<"$out")" = "pr-queue: keeping --review $2 from the earlier job
+pr-queue: keeping --tests $3 from the earlier job"
+  assert "$1: the new job has them" test "$(grep -E '^(review|tests)=' "$new")" = "review=$2
+tests=$3"
+  kb_clear
+}
+opts_job failed 1 high on; opts_job queue 2 xhigh none; opts_kept "options in failed/ and queue/" xhigh none
+opts_job failed 1 high on; opts_job failed 2 low none;  opts_kept "options of two failed jobs" low none
+opts_job failed 1 high on; opts_job queue 2 "" none;    opts_kept "the later job has no --review" high none
+
 # End to end: a follow-up queued with a body file while the job waits for its checks opens a second PR with that body.
 reset_pr; mkwt kbrun
 printf 'First description\n' > "$TMP/kbrun-1.md"; printf 'Follow-up description\n' > "$TMP/kbrun-2.md"

@@ -107,6 +107,30 @@ assert_contains "A7: running job refused" "$(cat "$TQ/drop.out")" "pr-queue: fix
 assert "A7: exit 1" test "$(cat "$TQ/drop.rc")" = 1
 assert_not_contains "A7: no DROPPED line" "$(cat "$LOG")" DROPPED
 
+# --- a job that moves while drop looks: back to queue/ (a Claude limit) after the first look there, or on to running/ ---
+# moving/sed: moves fix/x's job from $FROM/ to $TO/ when drop reads another branch's job in $FROM/. The names in that
+# folder are listed by then, and the other job comes first, so drop doesn't see fix/x's job there.
+mkdir -p "$TQ/moving"
+cat > "$TQ/moving/sed" <<EOF
+#!/usr/bin/env bash
+if [ "\${!#}" = "$RQ/\$FROM/0-fix-other.job" ] && [ -e "$RQ/\$FROM/1-fix-x.job" ]; then
+  mv "$RQ/\$FROM/1-fix-x.job" "$RQ/\$TO/"; echo moved >> "$TQ/moves"
+fi
+exec "$(command -v sed)" "\$@"
+EOF
+chmod +x "$TQ/moving/sed"
+while read -r FROM TO word; do
+  export FROM TO
+  cp "$TQ/failed.log" "$LOG"; rm -f "$TQ/moves"
+  printf 'branch=fix/other\n' > "$RQ/$FROM/0-fix-other.job"; printf 'branch=fix/x\n' > "$RQ/$FROM/1-fix-x.job"
+  PATH="$TQ/moving:$PATH" refused "moves from $FROM/ to $TO/" "fix/x has a $word job; it can't be dropped" "$R" fix/x r
+  assert "moves from $FROM/ to $TO/: setup: it moved, once" test "$(cat "$TQ/moves" 2>&1)" = moved
+  rm -f "$RQ"/{queue,running}/{0-fix-other,1-fix-x}.job
+done <<'EOF'
+running queue queued
+queue running running
+EOF
+
 # --- A8: only FAILED ---
 for word in MERGED READY DROPPED; do
   seed "$LOG" "FAILED fix/x: broken" "$word fix/x: later"

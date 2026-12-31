@@ -14,7 +14,8 @@
 #     job meanwhile
 #   - a re-queue without a body file: refused while the branch's job runs; else, with no open PR, the latest job's
 #     body is kept (and checked for "Not proven:" with a brief); the body reaches the new PR
-#   - an earlier job that moves while a re-queue looks for its brief and body: both are kept, or the re-queue refuses
+#   - an earlier job that moves while a re-queue looks for its --review, --tests, brief and body: all are kept, or the
+#     re-queue refuses
 #   - jobs of the old single queue move to their repos' queues
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/lib.sh"
@@ -725,10 +726,10 @@ assert_contains "body taken at gh: queued" "$out" "queued fix/kb"
 assert "body taken at gh: with the body" grep -qx "queued body" <<<"$(kb_body)"
 kb_clear
 
-# --- an earlier job that moves while a re-queue looks for its brief and body ---
+# --- an earlier job that moves while a re-queue looks for its --review, --tests, brief and body ---
 # moving/sed: runs $TQ/on_move when $MOVE_AT/0-fix-other.job, another branch's job, is read for the $MOVE_NTH-th time
 # ("all": each time). The names in that folder are listed by then, so a job that moves into it now isn't seen there. It
-# counts the reads in $TQ/reads: each look reads done/ once; add reads failed/ once and running/ twice before the look.
+# counts the reads in $TQ/reads: each look reads each folder once; add reads running/ once before the first look.
 # moving/cp: runs it before or after (MOVE_AT=before|after) the first copy of the earlier job's brief.
 mkdir -p "$TQ/moving"
 cat > "$TQ/moving/sed" <<EOF
@@ -747,73 +748,79 @@ exit "\$rc"
 EOF
 chmod +x "$TQ"/moving/*
 old_body="$(printf 'moved body\nNot proven: none')"
-# moving_job <dir>: only one earlier job of fix/kb, in that folder, with a brief and a body.
+# moving_job <dir>: only one earlier job of fix/kb, in that folder, with --review high, --tests none, a brief and a body.
 moving_job() {
   kb_clear; rm -f "$TQ/reads" "$TQ/moves" "$TQ/on_move"; old_job "$1" 1 "$old_body"; echo "moved brief" > "$RQ/$1/1-fix-kb.brief"
+  sed -i 's/^review=$/review=high/; s/^tests=$/tests=none/' "$RQ/$1/1-fix-kb.job"
   for d in failed running "done"; do printf 'branch=fix/other\n' > "$RQ/$d/0-fix-other.job"; done
 }
 # move_add <folder or moment> <nth>: a re-queue while the job moves then.
 move_add() { MOVE_AT="$1" MOVE_NTH="$2" PATH="$TQ/moving:$PATH" kb_add; }
-# both_kept <name>: the new job has the earlier job's brief and body, and add's whole output says so.
-both_kept() {
+# all_kept <name>: the new job has the earlier job's options, brief and body, and add's whole output says so.
+all_kept() {
   local new; new="$(find "$RQ/queue" -name '*-fix-kb.job' ! -name '1-*')"
   assert "$1: exit 0" test "$rc" = 0
-  assert "$1: the output" test "$out" = "pr-queue: keeping the brief from the earlier job
+  assert "$1: the output" test "$out" = "pr-queue: keeping --review high from the earlier job
+pr-queue: keeping --tests none from the earlier job
+pr-queue: keeping the brief from the earlier job
 $keeping
 pr-queue: queued fix/kb ($(find "$RQ/queue" -name '*.job' | wc -l) in the queue of repo)"
+  assert "$1: the same --review" grep -qx "review=high" "$new"
+  assert "$1: the same --tests" grep -qx "tests=none" "$new"
   assert "$1: the same brief" test "$(cat "${new%.job}.brief" 2>&1)" = "moved brief"
   assert "$1: the same body" test "$(cat "${new%.job}.body" 2>&1)" = "$old_body"
   assert "$1: only the new job is in queue/" test "$(find "$RQ/queue" -name '*-fix-kb.*' | wc -l)" = 3
   assert "$1: no temp file" test -z "$(ls -A "$TMP/kb-tmp")"
 }
 moving_job queue; move_add "done" none
-both_kept "nothing moves"
+all_kept "nothing moves"
 assert "nothing moves: one look" test "$(wc -l < "$TQ/reads")" = 1
 while read -r from to at nth; do
   name="moves from $from/ to $to/ ($at)"
   moving_job "$from"; echo "echo moved >> '$TQ/moves'; mv '$RQ/$from'/1-fix-kb.* '$RQ/$to/'" > "$TQ/on_move"
   move_add "$at" "$nth"
   assert "$name: setup: it moved, once" test "$(cat "$TQ/moves")" = moved
-  both_kept "$name"
+  all_kept "$name"
   if [ "$to" != queue ]; then assert "$name: the earlier job stays there" test "$(find "$RQ/$to" -name '1-fix-kb.*' | wc -l)" = 3; fi
 done <<'EOF'
 running queue done 1
 running queue before -
 running queue after -
-running failed failed 2
+running failed failed 1
 running failed done 1
 running failed before -
 running failed after -
-queue running running 3
+queue running running 2
 queue running done 1
 queue running after -
 EOF
 # The job's files are apart: failjob moves the .job file first, stop_queue last.
-moving_job running; mv "$RQ/running/1-fix-kb.job" "$RQ/failed/"; move_add "done" none; both_kept "only the .job file is in failed/ yet"
+moving_job running; mv "$RQ/running/1-fix-kb.job" "$RQ/failed/"; move_add "done" none; all_kept "only the .job file is in failed/ yet"
 # The .job file is there already, and the brief and the body follow during the look.
 moving_job running; mv "$RQ/running/1-fix-kb.job" "$RQ/failed/"
 echo "echo moved >> '$TQ/moves'; mv '$RQ/running'/1-fix-kb.* '$RQ/failed/'" > "$TQ/on_move"; move_add before -
 assert "brief and body follow the .job file: setup: they moved, once" test "$(cat "$TQ/moves")" = moved
-both_kept "brief and body follow the .job file"
+all_kept "brief and body follow the .job file"
 moving_job queue; mv "$RQ/queue/1-fix-kb.job" "$RQ/running/"; move_add "done" none
 assert "only the .job file is still in running/: the brief" test "$(cat "$(find "$RQ/queue" -name '*-fix-kb.brief' ! -name '1-*')")" = "moved brief"
 assert "only the .job file is still in running/: the body" test "$(cat "$(find "$RQ/queue" -name '*-fix-kb.body' ! -name '1-*')")" = "$old_body"
 # It merges during the look: nothing is kept from a job that merged.
 moving_job running; echo "mv '$RQ/running'/1-fix-kb.* '$RQ/done/'" > "$TQ/on_move"; move_add "done" 1
 assert "merges during the look: queued" test "$out" = "pr-queue: queued fix/kb ($(find "$RQ/queue" -name '*.job' | wc -l) in the queue of repo)"
+assert "merges during the look: no --review and no --tests" test "$(grep -cxE 'review=|tests=' "$(find "$RQ/queue" -name '*-fix-kb.job')")" = 2
 assert "merges during the look: no brief and no body" test "$(find "$RQ/queue" -name '*-fix-kb.*' | wc -l)" = 1
 # It moves in each look: add looks 10 times, then refuses. In the first 9 only: the 10th look counts.
 to_and_fro="if [ -e '$RQ/running/1-fix-kb.job' ]; then mv '$RQ/running'/1-fix-kb.* '$RQ/failed/'; else mv '$RQ/failed'/1-fix-kb.* '$RQ/running/'; fi"
 moving_job running; echo "$to_and_fro" > "$TQ/on_move"; events_before="$(cat "$EVENTS")"; move_add "done" all
 assert "moves in each look: exit 1" test "$rc" = 1
-assert "moves in each look: the message" test "$out" = "pr-queue: the jobs of fix/kb keep moving between the queue's folders, so the earlier job's brief and body can't be kept: run add again"
+assert "moves in each look: the message" test "$out" = "pr-queue: the jobs of fix/kb keep moving between the queue's folders, so the earlier job's options, brief and body can't be kept: run add again"
 assert "moves in each look: 10 looks" test "$(wc -l < "$TQ/reads")" = 10
 assert "moves in each look: no new job" test -z "$(kb_jobs)"
 assert "moves in each look: the earlier job is whole" test "$(find "$RQ/running" -name '1-fix-kb.*' | wc -l)" = 3
 assert "moves in each look: no event" test "$(cat "$EVENTS")" = "$events_before"
 assert "moves in each look: no temp file" test -z "$(ls -A "$TMP/kb-tmp")"
 moving_job running; echo "if [ \"\$(wc -l < '$TQ/reads')\" -lt 10 ]; then $to_and_fro; fi" > "$TQ/on_move"; move_add "done" all
-both_kept "moves in 9 looks"
+all_kept "moves in 9 looks"
 # A copy that fails with nothing moved is refused at once, with cp's own reason.
 moving_job queue; mkdir -p "$TQ/cperr"; printf '#!/usr/bin/env bash\necho "cp: made-up reason" >&2; exit 1\n' > "$TQ/cperr/cp"; chmod +x "$TQ/cperr/cp"
 MOVE_AT="done" MOVE_NTH=none PATH="$TQ/cperr:$TQ/moving:$PATH" kb_add

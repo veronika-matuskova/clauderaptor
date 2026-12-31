@@ -1695,7 +1695,8 @@ assert "A9 (83): of 31, the bug first and the number left out" test "$(given "${
 assert "A10 (83): case, list marks and markdown, a missing third part" test "$(given \
   '- **Left open: Bug | a.js:3 | x**' '2. LEFT OPEN: ask | a.js:4' '> `Left open: bug | a.js:5 | runs f()`' \
   '* **Left open:** bug | a.js:6 | calls **g**' '__Left open: bug__ | a.js:7 | `h()`' '_Left open: bug|a.js:8|y_' \
-  '+ Left open: bug | a.js:9 | plus' '• **Left open: bug | a.js:10 | dot**')" = \
+  '+ Left open: bug | a.js:9 | plus' '• **Left open: bug | a.js:10 | dot**' \
+  '**Left open**: bug | a.js:11 | colon' '*Left open: bug | a.js:12 | italic*' 'Left open: **bug** | a.js:13 | kind' '__Left open: bug | a.js:14 | line__')" = \
   "Left open: bug | a.js:3 | x
 Left open: bug | a.js:5 | runs f()
 Left open: bug | a.js:6 | calls **g**
@@ -1703,6 +1704,10 @@ Left open: bug | a.js:7 | \`h()\`
 Left open: bug | a.js:8|y
 Left open: bug | a.js:9 | plus
 Left open: bug | a.js:10 | dot
+Left open: bug | a.js:11 | colon
+Left open: bug | a.js:12 | italic
+Left open: bug | a.js:13 | kind
+Left open: bug | a.js:14 | line
 Left open: ask | a.js:4"
 assert "A10 (83): none, other kinds, no text and the template are no findings" test "$(given \
   'Left open: none' 'Left open: nit | a.js:1 | x' 'Left open: bug |' 'Left open: ask | | **' 'Left open: bug a.js:1' \

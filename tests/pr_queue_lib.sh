@@ -172,6 +172,43 @@ while read -r _; do :; done
 if [ -f "$TQ/awake_slow" ]; then sleep 0.5; fi
 echo "end $$" >> "$TQ/awake.seq"; echo "$$" >> "$TQ/awake.ended"
 EOF
+# systemd-run (wait starts a runner with it): it's here from the start, like powershell.exe, so that no test starts a
+# real service. Each call but --help adds the line "call" to $TQ/sdrun_calls and its arguments, one per line, to
+# $TQ/sdrun_args; it then does nothing more, unless one of these files is there:
+#   - $TQ/sdrun_old: --help doesn't list --expand-environment;
+#   - $TQ/sdrun_on: a script run once, first;
+#   - $TQ/sdrun_hold: it waits until $TQ/sdrun_go is there (at most 30 s);
+#   - $TQ/sdrun_fail: it prints the file to stderr and exits 1;
+#   - $TQ/sdrun_run: it runs the command in the background, as the service would: in the working directory, with the
+#     output appended to the file of StandardOutput=, and with only the variables passed by --setenv and what the other
+#     stubs and git need. It writes the pid to $TQ/sdrun_pid.
+cat > "$TQ/bin/systemd-run" <<'EOF'
+#!/usr/bin/env bash
+if [ "$*" = --help ]; then
+  echo "     --collect                    Unload unit after it ran"
+  [ -f "$TQ/sdrun_old" ] || echo "     --expand-environment=BOOL    Control expansion of environment variables"
+  exit 0
+fi
+printf '%s\n' "$@" >> "$TQ/sdrun_args"; echo call >> "$TQ/sdrun_calls"
+if [ -f "$TQ/sdrun_on" ]; then mv "$TQ/sdrun_on" "$TQ/sdrun_on.ran"; bash "$TQ/sdrun_on.ran"; fi
+if [ -f "$TQ/sdrun_hold" ]; then for _ in $(seq 600); do [ -e "$TQ/sdrun_go" ] && break; sleep 0.05; done; fi
+if [ -f "$TQ/sdrun_fail" ]; then cat "$TQ/sdrun_fail" >&2; exit 1; fi
+[ -f "$TQ/sdrun_run" ] || exit 0
+vars=(HOME="$HOME" TQ="$TQ" CAP_OFF=1); dir=""; log=""
+for v in "${!GIT_@}"; do vars+=("$v=${!v}"); done
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --setenv=*) vars+=("${1#--setenv=}") ;;
+    --working-directory=*) dir="${1#*=}" ;;
+    StandardOutput=append:*) log="${1#*:}" ;;
+    --) shift; break ;;
+  esac
+  shift
+done
+cd "$dir" || exit 1
+setsid env -i "${vars[@]}" "$@" </dev/null >> "$log" 2>&1 &
+echo $! > "$TQ/sdrun_pid"
+EOF
 chmod +x "$TQ/bin/"*
 
 # Origin, the main checkout R (with the repo's scripts), and a second clone O that moves main.
@@ -209,12 +246,16 @@ reset_pr() {
     "$TQ/awake.seq" "$TQ/awake.fds" "$TQ/awake_slow" "$TQ/bench_seq" "$TQ/bench_fail" "$PR_QUEUE_DIR/speed-baseline" \
     "$TQ/code_sniff" "$TQ/tests_sniff" "$TQ/judge_sniff" "$TQ/create_fail" "$TQ/edit_fail" "$TQ/body_fail" "$TQ/list_fail" "$TQ/merged_fail" "$TQ/merged_at" \
     "$TQ/pr_title" "$TQ/title_fail" "$TQ/merge_subject" \
-    "$TQ/code_hang" "$TQ/tests_hang" "$TQ/code_error" "$TQ/tests_error" "$TQ/judge_error" "$TQ/on_error"
+    "$TQ/code_hang" "$TQ/tests_hang" "$TQ/code_error" "$TQ/tests_error" "$TQ/judge_error" "$TQ/on_error" "$TQ"/sdrun_*
   : > "$TQ/gh.log"; : > "$TQ/created.log"; : > "$TQ/npm.log"; : > "$TQ/claude.log"; : > "$TQ/bench.log"
 }
 # code_reviews / test_reviews: the review sessions claude.log shows since the last reset
 code_reviews() { grep '^code ' "$TQ/claude.log"; }
 test_reviews() { grep '^tests ' "$TQ/claude.log"; }
+# sd_calls: how many calls of the systemd-run stub there were (--help apart) since the last reset_pr.
+sd_calls() { if [ -f "$TQ/sdrun_calls" ]; then wc -l < "$TQ/sdrun_calls"; else echo 0; fi; }
+# m_started <repo>: what wait prints when it has started a runner.
+m_started() { echo "pr-queue: nobody runs the queue of $1, so wait started a runner; its output: $PR_QUEUE_DIR/repos/$1/runner.log"; }
 # called through assert
 # shellcheck disable=SC2329
 in_done() { test -n "$(find "$RQ/done" -name "*$1.job")"; }

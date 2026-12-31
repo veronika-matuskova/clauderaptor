@@ -105,6 +105,7 @@ waitq "$R" fix/next; ends "A17: wait on another queued branch" 3 "$(halted_line 
 assert "A17: well before PR_QUEUE_WAIT_NO_RUNNER" test $((SECONDS - t0)) -lt 30
 PR_QUEUE_WAIT_NO_RUNNER=0 waitq "$R" fix/lim
 ends "A17: the stop is named, not the missing runner" 3 "$(halted_line fix/lim)"
+is "after a stop, wait starts no runner" "$(sd_calls)" 0
 mkdir -p "$RQ/done"; printf 'branch=fix/old\n' > "$RQ/done/1-fix-old.job"; echo "2026-01-01 00:00:00 MERGED fix/old: made up" >> "$RQ/results.log"
 waitq "$R" fix/old;  ends "A17: a branch with a result gets its line" 0 "2026-01-01 00:00:00 MERGED fix/old: made up"
 # The next runner: no Stopped: line while it works (seen from its e2e run), nor after it.
@@ -120,7 +121,12 @@ assert_contains "the next run takes the job again" "$out" "MERGED fix/lim"
 echo "-- A11: a login error, in the test review; A17: a wait started before the stop"
 fresh; cp "$TMP/login.json" "$TQ/tests_error"; mkwt login; mkwt next2
 Q add "$TMP/wt-login" fix "Login" >/dev/null; Q add "$TMP/wt-next2" fix "Next" >/dev/null; before="$(snap)"
-PATH="$TQ/bin:$PATH" bash "$QS" wait "$R" fix/login </dev/null > "$TQ/wait.out" 2>&1 &
+# The wait starts once the runner is at work (earlier, it could start one itself): the test review holds until then.
+rm -f "$TQ/at_review" "$TQ/go_on"
+echo "touch '$TQ/at_review'; for _ in \$(seq 600); do [ -e '$TQ/go_on' ] && break; '$REAL_SLEEP' 0.05; done" > "$TQ/on_error"
+{ for _ in $(seq 600); do [ -e "$TQ/at_review" ] && break; "$REAL_SLEEP" 0.05; done
+  Q wait "$R" fix/login > "$TQ/wait.out" & wpid=$!
+  "$REAL_SLEEP" 0.6; touch "$TQ/go_on"; wait "$wpid"; } &
 wpid=$!
 runq "$R"
 stopped_ok "A11: login" fix/login login
@@ -128,6 +134,7 @@ assert "A11: login: the next job wasn't started" test "$(starts fix/next2)" = 0
 assert_contains "events: a login error's review_finished: exit 5, error" "$(finished fix/login)" "('tests', 5, 'error')"
 wait "$wpid"; rc=$?; out="$(cat "$TQ/wait.out")"
 ends "A17: a wait started before the stop" 3 "$(halted_line fix/login)"
+is "a wait started before the stop starts no runner" "$(sd_calls)" 0
 # A login error known by its status alone has no text: the failure stands for it.
 fresh; echo '{"is_error": true, "api_error_status": 401}' > "$TQ/tests_error"
 Q add "$TMP/wt-login" fix "Login" >/dev/null; runq "$R"
@@ -247,6 +254,7 @@ by_hand
 echo "mv '$RQ/queue/1-fix-x.job' '$TQ/aside.job'; cp '$TQ/back' '$TQ/on_sleep'" > "$TQ/on_sleep"
 echo "mv '$TQ/aside.job' '$RQ/queue/1-fix-x.job'; cp '$TQ/finish' '$TQ/on_sleep'" > "$TQ/back"
 waitq "$R" fix/x; ends "A19: no job at the look between" 0 "$RESULT"
+is "a stop at every look with a job: no runner started" "$(sd_calls)" 0
 # A runner at work: its queue isn't stopped, whatever the marker says (one that it couldn't remove).
 by_hand; hold "$RQ/run.lock"; PR_QUEUE_WAIT_MAX=1 waitq "$R" fix/x; release
 ends "a marker beside a runner at work" 3 "pr-queue: fix/x is still queued after 1 s; run wait again"
@@ -254,6 +262,14 @@ ends "a marker beside a runner at work" 3 "pr-queue: fix/x is still queued after
 by_hand; hold "$RQ/run.lock"; runq "$R"; release
 ends "A16: a run that doesn't get the lock" 0 "pr-queue: repo: a runner is already working on the queue"
 is "A16: it leaves the marker" "$(cat "$RQ/stopped" 2>&1)" "2026-01-01 00:00:00 stopped by a made-up limit"
+
+echo "-- a runner that wait started stops on a limit"
+fresh; touch "$TQ/sdrun_run"; cp "$TMP/limit.json" "$TQ/code_error"; mkwt bywait; Q add "$TMP/wt-bywait" fix "B" >/dev/null
+waitq "$R" fix/bywait
+ends "started by wait: the stop's line is the last" 3 "$(m_started repo)
+$(halted_line fix/bywait)"
+is "started by wait: one start" "$(sd_calls)" 1
+is "started by wait: the runner's log ends with the stop" "$(tail -1 "$RQ/runner.log")" "pr-queue: repo: $(msg_of limit fix/bywait)"
 
 echo "-- A20: a branch queued again while its job ran"
 fresh; cp "$TMP/limit.json" "$TQ/code_error"; mkwt twice

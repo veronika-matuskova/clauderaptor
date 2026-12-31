@@ -15,8 +15,8 @@
 # dead runner left in running/), if that one didn't merge and has one, and no PR of the branch merged (e.g. by hand)
 # since that job was queued. With an open PR the job has no body file, so that `run` keeps the PR's body, with its
 # later edits. When there is a body to keep and gh can't list the branch's PRs, `add` refuses.
-# A runner may move the latest job while `add` looks for its body and brief (to running/, back to queue/, to failed/ or
-# done/): `add` then looks again, and refuses when the branch's jobs still moved in the 10th look.
+# A runner may move the latest job while `add` looks for its --review, --tests, body and brief (to running/, back to
+# queue/, to failed/ or done/): `add` then looks again, and refuses when the branch's jobs still moved in the 10th look.
 #
 # A job with a brief (--brief <file>, or the one kept from the branch's earlier job) needs a "Not proven:" line in the
 # body `run` would use: the body file (given or kept), else the body of the branch's open PR (read with gh in the
@@ -357,31 +357,21 @@ add() {
     die "$branch is being processed now: its PR may merge before this job's turn, and the new PR would have no description: pass a body file"
   fi
   # Without --review or --tests, keep what the branch's latest earlier job asked for (a fix after a failed review).
-  local d old_review="" old_tests="" old_brief=""
-  for d in "$RQ/failed" "$RUNNING" "$QUEUE"; do
-    while read -r job; do
-      [ -n "$job" ] || continue
-      if [ -n "$(field review "$job")" ]; then old_review="$(field review "$job")"; fi
-      if [ -n "$(field tests "$job")" ]; then old_tests="$(field tests "$job")"; fi
-    done < <(jobs_for "$d" "$branch")
-  done
-  if [ -z "$review" ] && [ -n "$old_review" ]; then
-    review="$old_review"; echo "pr-queue: keeping --review $review from the earlier job"
-  fi
-  if [ -z "$tests" ] && [ -n "$old_tests" ]; then
-    tests="$old_tests"; echo "pr-queue: keeping --tests $tests from the earlier job"
-  fi
   # The brief and the body: only the branch's latest job's (by its name, which starts with the time it was queued), and
   # not when that one merged, so that a later branch of the same name never gets an old one.
   # Copies, made before gh is asked below, since a runner may move the job's files at any time. A look counts only when
-  # no file of the branch's jobs moved during it: else the job, its brief or its body may have been missed.
-  local latest old_body kept kept_body name lost err files now tries=0
+  # no file of the branch's jobs moved during it: else the job, its options, its brief or its body may have been missed.
+  local d old_review old_tests old_brief latest old_body kept kept_body name lost err files now tries=0
   now="$(job_files "$branch")"
   while :; do
-    files="$now"; latest=""; old_brief=""; old_body=""; kept=""; kept_body=""; lost=""; err=""
+    files="$now"; old_review=""; old_tests=""; latest=""; old_brief=""; old_body=""; kept=""; kept_body=""; lost=""; err=""
     for d in "$RQ/failed" "$RUNNING" "$QUEUE" "$RQ/done"; do
       while read -r job; do
-        if [ -n "$job" ] && [[ "$(basename "$job")" > "$(basename "$latest")" ]]; then latest="$job"; fi
+        [ -n "$job" ] || continue
+        if [[ "$(basename "$job")" > "$(basename "$latest")" ]]; then latest="$job"; fi
+        [ "$d" != "$RQ/done" ] || continue
+        if [ -n "$(field review "$job")" ]; then old_review="$(field review "$job")"; fi
+        if [ -n "$(field tests "$job")" ]; then old_tests="$(field tests "$job")"; fi
       done < <(jobs_for "$d" "$branch")
     done
     if [ -n "$latest" ] && [ "$(dirname "$latest")" != "$RQ/done" ]; then
@@ -404,8 +394,14 @@ add() {
     rm -f ${kept:+"$kept"} ${kept_body:+"$kept_body"}
     if [ "$now" = "$files" ]; then [ -z "$err" ] || echo "$err" >&2; die "can't keep the $lost of the earlier job"; fi
     tries=$((tries + 1))
-    [ "$tries" -lt 10 ] || die "the jobs of $branch keep moving between the queue's folders, so the earlier job's brief and body can't be kept: run add again"
+    [ "$tries" -lt 10 ] || die "the jobs of $branch keep moving between the queue's folders, so the earlier job's options, brief and body can't be kept: run add again"
   done
+  if [ -z "$review" ] && [ -n "$old_review" ]; then
+    review="$old_review"; echo "pr-queue: keeping --review $review from the earlier job"
+  fi
+  if [ -z "$tests" ] && [ -n "$old_tests" ]; then
+    tests="$old_tests"; echo "pr-queue: keeping --tests $tests from the earlier job"
+  fi
   if [ -n "$kept_body" ]; then
     # With an open PR the job keeps that PR's body, which may have been edited since the earlier job.
     # `pr list`, not `pr view`: it succeeds with no output when there is no PR, so a failure isn't taken for that.
@@ -1172,9 +1168,11 @@ drop() {
   [ -n "$reason" ] || die "the reason must not be empty"
   set_repo "$REPO_DIR"
   # queue/ before running/ before the result: a job moves from queue/ to running/, and failjob writes its result
-  # before the job leaves running/, so a job that moves meanwhile isn't missed.
+  # before the job leaves running/. queue/ again after running/: a Claude limit or login error moves a job back
+  # (stop_queue). So a job that moves once meanwhile isn't missed.
   [ -z "$(jobs_for "$QUEUE" "$branch")" ] || die "$branch has a queued job; it can't be dropped"
   [ -z "$(jobs_for "$RUNNING" "$branch")" ] || die "$branch has a running job; it can't be dropped"
+  [ -z "$(jobs_for "$QUEUE" "$branch")" ] || die "$branch has a queued job; it can't be dropped"
   # The word of the branch's last "<date> <time> <WORD> <branch>: " line. A branch name has no spaces.
   last="$(WANT="$branch:" awk '$4 == ENVIRON["WANT"] { word = $3 } END { print word }' "$RESULTS" 2>/dev/null)"
   [ -n "$last" ] || die "$branch has no result in the queue of $REPO; nothing to drop"
@@ -1189,8 +1187,9 @@ drop() {
 look() {
   local d job line
   JOB_FILE=""
-  # The folders in the order jobs move, so that one that moves meanwhile isn't missed. By file name first: reading
-  # every finished job is slow. The latest has the highest name, which starts with the time it was queued.
+  # The folders in the order jobs move, so that one that moves on meanwhile isn't missed. One that goes back from
+  # running/ to queue/ (stop_queue) can be: wait_for believes an end only when a second look finds the same. By file
+  # name first: reading every finished job is slow. The latest has the highest name, which starts with the time it was queued.
   for d in queue running "done" failed; do
     for job in "$RQ/$d"/*-"${1//\//-}".job; do
       [[ "${job##*/}" < "${JOB_FILE##*/}" ]] && continue

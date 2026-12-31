@@ -845,6 +845,7 @@ tests=$3"
 opts_job failed 1 high on; opts_job queue 2 xhigh none; opts_kept "options in failed/ and queue/" xhigh none
 opts_job failed 1 high on; opts_job failed 2 low none;  opts_kept "options of two failed jobs" low none
 opts_job failed 1 high on; opts_job queue 2 "" none;    opts_kept "the later job has no --review" high none
+opts_job failed 1 high on; opts_job queue 2 xhigh "";   opts_kept "the later job has no --tests" xhigh on
 
 # End to end: a follow-up queued with a body file while the job waits for its checks opens a second PR with that body.
 reset_pr; mkwt kbrun

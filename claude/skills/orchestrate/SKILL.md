@@ -76,6 +76,8 @@ The approval covers this one task only. Another task needs its own `/orchestrate
     machine, and any other failure (e.g. a failed push, a timeout).
 - **After every judge failure**, read the judge's file for `CONFIRMED critical` before you start a fixing agent. The
   queue's failure line doesn't mention one from the first round.
+- **A `Left open: ask` line** that `wait` prints under MERGED goes under `Waiting:` in the log, and under open issues on
+  the end page. It doesn't stop the run: the next part starts.
 - **No progress messages**, only a stop and the end. When they ask for the status, answer in a few lines.
 - **After a context summary**, read this file and the log again before the next step.
 

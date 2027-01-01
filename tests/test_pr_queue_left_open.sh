@@ -75,6 +75,12 @@ waits "A12: failed" fix/bad 2 "$(result_of FAILED fix/bad)"
 queue_up ready "$BUG"; PR_QUEUE_MERGE=0 Q run >/dev/null
 assert "A12: ready: no list, no mark" unmarked ready "done"
 waits "A12: ready" fix/ready 3 "$(result_of READY fix/ready)"
+# Even a list that is there is shown for a merge only.
+for n in "bad failed 2 FAILED" "ready done 3 READY"; do
+  read -r n folder code word <<<"$n"
+  echo "$BUG" > "$(file_of "$folder" "$n" job | sed 's/\.job$/.left-open/')"
+  waits "A12: $word, with a list placed by hand" "fix/$n" "$code" "$(result_of "$word" "fix/$n")"
+done
 for n in bad ready; do assert "A12: setup: the line is in the review of $n" grep -qxF "$BUG" "$(find "$REVS" -name "fix-$n-*-medium.md")"; done
 
 echo "-- A14, A16, A17: placed by hand"
@@ -133,6 +139,16 @@ if [ "$(id -u)" -ne 0 ]; then
 $BUG
 $(warning fix/judge saved)"
 fi
+
+echo "-- A3: the merged commit decides, not a later one in the worktree"
+queue_up later "$BUG"
+before_merge <<EOF2
+git -C "$TMP/wt-later" commit -q --allow-empty -m later
+printf '%s\n' "$ASK" "Verdict: ready" > "$REVS/fix-later-\$(git -C "$TMP/wt-later" rev-parse --short=12 HEAD)-medium.md"
+EOF2
+Q run >/dev/null
+is "A3: setup: a review of a later commit" "$(find "$REVS" -name 'fix-later-*-medium.md' | wc -l)" 2
+is "A3: only the merged commit's line" "$(cat "$(file_of "done" later left-open)")" "$BUG"
 
 echo "-- A18: the list and the mark are there before the job"
 # mv: when a .job file goes to done/, first notes what is there. With $TQ/mv_fail, moving a list fails.

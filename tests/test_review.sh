@@ -1776,6 +1776,11 @@ commit open9; n0="$(git -C "$W" rev-parse --short=12 HEAD~1)"; tip="$sha"
 once "A6 (83b): --left-open gives a moved bug once, with its newest line number" "$BUG a.js:9 | moved" "$BUG a.js:12 | moved"
 orv "$W" >/dev/null
 is "A6 (83b): so does the next code review's prompt" "$(carried)" "$BUG a.js:12 | moved"
+no_saved; saved "$o0" -medium.md "$BUG a.js:9 | moved"; saved "$o1" -judge.md "$BUG b.js:7 | another"; saved "$o1" -medium.md "$BUG a.js:12 | moved"
+touch -d '2 minutes ago' "$OPEN_DIR/feat-notes-$o0-medium.md"; touch -d '1 minute ago' "$OPEN_DIR/feat-notes-$o1-judge.md"
+orv "$W" >/dev/null
+is "A6 (83b): also with another file between the two" "$(carried)" "$BUG a.js:12 | moved
+$BUG b.js:7 | another"
 is "A7 (83b): two places in one file stay, an exact repeat doesn't" \
   "$(given "$BUG a.js:5 | same text" "$BUG a.js:20 | same text" "$BUG a.js:5 | same text")" "$BUG a.js:5 | same text
 $BUG a.js:20 | same text"
@@ -1800,7 +1805,8 @@ is "A9 (83b): setup: the line was cut" "$(chars "$cut") ${cut##*[!…]}" "300 �
 once "A9 (83b): the cut line, at the same place" "$full" "$cut"
 is "A9 (83b): with a digit more, cut again" "$(two "$full" "${cut/:9/:10}")" "$(tmp="${cut/:9/:10}"; echo "${tmp:0:299}…")"
 once "A9 (83b): with a digit less" "${full/:9/:10}" "$(given "${full/:9/:10}" | sed 's/:10/:9/')"
-once "A9 (83b): the whole line in the newer file" "$cut" "$(printf '%s' "${full/:9/:8}" | cut -c1-299)…"
+once "A9 (83b): the newer file keeps more of the text than the cut line" "$(given "${full/:9/:10}")" "$cut"
+once "A9 (83b): the newer file has the whole line, of 300 characters" "$(given "${full/:9/:10}")" "${cut%?}d"
 both "A9 (83b): another text before the cut" "$(given "${full/word/wood}")" "$cut"
 # Only a line of more than 250 characters that ends with the mark was cut.
 short() { printf '%s' "$BUG a.js:9 | "; printf 'x%.0s' $(seq "$(($1 - 27))"); echo …; }

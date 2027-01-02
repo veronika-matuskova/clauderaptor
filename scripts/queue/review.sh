@@ -9,6 +9,8 @@
 #   review.sh --plan <checkout> <request file>     a brief for a requested task, before an agent starts (scripts/queue/plan.md)
 #   review.sh --sniff <checkout> <commit> <input file>  a sniff session for sniff.sh --session and --answer
 #                                                  (scripts/queue/sniff.md): reads the input, checks its claims
+#   review.sh --left-open <checkout> <branch> <commit>  the findings the branch's reviews left open at <commit>, its
+#                                                  last one (no session; for pr-queue.sh, at the merge)
 # The code session is asked to invoke the code-review skill with the Skill tool. If the skill is missing, it ends
 # with "Verdict: failed", and the review counts as not run (exit 2).
 # The session runs in the worktree, with --safe-mode: nothing of the branch's own config is loaded (its
@@ -96,6 +98,16 @@
 # 300 characters, no control or invisible characters, no credentials), each given once, bugs first, then the
 # newest file's first, at most 30, then "(<n> more not shown)"; none: no such section. A file that can't be read
 # gives "review: can't read the findings left open in <file>" on stderr, and the review goes on.
+# A bug that moved is given once, with its newest line number: a line is dropped when a newer file has the same one
+# apart from the line numbers in its <file:line> part (:12, :12-15, :12:5 and :12,20, of each file named there). Inside
+# one file only exact repeats are dropped, so two places with the same text both stay. A line without <what happens> is
+# compared whole. A line that was cut (it ends with "…" and has more than 250 characters) equals one that starts like it.
+# --left-open prints these lines for a branch that merges, cleaned and each given once in the same way: those of the
+# newest code review at <commit> or before it (any level, with or without -notests) whose verdict is "ready" or "needs
+# changes", and those of the judge files at that review's commit or later. Without such a review it prints nothing. The
+# checkout may be on another branch or commit. It starts no session, writes nothing and exits 0. If one of these files
+# can't be read, it names it as above, prints the others' lines (for a code review also those of the one before it)
+# and exits 2, as for wrong input.
 # A sniff session (--sniff) runs with SNIFF_IN_SESSION=1 in its environment: sniff.sh refuses to run in it, so a
 # sniff never starts another.
 # A plan (--plan) reads the request file and the checkout's HEAD, which may move meanwhile (only a note), and
@@ -303,7 +315,8 @@ print("" if t.startswith("/") or r == ".." or r.startswith("../") else r)' "$p" 
 }
 
 usage="usage: review.sh <worktree> [low|medium|high|xhigh] | --tests <worktree> | --suite <checkout> \
-| --judge <worktree> <review file>... | --plan <checkout> <request file> | --sniff <checkout> <commit> <input file>"
+| --judge <worktree> <review file>... | --plan <checkout> <request file> | --sniff <checkout> <commit> <input file> \
+| --left-open <checkout> <branch> <commit>"
 mode=code; level=medium; reviews=(); request=""; sniff_rev=""; sniff_input=""
 case "${1:-}" in
   --tests|--suite) [ $# -eq 2 ] || die "$usage"; mode="${1#--}"; shift ;;
@@ -317,6 +330,7 @@ case "${1:-}" in
     if [ ! -f "$3" ] || [ ! -r "$3" ]; then die "no such input file: $3"; fi
     sniff_rev="$2"; sniff_input="$(readlink -f "$3")"
     ;;
+  --left-open) [ $# -eq 4 ] || die "$usage"; mode=left_open; shift ;;
   --judge)
     [ $# -ge 3 ] || die "$usage"; mode=judge; shift; reviews=("${@:2}")
     for i in "${!reviews[@]}"; do
@@ -334,14 +348,19 @@ HERE="$(dirname "$(readlink -f "$0")")"
 CAPPED="$(dirname "$HERE")/capped.sh"   # shared with the tests and the rules, one folder up
 wt="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || die "$1 is not a git checkout"
 branch="$(git -C "$wt" branch --show-current)"
+if [ "$mode" = left_open ]; then branch="$2"; fi
 if [ -z "$branch" ] && [ "$mode" != suite ] && [ "$mode" != plan ] && [ "$mode" != sniff ]; then die "$wt is not on a branch"; fi
 sha="$(git -C "$wt" rev-parse -q --verify --short=12 HEAD)" || die "$wt has no commits"
 if [ "$mode" = sniff ]; then
   sha="$(git -C "$wt" rev-parse -q --verify "$sniff_rev^{commit}")" || die "no such commit in $wt: $sniff_rev"
 fi
+at=HEAD   # the commit whose history earlier_files goes by
+if [ "$mode" = left_open ]; then
+  at="$(git -C "$wt" rev-parse -q --verify "$3^{commit}")" || die "no such commit in $wt: $3"
+fi
 main="$(dirname "$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir)")"
 dir="${REVIEW_DIR:-${PR_QUEUE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/pr-queue}/reviews}"
-if [ "$mode" != sniff ]; then mkdir -p "$dir" || die "can't create $dir"; fi   # a sniff writes nothing there
+if [ "$mode" != sniff ] && [ "$mode" != left_open ]; then mkdir -p "$dir" || die "can't create $dir"; fi   # these two write nothing there
 base="$dir/${branch//\//-}-$sha"
 brief=""
 if [ -n "${REVIEW_BRIEF:-}" ] && { [ "$mode" = code ] || [ "$mode" = tests ] || [ "$mode" = judge ]; }; then
@@ -353,7 +372,7 @@ if [ -n "${REVIEW_SNIFF:-}" ] && [ "$mode" = judge ]; then
   [ -f "$REVIEW_SNIFF" ] || die "no such sniff file: $REVIEW_SNIFF"
   sniffed="$(readlink -f "$REVIEW_SNIFF")"
 fi
-# earlier_files <suffix>...: the branch's files <branch>-<sha><suffix> in $dir of commits HEAD descends from, oldest first
+# earlier_files <suffix>...: the branch's files <branch>-<sha><suffix> in $dir of commits $at descends from, oldest first
 # (by the file's time; of the same second, the older commit's first), one per line: not of another repo's branch of the same name, nor of an earlier branch of that name, merged
 # (squashed) before. Leaves out $out.
 earlier_files() {
@@ -362,7 +381,7 @@ earlier_files() {
     for f in "$prefix"*"$suf"; do
       if [ ! -f "$f" ] || [ "$f" = "${out:-}" ]; then continue; fi
       rest="${f#"$prefix"}"; [[ "$rest" =~ ^([0-9a-f]{7,40})"$suf"$ ]] || continue
-      git -C "$wt" merge-base --is-ancestor "${BASH_REMATCH[1]}" HEAD 2>/dev/null || continue
+      git -C "$wt" merge-base --is-ancestor "${BASH_REMATCH[1]}" "$at" 2>/dev/null || continue
       # The file's time (whole seconds), then its commit's place in the history (an ancestor has fewer commits
       # than its descendant), so that two files of the same second come in commit order, not by their paths.
       list+="$(stat -c %Y "$f") $(git -C "$wt" rev-list --count "${BASH_REMATCH[1]}") $f"$'\n'
@@ -386,19 +405,29 @@ Don't raise again a finding one of them REJECTED or DOWNGRADED, unless you have 
 in the finding what that evidence is. A finding one of them CONFIRMED: raise it again if this commit still has it."
   fi
 }
-# left_open <file>...: the "Left open:" lines of these reviews, cleaned, as the header says (bugs first, else in
-# the files' order); empty without one. Model text: case, list marks and markdown around a line are ignored, and
-# so is a line of another kind, without text, or with the "<file:line>" of a quoted template.
+# left_open <file>...: the "Left open:" lines of these reviews, the newest first, cleaned and each once, as the header
+# says (bugs first, else in the files' order); empty without one. Returns 2 when a file can't be read. Model text:
+# case, list marks and markdown around a line are ignored, and so is a line of another kind, without text, or with the
+# "<file:line>" of a quoted template.
 left_open() {
   python3 -I -c "$CLEAN_PY"'
 import sys
 line = re.compile(r"([\s>*_\x60+•\d.)-]*left open[\s*_\x60]*:[\s*_\x60]*(bug|ask)[\s*_\x60]*\|)(.*)", re.I)
+numbers = re.compile(r":\d+(?:[-:,]\d+)*(?!\.?\w)")
+def key(l):   # what two files are compared by, and whether the line was cut
+    parts = l.split("|", 2)
+    if len(parts) < 3: return l, False
+    cut = len(l) > 250 and l.endswith("…")
+    return "|".join((parts[0], numbers.sub("", parts[1]), parts[2][:-1] if cut else parts[2])), cut
+def same(a, b): return a[0] == b[0] or a[1] and b[0].startswith(a[0]) or b[1] and a[0].startswith(b[0])
 found = {"bug": {}, "ask": {}}   # dicts: each line once, in order
+newer, failed = [], 0   # newer: the keys of the files before this one
 for path in sys.argv[1:]:
+    keys = []
     try:
         with open(path, "rb") as f: text = f.read().decode("utf-8", "replace")
     except OSError:
-        print(f"review: can\x27t read the findings left open in {path}", file=sys.stderr); continue
+        print(f"review: can\x27t read the findings left open in {path}", file=sys.stderr); failed = 2; continue
     for raw in text.split("\n"):
         m = line.match(clean(raw, float("inf"), ("Cc", "Cs", "Cf")))
         if not m or "<file:line>" in m[3].lower(): continue
@@ -407,14 +436,40 @@ for path in sys.argv[1:]:
             if before.count(mark) % 2 and rest.endswith(mark): rest = rest[:-len(mark)].rstrip()
         if not re.search(r"\w", rest): continue
         kind = m[2].lower()
-        found[kind][clean(f"Left open: {kind} | {rest}", 300)] = True
+        l = clean(f"Left open: {kind} | {rest}", 300)
+        keys.append(key(l))
+        if not any(same(keys[-1], k) for k in newer): found[kind][l] = True
+    newer += keys
 lines = [*found["bug"], *found["ask"]]
 if len(lines) > 30: lines[30:] = [f"({len(lines) - 30} more not shown)"]
 sys.stdout.buffer.write("".join(l + "\n" for l in lines).encode())
+sys.exit(failed)
 ' "$@"
 }
+LEVELS=(-{low,medium,high,xhigh}{,-notests}.md)   # the suffixes of the code reviews
 
 case "$mode" in
+  left_open)
+    mapfile -t files < <(earlier_files "${LEVELS[@]}" -judge.md | tac)
+    commit_of() { local c="${1#"$dir/${branch//\//-}-"}"; echo "${c%%-*}"; }
+    # since: the commit of the code review that counts. One that can't be read may be it: it is taken, so that left_open
+    # names it, and so is the one before it.
+    declare -A take=(); since=""
+    for f in "${files[@]}"; do
+      [[ "$f" != *-judge.md ]] || continue
+      if [ -r "$f" ]; then case "$(verdict "$f")" in ready|"needs changes") ;; *) continue ;; esac; fi
+      take[$f]=1; since="$(commit_of "$f")"
+      [ ! -r "$f" ] || break
+    done
+    [ -n "$since" ] || exit 0
+    for i in "${!files[@]}"; do
+      f="${files[$i]}"
+      if [[ "$f" == *-judge.md ]] && git -C "$wt" merge-base --is-ancestor "$since" "$(commit_of "$f")"; then take[$f]=1; fi
+      [ -n "${take[$f]:-}" ] || unset "files[$i]"
+    done
+    left_open "${files[@]}" || exit 2
+    exit 0
+    ;;
   code)
     kinds=".md"; suffix=""
     if [ "${REVIEW_SKIP_TESTS:-}" = 1 ]; then kinds=".md -notests.md"; suffix="-notests"; fi
@@ -462,7 +517,7 @@ that names it (e.g. A2) and says what is missing."
     ask="$(sniffs)"; if [ -n "$ask" ]; then prompt+=" $ask"; fi
     ask="$(rulings)"; if [ -n "$ask" ]; then prompt+=" $ask"; fi
     # With $out, which earlier_files leaves out: this review overwrites it. The newest file first.
-    mapfile -t files < <(out="" earlier_files -{low,medium,high,xhigh}{,-notests}.md -judge.md | tac)
+    mapfile -t files < <(out="" earlier_files "${LEVELS[@]}" -judge.md | tac)
     ask="$(left_open "${files[@]}")"
     if [ -n "$ask" ]; then
       prompt+="

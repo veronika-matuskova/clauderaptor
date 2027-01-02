@@ -66,7 +66,12 @@
 #     again", when no runner works on it after a stop on a Claude limit or login error (seen in two looks in a row);
 #   - "the job of <branch> died without a result";
 #   - "<branch> is still <queued|running> after <n> s", after $PR_QUEUE_WAIT_MAX seconds (default 6600).
-# Each says what to do. It looks every PR_QUEUE_POLL seconds (default 5). Both limits are whole seconds.
+# Each says what to do. Under a MERGED line it prints the findings that the branch's reviews left open at the merge, as
+# the queue saved them (step 6), one "Left open: bug|ask | <file:line> | <what happens>" line each, without control
+# characters; none: nothing more. When the job has the mark left_open_failed=1 or its list can't be read, it then says
+#   pr-queue: <branch> merged, but its list of findings left open couldn't be <saved|read> in full; look for "Left
+#   open:" lines in <reviews folder>/<branch, with - for />-*.md
+# and still exits 0. It looks every PR_QUEUE_POLL seconds (default 5). Both limits are whole seconds.
 # When two looks in a row find the branch's job queued, nobody running the repo's queue and no stop, `wait` starts a
 # runner for the repo, once per `wait`, and prints
 #   pr-queue: nobody runs the queue of <repo>, so wait started a runner; its output: <repos/<repo>/runner.log>
@@ -152,8 +157,11 @@
 #      cancelled check fails the job);
 #   6. squash-merge exactly that commit, with the PR's title, read just before, and its number as the commit's subject,
 #      "<title> (#<n>)". When the title can't be read or is empty, the job says so and merges without a subject of
-#      its own: GitHub chooses it. Then remove the worktree and branch (kept if the branch has newer
-#      commits), delete the remote branch and pull the main checkout.
+#      its own: GitHub chooses it. Then save the findings that the branch's reviews left open at that commit
+#      (review.sh --left-open) as done/<job_id>.left-open, next to the finished job, for `wait`; no file without one.
+#      When they can't all be read, or the list can't be written or moved, the job file gets the line
+#      left_open_failed=1, the log says so, and the merge goes on. Then remove the worktree and branch (kept if the
+#      branch has newer commits), delete the remote branch and pull the main checkout.
 # Main only moves when the queue merges, so each branch is tested once, on the commit that gets merged.
 # PR_QUEUE_MERGE=0 stops after the checks pass and leaves the PR open.
 # PR_QUEUE_CHECKS_TIMEOUT (seconds, default 3600) fails the job when checks are still pending after that long.
@@ -498,7 +506,26 @@ failjob() {
   if [ -f "$JOB.brief" ]; then mv "$JOB.brief" "$RQ/failed/"; fi
   return 1
 }
-finishjob() { mv "$JOB.job" "$RQ/done/"; rm -f "$JOB.body"; if [ -f "$JOB.brief" ]; then mv "$JOB.brief" "$RQ/done/"; fi; }
+# left_open_failed <what failed>: marks the running job, for wait, when its list of findings left open isn't whole.
+left_open_failed() {
+  echo "   the list of findings left open isn't complete: $1" | tee -a "$LOG"
+  echo left_open_failed=1 >> "$JOB.job"
+}
+# save_left_open <worktree> <merged commit>: writes the findings the branch's reviews left open at that commit
+# (review.sh --left-open) next to the running job, as <job_id>.left-open; no file without one. It never fails the job.
+save_left_open() {
+  local lines
+  lines="$(REVIEW_DIR="$REVIEWS" "$HERE/review.sh" --left-open "$1" "$BRANCH" "$2" 2>>"$LOG")" ||
+    left_open_failed "review.sh --left-open failed"
+  [ -n "$lines" ] || return 0
+  { printf '%s\n' "$lines" > "$JOB.left-open"; } 2>>"$LOG" || left_open_failed "can't write $JOB.left-open"
+}
+# finishjob: moves the job to done/. The list and its mark go first: wait may look the moment the job is there.
+finishjob() {
+  local list="$RQ/done/${JOB##*/}.left-open"
+  if [ -f "$JOB.left-open" ]; then mv -T "$JOB.left-open" "$list" 2>>"$LOG" || left_open_failed "can't move it to $list"; fi
+  mv "$JOB.job" "$RQ/done/"; rm -f "$JOB.body"; if [ -f "$JOB.brief" ]; then mv "$JOB.brief" "$RQ/done/"; fi
+}
 # review_result <name> <output file> <exit code> <kind> <level>: logs a review.sh run, and adds to $problems why it failed.
 review_result() {
   local out file
@@ -903,6 +930,7 @@ process() {
   [ "$(gh pr view "$pr" --json state -q .state 2>/dev/null)" = MERGED ] || { failjob merge merge "merging #$pr failed"; return; }
   merged="$(gh pr view "$pr" --json mergeCommit -q .mergeCommit.oid 2>/dev/null)"
   emit merged pr:int="$pr" merge_sha:opt="$merged"
+  save_left_open "$wt" "$sha"   # while the worktree is there
   main_dir="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
   cd "$main_dir" || return
   if [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$sha" ]; then
@@ -1254,6 +1282,19 @@ launch_runner() {
   return 1
 }
 
+# show_left_open <branch>: for the merged job $JOB_FILE, prints its saved list of findings left open, and a warning when
+# the list isn't whole or can't be read.
+show_left_open() {
+  local list="${JOB_FILE%.job}.left-open" text="" line lost=""
+  if grep -qx 'left_open_failed=1' "$JOB_FILE" 2>/dev/null; then lost=saved; fi
+  if [ -e "$list" ]; then text="$(cat "$list" 2>/dev/null)" || lost="read"; fi
+  if [ -n "$text" ]; then
+    while IFS= read -r line; do printf '%s\n' "$(printable "$line")"; done <<<"$text"
+  fi
+  [ -z "$lost" ] ||
+    echo "pr-queue: $1 merged, but its list of findings left open couldn't be $lost in full; look for \"Left open:\" lines in $REVIEWS/${1//\//-}-*.md"
+}
+
 # wait_for <checkout> <branch>: `wait`, see the header. (Not named wait: that is bash's own.)
 wait_for() {
   [ $# -eq 2 ] || usage
@@ -1330,7 +1371,7 @@ wait_for() {
     *)
       printf '%s\n' "${SEEN#result }"
       read -r _ _ _ word _ <<<"$SEEN"
-      case "$word" in MERGED) return 0 ;; FAILED) return 2 ;; esac ;;
+      case "$word" in MERGED) show_left_open "$branch"; return 0 ;; FAILED) return 2 ;; esac ;;
   esac
   return 3
 }

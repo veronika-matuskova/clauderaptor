@@ -95,6 +95,8 @@ has "A11: a changed brief reaches the reviews" "$run" '**Queue with `--brief <br
 has "the next part, after a merge" "$run" 'go on to the next one in this same session, also where a rule ends a session after a merge'
 has "A11" "$run" 'Every decision goes into the log** with its reason' \
   "also goes into that part's brief, and the brief is sniffed again, before the branch is queued or queued again: the judge sees only the brief"
+has "a line left open at a merge" "$run" '- **A `Left open: ask` line** that `wait` prints under MERGED goes under `Waiting:` in the log, and under open issues on the end page.' \
+  "It doesn't stop the run: the next part starts."
 has "A14" "$run" '**No progress messages**, only a stop and the end' 'When they ask for the status, answer in a few lines'
 has "A18" "$run" 'After a context summary**, read this file and the log again before the next step'
 

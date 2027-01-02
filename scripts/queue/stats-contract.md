@@ -184,7 +184,10 @@ was dropped, to a repo's log only, with no event. Three readers; the last one is
   `description`. `report.py` reads the `queue`, `running` and `done` folders (not `failed`) and only `branch`: a
   running job's row, and which branches have a job queued or running or done. A job can go back from `running/` to
   `queue/`, under the same name: when a Claude usage limit or login error stops the queue. A job that `run` moves to `failed/`
-  without a result gets the line `abandoned=1`, for `pr-queue.sh wait`; the stats app doesn't read it.
+  without a result gets the line `abandoned=1`, for `pr-queue.sh wait`; the stats app doesn't read it. A merged job whose list
+  of findings left open (below) couldn't be saved in full gets the line `left_open_failed=1`, also for `wait`. Not read.
+- `repos/<repo>/done/<job_id>.left-open`: the `Left open:` lines that still applied when the job's branch merged, for
+  `pr-queue.sh wait`; no file without one. Not read.
 - `repos/<repo>/checkout`, the file `checkout`: it holds the path of the repo's main checkout, whose git history is read.
 - `repos/<repo>/stopped`: why a repo's queue is stopped, one line, for `pr-queue.sh status` and `wait`. Not read.
 - `repos/<repo>/runner.log`: the output of the runners that `pr-queue.sh wait` started. Not read.

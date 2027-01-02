@@ -1756,6 +1756,139 @@ assert_contains "A16 (83): the header: how they are carried on" "$ohead" \
   "A code review also gets these lines from the branch's earlier code reviews (every level, with and without -notests) and judge files"
 assert_contains "A16 (83): the README's Parallel agents item" "$(grep '^- Parallel agents:' "$ROOT/README.md")" \
   'write a `Left open: <bug|ask> | <file:line> | <what happens>` line for each real finding that doesn'"'"'t block'
+
+# --- a moved line is given once, with its newest line number (request 83, part 2) ---
+# is <name> <got> <want>: the whole text.
+is() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1"; printf '       want: %s\n       got:  %s\n' "$3" "$2"; fi; }
+# lo <args...>: --left-open, called from the main checkout, which is on main.
+lo() { orv --left-open "$TMP/repo" "$@"; }
+# two <older> <newer>: what --left-open prints for a judge file and a newer code review at one commit, with these lines.
+two() {
+  no_saved; saved "$o1" -judge.md "$1"; saved "$o1" -medium.md "$2"
+  touch -d '1 minute ago' "$OPEN_DIR/feat-notes-$o1-judge.md"
+  lo feat/notes "$o1" | sed '$d'
+}
+# once <name> <older> <newer>: only the newer line is left. both: each of them is.
+once() { is "$1" "$(two "$2" "$3")" "$3"; }
+both() { is "$1" "$(two "$2" "$3")" "$3"$'\n'"$2"; }
+BUG="Left open: bug |"
+commit open9; n0="$(git -C "$W" rev-parse --short=12 HEAD~1)"; tip="$sha"
+once "A6 (83b): --left-open gives a moved bug once, with its newest line number" "$BUG a.js:9 | moved" "$BUG a.js:12 | moved"
+orv "$W" >/dev/null
+is "A6 (83b): so does the next code review's prompt" "$(carried)" "$BUG a.js:12 | moved"
+no_saved; saved "$o0" -medium.md "$BUG a.js:9 | moved"; saved "$o1" -judge.md "$BUG b.js:7 | another"; saved "$o1" -medium.md "$BUG a.js:12 | moved"
+touch -d '2 minutes ago' "$OPEN_DIR/feat-notes-$o0-medium.md"; touch -d '1 minute ago' "$OPEN_DIR/feat-notes-$o1-judge.md"
+orv "$W" >/dev/null
+is "A6 (83b): also with another file between the two" "$(carried)" "$BUG a.js:12 | moved
+$BUG b.js:7 | another"
+is "A7 (83b): two places in one file stay, an exact repeat doesn't" \
+  "$(given "$BUG a.js:5 | same text" "$BUG a.js:20 | same text" "$BUG a.js:5 | same text")" "$BUG a.js:5 | same text
+$BUG a.js:20 | same text"
+once "A8 (83b): a range" "$BUG a.js:4-9 | x" "$BUG a.js:6-11 | x"
+once "A8 (83b): several lines" "$BUG a.js:4,20 | x" "$BUG a.js:5,21 | x"
+once "A8 (83b): a column" "$BUG a.js:4:2 | x" "$BUG a.js:5:7 | x"
+once "A8 (83b): two files" "$BUG a.js:4, b.js:7 | x" "$BUG a.js:5, b.js:8 | x"
+once "A8 (83b): a range in one, a line in the other" "$BUG a.js:4-9 | x" "$BUG a.js:12 | x"
+both "A8 (83b): another file" "$BUG a.js:4 | x" "$BUG b.js:4 | x"
+both "A8 (83b): the files in another order" "$BUG a.js:4, b.js:7 | x" "$BUG b.js:7, a.js:4 | x"
+both "A8 (83b): a number in a file's name counts" "$BUG a.js:4,2.js:7 | x" "$BUG a.js:4,3.js:7 | x"
+both "A8 (83b): another number in the text" "$BUG a.js:4 | fails for x:3 | y" "$BUG a.js:4 | fails for x:4 | y"
+is "A8 (83b): bug against ask" "$(two "Left open: ask | a.js:4 | x" "$BUG a.js:5 | x")" "$BUG a.js:5 | x
+Left open: ask | a.js:4 | x"
+both "A8 (83b): no third part" "$BUG a.js:4" "$BUG a.js:5"
+once "A8 (83b): no third part, the same line" "$BUG a.js:4" "$BUG a.js:4"
+# chars <text>: its length in characters, in every locale.
+chars() { python3 -I -X utf8 -c 'import sys; print(len(sys.argv[1]))' "$1"; }
+# A9: the newer review repeats the line it was given, cut to 300 characters
+full="$BUG a.js:9 | $(printf 'word %.0s' {1..80})end"; cut="$(given "$full")"
+is "A9 (83b): setup: the line was cut" "$(chars "$cut") ${cut##*[!…]}" "300 …"
+once "A9 (83b): the cut line, at the same place" "$full" "$cut"
+is "A9 (83b): with a digit more, cut again" "$(two "$full" "${cut/:9/:10}")" "$(tmp="${cut/:9/:10}"; echo "${tmp:0:299}…")"
+once "A9 (83b): with a digit less" "${full/:9/:10}" "$(given "${full/:9/:10}" | sed 's/:10/:9/')"
+once "A9 (83b): the newer file keeps more of the text than the cut line" "$(given "${full/:9/:10}")" "$cut"
+once "A9 (83b): the newer file has the whole line, of 300 characters" "$(given "${full/:9/:10}")" "${cut%?}d"
+both "A9 (83b): another text before the cut" "$(given "${full/word/wood}")" "$cut"
+# Only a line of more than 250 characters that ends with the mark was cut.
+short() { printf '%s' "$BUG a.js:9 | "; printf 'x%.0s' $(seq "$(($1 - 27))"); echo …; }
+is "A9 (83b): setup: the lengths" "$(chars "$(short 250)") $(chars "$(short 251)")" "250 251"
+both "A9 (83b): 250 characters: not cut" "$(short 250 | sed 's/…/xyz/')" "$(short 250)"
+once "A9 (83b): 251 characters: cut" "$(short 251 | sed 's/…/xyz/')" "$(short 251)"
+both "A9 (83b): a long line without the mark isn't cut" "$(short 251 | sed 's/…/xyz/')" "$(short 251 | sed 's/…/x/')"
+
+# --- --left-open: the lines at the merge (request 83, part 2) ---
+# lsaved <minutes ago> <sha> <suffix> <verdict> <line>...: like saved, of that age and with that verdict (empty: none)
+lsaved() {
+  local f="$OPEN_DIR/feat-notes-$2$3" age="$1" v="$4"; shift 4
+  { echo Findings.; printf '%s\n' "$@"; if [ -n "$v" ]; then echo "Verdict: $v"; fi; } > "$f"; touch -d "$age minutes ago" "$f"
+}
+no_saved
+lsaved 9 "$o0" -high.md ready "$BUG a.js:1 | fixed since" "$BUG a.js:2 | there since the first review"
+lsaved 8 "$o0" -judge.md "needs changes" "$BUG a.js:3 | of an older judge"
+lsaved 7 "$o1" -medium-notests.md "needs changes" "$BUG a.js:5 | there since the first review" "Left open: ask | a.js:6 | an idea"
+lsaved 6 "$o1" -judge.md ready "$BUG a.js:7 | of the judge at the commit"
+lsaved 5 "$o2" -judge.md ready "$BUG a.js:8 | of a later judge"
+lsaved 4 "$o2" -tests.md "needs changes" "$BUG b.js:4 | a test review"
+before="$(cd "$OPEN_DIR" && ls -la --time-style=full-iso . && cat ./*)"
+is "A1 (83b): the newest code review's lines and those of the judge from its commit on, no others" "$(lo feat/notes "$tip")" \
+  "$BUG a.js:8 | of a later judge
+$BUG a.js:7 | of the judge at the commit
+$BUG a.js:5 | there since the first review
+Left open: ask | a.js:6 | an idea
+exit=0"
+assert "A4 (83b): no session ran" test ! -e "$STUB/args" -a ! -e "$STUB/calls"
+is "A4 (83b): the reviews folder is unchanged" "$(cd "$OPEN_DIR" && ls -la --time-style=full-iso . && cat ./*)" "$before"
+is "A4 (83b): no reviews folder: no lines" "$(REVIEW_DIR="$TMP/no-reviews" rv --left-open "$W" feat/notes "$tip")" "exit=0"
+assert "A4 (83b): and none is created" test ! -e "$TMP/no-reviews"
+for v in failed ""; do
+  no_saved; lsaved 9 "$o0" -high.md ready "$BUG a.js:1 | older"; lsaved 8 "$o0" -judge.md ready "$BUG a.js:2 | its judge"
+  lsaved 7 "$o1" -high.md "$v" "$BUG a.js:3 | of a review that didn't run"
+  is "A2 (83b): the newest review has the verdict '$v': the one before it counts" "$(lo feat/notes "$tip")" "$BUG a.js:2 | its judge
+$BUG a.js:1 | older
+exit=0"
+done
+no_saved; lsaved 9 "$o0" -high.md failed "$BUG a.js:1 | x"; lsaved 8 "$o0" -judge.md ready "$BUG a.js:2 | x"
+is "A2 (83b): no review that counts" "$(lo feat/notes "$tip")" "exit=0"
+no_saved; lsaved 9 "$o0" -low.md ready "$BUG a.js:1 | at the commit"; lsaved 8 "$n0" -high.md ready "$BUG a.js:2 | after it"
+lsaved 7 "$n0" -judge.md ready "$BUG a.js:3 | a judge after it"
+is "A3 (83b): a review and a judge after <commit> don't count" "$(lo feat/notes "$o1")" "$BUG a.js:1 | at the commit
+exit=0"
+is "A3 (83b): another branch's name has no lines" "$(lo feat/other "$tip")" "exit=0"
+git -C "$TMP/repo" worktree add -q -b feat/merge "$TMP/wt-merge" "$o1"
+side="$(git -C "$W" commit-tree -p "$(git -C "$TMP/repo" rev-parse main)" -m "main moved" "main^{tree}")"
+git -C "$TMP/wt-merge" merge -q --no-edit "$side"
+printf '%s\nVerdict: ready\n' "$BUG a.js:1 | before the merge of main" > "$OPEN_DIR/feat-merge-$o1-medium.md"
+is "A3 (83b): main merged into the branch after the review" "$(lo feat/merge "$(git -C "$TMP/wt-merge" rev-parse HEAD)")" \
+  "$BUG a.js:1 | before the merge of main
+exit=0"
+git -C "$TMP/repo" worktree remove --force "$TMP/wt-merge"
+for a in "--left-open" "--left-open $W feat/notes" "--left-open $W feat/notes HEAD more"; do
+  # shellcheck disable=SC2086  # the words are the arguments
+  out="$(orv $a)"
+  assert_contains "A4 (83b): wrong arguments: $(wc -w <<<"$a") words" "$out" "usage: review.sh"
+  assert_contains "A4 (83b): the usage names the mode: $(wc -w <<<"$a") words" "$out" "--left-open <checkout> <branch> <commit>"
+  assert_contains "A4 (83b): exit 2: $(wc -w <<<"$a") words" "$out" "exit=2"
+done
+is "A4 (83b): an unknown commit" "$(lo feat/notes 0123456789ab)" "review: no such commit in $TMP/repo: 0123456789ab
+exit=2"
+if [ "$(id -u)" -ne 0 ]; then
+  no_saved; lsaved 9 "$o0" -high.md ready "$BUG a.js:1 | the review before"; lsaved 7 "$o1" -high.md ready "$BUG a.js:2 | unreadable"
+  lsaved 6 "$o1" -judge.md ready "$BUG a.js:3 | the judge"; chmod 000 "$OPEN_DIR/feat-notes-$o1-high.md"
+  out="$(lo feat/notes "$tip")"
+  assert_contains "A5 (83b): an unreadable code review is named" "$out" "review: can't read the findings left open in $OPEN_DIR/feat-notes-$o1-high.md"
+  is "A5 (83b): with the lines of the judge and of the review before it, and exit 2" "$(grep -v "can't read" <<<"$out")" "$BUG a.js:3 | the judge
+$BUG a.js:1 | the review before
+exit=2"
+  no_saved; lsaved 7 "$o1" -high.md ready "$BUG a.js:2 | the review"; lsaved 6 "$o1" -judge.md ready "$BUG a.js:3 | unreadable"
+  chmod 000 "$OPEN_DIR/feat-notes-$o1-judge.md"; out="$(lo feat/notes "$tip")"
+  assert_contains "A5 (83b): an unreadable judge file is named" "$out" "review: can't read the findings left open in $OPEN_DIR/feat-notes-$o1-judge.md"
+  is "A5 (83b): with the review's line, and exit 2" "$(grep -v "can't read" <<<"$out")" "$BUG a.js:2 | the review
+exit=2"
+fi
+assert_contains "A20 (83b): the header: the mode's line" "$ohead" "review.sh --left-open <checkout> <branch> <commit> the findings the branch's reviews left open at <commit>"
+assert_contains "A20 (83b): the header: what the mode prints" "$ohead" \
+  'those of the newest code review at <commit> or before it (any level, with or without -notests) whose verdict is "ready" or "needs changes", and those of the judge files at that review'"'"'s commit or later'
+assert_contains "A20 (83b): the header: a moved bug" "$ohead" \
+  "A bug that moved is given once, with its newest line number: a line is dropped when a newer file has the same one apart from the line numbers in its <file:line> part"
 printf 'x.\nVerdict: ready\n' > "$STUB/result"
 
 printf 'Counts: mutation 0, missing 0, empty 0, duplicate 0, not atomic 0, rule 0\nVerdict: ready\n' > "$STUB/result"

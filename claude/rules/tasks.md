@@ -23,6 +23,10 @@ A ref is `<epic>/<number>` or `@<id>`, as `tasks.py list` prints them. The epic 
   - If the merged brief has `## Later parts`, add each part under the request's top story with
     `tasks.py add <epic> "<part title>" --parent <ref> --status idea` (no number), so the top story stays open.
     When that part's request is written, take its story over as above. The top story is done when its last part merges.
+  - **`wait` printed `Left open:` lines under MERGED:** they are real findings that didn't block the merge.
+    - `bug`: check that it is still there on main and that the store doesn't have it yet. Then add it without asking,
+      as a top-level story that names its request in `--desc`.
+    - `ask`: show it to the user, and add it only after their answer.
   - **A part is left:** this session ends here, and the next part gets a new one. Your message to the user says what
     merged and what the user has to do now, if anything, and its last line is
     `Next part: open a new session and send "start @<id>".`, with the id of the part to do next.
@@ -31,7 +35,8 @@ A ref is `<epic>/<number>` or `@<id>`, as `tasks.py list` prints them. The epic 
 - **Work comes out of a request that its brief didn't plan (a finding of an audit or a review, a follow-up, a nit):**
   add it as a top-level story, without `--parent`, and name the request it came from in `--desc`. Only a part
   that the brief lists under `## Later parts` goes under the request's story. That way the request's story is done
-  when its own work is.
+  when its own work is. The `Left open:` lines of a merge go by "Its branch merges" above: an `ask` line waits for the
+  user's answer.
 - **Something has to be done or checked on a certain day:** it becomes a task with `--due <YYYY-MM-DD>`, never only a
   note in Claude's memory. That includes a follow-up that this session leaves behind, such as checking the first run of
   a new timer. A story that already exists gets the date with `tasks.py edit <ref> --due <YYYY-MM-DD>`. Name the task to

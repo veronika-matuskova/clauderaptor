@@ -1202,6 +1202,20 @@ for w in 'tasks.py add <epic> <title> [--number N] [--desc D] [--status S] [--pa
   assert_contains "README's Task store says: $w" "$readme" "$w"
 done
 
+echo "-- the lines left open at a merge: the rule (request 83)"
+# bullet_of <start>: that top-level bullet alone, as one line
+bullet_of() { START="- **$1" awk '/^- /{on = index($0, ENVIRON["START"]) == 1} on' "$ROOT/claude/rules/tasks.md" | tr -s '\n ' ' '; }
+rule="$(bullet_of 'Its branch merges:')"
+# shellcheck disable=SC2016
+for w in '**`wait` printed `Left open:` lines under MERGED:**' \
+  '- `bug`: check that it is still there on main and that the store doesn'\''t have it yet. Then add it without asking, as a top-level story that names its request in `--desc`.' \
+  '- `ask`: show it to the user, and add it only after their answer.'; do
+  assert_contains "the merge rule says: $w" "$rule" "$w"
+done
+# shellcheck disable=SC2016
+assert_contains "the rule for unplanned work points to it" "$(bullet_of "Work comes out of a request that its brief didn't plan")" \
+  'The `Left open:` lines of a merge go by "Its branch merges" above: an `ask` line waits for the user'\''s answer.'
+
 echo "-- audits: the rule (request 73)"
 # the audits bullet alone, with its lines and as one line
 bullet="$(awk '/^- /{on = /^- \*\*An audit of a whole repo has ended/} on' "$ROOT/claude/rules/tasks.md")"
